@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -209,9 +212,14 @@ func collectZOSMFWithClient(ctx context.Context, target ZOSMFTarget, agentVersio
 	seenPURL := map[string]bool{}
 
 	addComp := func(ctype, name, ver, purl, eco, srcDir string) {
+		name = strings.TrimSpace(name)
+		ver = strings.TrimSpace(ver)
+		if name == "" || ver == "" {
+			return
+		}
 		if purl == "" {
 			slug := strings.ToLower(strings.ReplaceAll(name, " ", "-"))
-			purl = fmt.Sprintf("pkg:generic/ibm/%s@%s", slug, ver)
+			purl = fmt.Sprintf("pkg:generic/ibm/%s@%s", url.PathEscape(slug), url.PathEscape(ver))
 		}
 		if seenPURL[purl] {
 			return
@@ -346,8 +354,20 @@ func parseNumericSuffix(s string) int {
 	if digits.Len() == 0 {
 		return 0
 	}
-	n, _ := strconv.Atoi(digits.String())
-	return n
+	n, err := strconv.ParseInt(digits.String(), 10, 64)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) {
+			return math.MaxInt32
+		}
+		return 0
+	}
+	if n <= 0 {
+		return 0
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(n)
 }
 
 func firstNonEmpty(vals ...string) string {

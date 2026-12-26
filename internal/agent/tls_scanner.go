@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	reNginxSSLCert  = regexp.MustCompile(`(?i)\bssl_certificate\s+([^;\s]+)\s*;`)
-	reApacheSSLCert = regexp.MustCompile(`(?i)\bSSLCertificateFile\s+["']?([^"'\s#]+)["']?`)
+	reNginxSSLCert  = regexp.MustCompile(`(?i)\bssl_certificate\s+(?:"([^"]+)"|'([^']+)'|([^;\s]+))\s*;`)
+	reApacheSSLCert = regexp.MustCompile(`(?i)\bSSLCertificateFile\s+(?:"([^"]+)"|'([^']+)'|([^"'\s#]+))`)
 	commonTLSPorts  = map[uint32]bool{
 		443: true, 636: true, 993: true, 995: true,
 		4443: true, 6443: true, 8443: true, 8444: true, 9443: true, 9444: true, 10443: true,
@@ -146,10 +146,18 @@ func buildTLSCertInfo(cert *x509.Certificate, port uint32, source, procName, ser
 
 	daysLeft := int(cert.NotAfter.Sub(now).Hours() / 24)
 	isExpired := now.After(cert.NotAfter)
-	isSelfSigned := cert.Issuer.String() == cert.Subject.String()
+	subjStr := strings.TrimSpace(cert.Subject.String())
+	isSelfSigned := subjStr != "" && cert.Issuer.String() == cert.Subject.String()
 	sigAlgo := cert.SignatureAlgorithm.String()
-	weakAlgo := strings.Contains(strings.ToUpper(sigAlgo), "MD5") ||
-		strings.Contains(strings.ToUpper(sigAlgo), "SHA1")
+	upperSig := strings.ToUpper(sigAlgo)
+	weakAlgo := cert.SignatureAlgorithm == x509.MD2WithRSA ||
+		cert.SignatureAlgorithm == x509.MD5WithRSA ||
+		cert.SignatureAlgorithm == x509.SHA1WithRSA ||
+		cert.SignatureAlgorithm == x509.DSAWithSHA1 ||
+		cert.SignatureAlgorithm == x509.ECDSAWithSHA1 ||
+		strings.Contains(upperSig, "MD2") ||
+		strings.Contains(upperSig, "MD5") ||
+		strings.Contains(upperSig, "SHA1")
 
 	status := "valid"
 	switch {
@@ -212,9 +220,16 @@ func findWebServerCertPaths(rt, cmdline string) []string {
 		if err != nil {
 			continue
 		}
-		for _, m := range re.FindAllSubmatch(data, 10) {
-			if len(m) >= 2 {
-				p := strings.TrimSpace(string(m[1]))
+		for _, line := range strings.Split(string(data), "\n") {
+			active := stripHashCommentOutsideQuotes(line)
+			if strings.TrimSpace(active) == "" {
+				continue
+			}
+			for _, m := range re.FindAllStringSubmatch(active, 10) {
+				if len(m) < 4 {
+					continue
+				}
+				p := strings.TrimSpace(firstStr(m[1], m[2], m[3]))
 				if p != "" && !seen[p] && fileExists(p) {
 					seen[p] = true
 					out = append(out, p)
@@ -223,4 +238,25 @@ func findWebServerCertPaths(rt, cmdline string) []string {
 		}
 	}
 	return out
+}
+
+func stripHashCommentOutsideQuotes(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' {
+			return line[:i]
+		}
+	}
+	return line
 }

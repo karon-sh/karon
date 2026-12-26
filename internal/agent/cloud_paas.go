@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -204,7 +205,7 @@ func CollectAWSManagedDataServices(ctx context.Context, target CloudPaaSTarget, 
 		}
 		if json.Unmarshal(raw, &listResp) == nil {
 			for _, name := range listResp.Clusters {
-				if detRaw, derr := doAWSGet("eks", "eks", "/clusters/"+name); derr == nil {
+				if detRaw, derr := doAWSGet("eks", "eks", "/clusters/"+url.PathEscape(name)); derr == nil {
 					var det struct {
 						Cluster struct {
 							Name    string `json:"name"`
@@ -508,8 +509,17 @@ func parseGCPCloudSQLVersion(raw string) (string, string) {
 		return normalizeCloudDBEngine(raw), ""
 	}
 	rt := normalizeCloudDBEngine(parts[0])
-	ver := strings.Join(parts[1:], ".")
-	return rt, ver
+	var verParts []string
+	for _, seg := range parts[1:] {
+		if seg == "" || seg[0] < '0' || seg[0] > '9' {
+			if len(verParts) > 0 {
+				break
+			}
+			continue
+		}
+		verParts = append(verParts, seg)
+	}
+	return rt, strings.Join(verParts, ".")
 }
 
 func buildCloudPaaSSnapshot(hostID, platform, osName, region string, appMeta model.AppMeta, procs []model.ProcessInfo, findings []model.SecurityFinding, agentVersion string) *model.Snapshot {

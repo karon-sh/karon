@@ -284,22 +284,15 @@ func detectContainerID() string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.Contains(line, "docker") || strings.Contains(line, "containerd") || strings.Contains(line, "kubepods") || strings.Contains(line, "crio") {
-			parts := strings.Split(line, "/")
-			last := strings.TrimSpace(parts[len(parts)-1])
-			last = strings.TrimPrefix(last, "docker-")
-			last = strings.TrimPrefix(last, "cri-containerd-")
-			last = strings.TrimSuffix(last, ".scope")
-			if len(last) >= 12 {
-				if len(last) > 12 {
-					return last[:12]
-				}
-				return last
-			}
-		}
+	return parseSelfCgroupContainerID(string(data))
+}
+
+func parseSelfCgroupContainerID(content string) string {
+	cid := ParseContainerIDFromCgroup(content)
+	if len(cid) > 12 {
+		return cid[:12]
 	}
-	return ""
+	return cid
 }
 
 func collectIPAddresses() []string {

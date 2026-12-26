@@ -82,15 +82,24 @@ func ParseLoadedArtifacts(mapsText string, fdTargets []string) map[string]bool {
 				loaded[m[1]+"@"+m[2]] = true
 			}
 		}
-		// Extract node_modules/<pkg> or site-packages/<pkg> segments when mapped/open
+		// Extract all node_modules/<pkg> or site-packages/<pkg> segments (including nested node_modules)
 		for _, marker := range []string{"/node_modules/", "/site-packages/", "/dist-packages/"} {
-			if idx := strings.Index(lowPath, marker); idx >= 0 {
-				rest := lowPath[idx+len(marker):]
+			search := lowPath
+			for {
+				idx := strings.Index(search, marker)
+				if idx < 0 {
+					break
+				}
+				rest := search[idx+len(marker):]
 				parts := strings.Split(rest, "/")
 				if len(parts) > 0 && parts[0] != "" {
 					pkg := parts[0]
-					if strings.HasPrefix(pkg, "@") && len(parts) > 1 {
-						pkg = pkg + "/" + parts[1]
+					if strings.HasPrefix(pkg, "@") {
+						if len(parts) > 1 && parts[1] != "" {
+							pkg = pkg + "/" + parts[1]
+						} else {
+							pkg = ""
+						}
 					}
 					pkg = strings.TrimSuffix(pkg, ".py")
 					pkg = strings.TrimSuffix(pkg, ".js")
@@ -98,6 +107,7 @@ func ParseLoadedArtifacts(mapsText string, fdTargets []string) map[string]bool {
 						loaded[pkg] = true
 					}
 				}
+				search = rest
 			}
 		}
 	}
@@ -131,6 +141,10 @@ func MarkLoadedSBOMComponents(comps []model.CycloneDXComponent, loaded map[strin
 		}
 		matched := loaded[nameLow] ||
 			(verLow != "" && (loaded[nameLow+"@"+verLow] || loaded[nameLow+"-"+verLow+".jar"]))
+		if !matched && strings.Contains(nameLow, "-") {
+			// Python site-packages normalize hyphens to underscores (e.g. scikit-learn -> scikit_learn)
+			matched = loaded[strings.ReplaceAll(nameLow, "-", "_")]
+		}
 		if !matched && strings.Contains(nameLow, ":") {
 			// Maven group:artifact format -> check artifact half
 			_, art, _ := strings.Cut(nameLow, ":")

@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"archive/zip"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -254,9 +256,14 @@ func detectKafkaKRaftMode(args []string, cwd string) bool {
 		if strings.HasSuffix(low, ".properties") {
 			p := resolvePath(cwd, a)
 			if data, err := readFileCapped(p, 128<<10); err == nil {
-				content := string(data)
-				if strings.Contains(content, "process.roles=") || strings.Contains(content, "controller.quorum.voters=") {
-					return true
+				for _, line := range strings.Split(string(data), "\n") {
+					trimmed := strings.TrimSpace(line)
+					if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "!") {
+						continue
+					}
+					if strings.HasPrefix(trimmed, "process.roles=") || strings.HasPrefix(trimmed, "controller.quorum.voters=") {
+						return true
+					}
 				}
 			}
 		}
@@ -335,19 +342,37 @@ func inferDirFromClasspath(classpath, cwd string) string {
 }
 
 func extractManifestVersionFromArchive(archivePath string, keys ...string) string {
+	matchKeys := func(text string) string {
+		for _, k := range keys {
+			re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(k) + `:\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
+			if m := re.FindStringSubmatch(text); len(m) == 2 {
+				return m[1]
+			}
+		}
+		return ""
+	}
+	// First inspect standard ZIP-compressed META-INF/MANIFEST.MF (real WAR/JAR archives).
+	if zr, err := zip.OpenReader(archivePath); err == nil {
+		defer zr.Close()
+		for _, f := range zr.File {
+			if strings.EqualFold(f.Name, "META-INF/MANIFEST.MF") {
+				if rc, oerr := f.Open(); oerr == nil {
+					b, _ := io.ReadAll(io.LimitReader(rc, 256<<10))
+					rc.Close()
+					if v := matchKeys(string(b)); v != "" {
+						return v
+					}
+				}
+				break
+			}
+		}
+	}
+	// Fallback raw scan for uncompressed/synthetic fixtures.
 	data, err := readFileCapped(archivePath, 4<<20)
 	if err != nil {
 		return ""
 	}
-	// Fast scan for MANIFEST.MF key lines (works cleanly for uncompressed/store entries or test fixtures)
-	text := string(data)
-	for _, k := range keys {
-		re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(k) + `:\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
-		if m := re.FindStringSubmatch(text); len(m) == 2 {
-			return m[1]
-		}
-	}
-	return ""
+	return matchKeys(string(data))
 }
 
 func firstNonEmptyPath(candidates ...string) string {

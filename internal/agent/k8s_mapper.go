@@ -218,12 +218,16 @@ func ParseK8sVersionJSON(raw []byte) string {
 		return ""
 	}
 	if gv := strings.TrimSpace(v.GitVersion); gv != "" {
-		gv = strings.TrimPrefix(gv, "v")
+		if len(gv) > 0 && (gv[0] == 'v' || gv[0] == 'V') {
+			gv = gv[1:]
+		}
 		// Strip distro suffixes like +k3s1, -gke.1200, -eks-a5565ad
 		if idx := strings.IndexAny(gv, "+-"); idx > 0 {
 			gv = gv[:idx]
 		}
-		return strings.TrimSpace(gv)
+		if cleaned := strings.TrimSpace(gv); cleaned != "" {
+			return cleaned
+		}
 	}
 	if v.Major != "" && v.Minor != "" {
 		minor := strings.TrimRight(strings.TrimSpace(v.Minor), "+")
@@ -334,7 +338,16 @@ func BuildK8sTopologyIndex(podsRaw, servicesRaw, endpointsRaw, ingressesRaw []by
 						}
 						if svcName != "" && rule.Host != "" {
 							key := ing.Metadata.Namespace + "/" + svcName
-							ingressBySvc[key] = append(ingressBySvc[key], rule.Host)
+							dup := false
+							for _, existing := range ingressBySvc[key] {
+								if strings.EqualFold(existing, rule.Host) {
+									dup = true
+									break
+								}
+							}
+							if !dup {
+								ingressBySvc[key] = append(ingressBySvc[key], rule.Host)
+							}
 						}
 					}
 				}
@@ -523,9 +536,16 @@ func BuildPodIndexFromJSON(raw []byte) (map[string]K8sPodMeta, error) {
 				imgSpec = strings.TrimSpace(cs.Image)
 			}
 			img := strings.TrimSpace(cs.Image)
-			if strings.Contains(cs.ImageID, "@sha256:") {
-				// Prefer immutable digest reference when containerd/CRI-O provides it
-				img = strings.TrimPrefix(strings.TrimPrefix(cs.ImageID, "docker-pullable://"), "containerd://")
+			if strings.Contains(strings.ToLower(cs.ImageID), "@sha256:") {
+				// Prefer immutable digest reference when containerd/CRI-O/Docker provides it
+				img = strings.TrimSpace(cs.ImageID)
+				lowID := strings.ToLower(img)
+				for _, pref := range []string{"docker-pullable://", "containerd://", "cri-o://", "docker://"} {
+					if strings.HasPrefix(lowID, pref) {
+						img = strings.TrimSpace(img[len(pref):])
+						break
+					}
+				}
 			}
 			var imgSigned *bool
 			if signed {
@@ -563,7 +583,8 @@ func detectK8sImageSignatureAnnotation(annotations map[string]string) bool {
 	for k, v := range annotations {
 		kl := strings.ToLower(strings.TrimSpace(k))
 		vl := strings.ToLower(strings.TrimSpace(v))
-		if vl == "" || vl == "false" || vl == "failed" || vl == "unverified" {
+		switch vl {
+		case "", "false", "0", "no", "failed", "unverified", "unsigned", "denied", "error", "invalid":
 			continue
 		}
 		if strings.Contains(kl, "cosign.sigstore.dev") ||

@@ -7,6 +7,7 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.11
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (

@@ -379,8 +379,8 @@ func vcLogin(ctx context.Context, httpClient *http.Client, baseURL, user, pass s
 	if err == nil && tok != "" {
 		return tok, false, nil
 	}
-	// Fallback to vSphere 6.5/6.7/7.0 U1 REST session endpoint when /api/session returns 404
-	if status == http.StatusNotFound || err != nil {
+	// Fallback to vSphere 6.5/6.7/7.0 U1 REST session endpoint only on 404/405 (never retry bad creds on 401/403)
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed || (err == nil && tok == "") {
 		tok2, _, err2 := tryPost("/rest/com/vmware/cis/session")
 		if err2 == nil && tok2 != "" {
 			return tok2, true, nil
@@ -389,6 +389,9 @@ func vcLogin(ctx context.Context, httpClient *http.Client, baseURL, user, pass s
 			return "", false, err
 		}
 		return "", true, err2
+	}
+	if err != nil {
+		return "", false, err
 	}
 	return "", false, fmt.Errorf("empty vcenter session token")
 }

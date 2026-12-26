@@ -125,6 +125,7 @@ func LoadConfig(path string) (*Config, error) {
 			cfg.ZOSMFTargets[i].URL = expandBracedEnv(cfg.ZOSMFTargets[i].URL)
 			cfg.ZOSMFTargets[i].Username = expandBracedEnv(cfg.ZOSMFTargets[i].Username)
 			cfg.ZOSMFTargets[i].Password = expandBracedEnv(cfg.ZOSMFTargets[i].Password)
+			cfg.ZOSMFTargets[i].Token = expandBracedEnv(cfg.ZOSMFTargets[i].Token)
 		}
 		for i := range cfg.VCenterTargets {
 			cfg.VCenterTargets[i].URL = expandBracedEnv(cfg.VCenterTargets[i].URL)
@@ -316,7 +317,7 @@ func LoadConfig(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// expandBracedEnv expands ${VAR} references without disturbing literal $ characters in passwords.
+// expandBracedEnv expands ${VAR} references (valid POSIX env names) without disturbing literal $ characters in passwords.
 func expandBracedEnv(s string) string {
 	if !strings.Contains(s, "${") {
 		return s
@@ -326,15 +327,35 @@ func expandBracedEnv(s string) string {
 		if i+2 < len(s) && s[i] == '$' && s[i+1] == '{' {
 			if end := strings.IndexByte(s[i+2:], '}'); end > 0 {
 				key := s[i+2 : i+2+end]
-				out.WriteString(os.Getenv(key))
-				i = i + 2 + end + 1
-				continue
+				if isValidEnvName(key) {
+					out.WriteString(os.Getenv(key))
+					i = i + 2 + end + 1
+					continue
+				}
 			}
 		}
 		out.WriteByte(s[i])
 		i++
 	}
 	return out.String()
+}
+
+func isValidEnvName(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isAlpha {
+			return false
+		}
+		if !isAlpha && !isDigit {
+			return false
+		}
+	}
+	return true
 }
 
 // ResolveAppName matches a process's served directory or cmdline against configured app mappings.
@@ -346,7 +367,7 @@ func (c *Config) ResolveAppName(servedDir, cmdline string) string {
 // ResolveAppMapping returns the attributed application name and whether it matched an explicit mapping rule.
 func (c *Config) ResolveAppMapping(servedDir, cmdline string) (string, bool) {
 	for _, m := range c.AppMappings {
-		if m.PathPrefix != "" && strings.HasPrefix(servedDir, m.PathPrefix) {
+		if m.PathPrefix != "" && pathHasDirPrefix(servedDir, m.PathPrefix) {
 			return m.AppName, true
 		}
 		if m.CmdContains != "" && strings.Contains(cmdline, m.CmdContains) {
@@ -354,4 +375,19 @@ func (c *Config) ResolveAppMapping(servedDir, cmdline string) (string, bool) {
 		}
 	}
 	return c.App.Name, false
+}
+
+func pathHasDirPrefix(path, prefix string) bool {
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	if len(path) == len(prefix) {
+		return true
+	}
+	last := prefix[len(prefix)-1]
+	if last == '/' || last == '\\' {
+		return true
+	}
+	next := path[len(prefix)]
+	return next == '/' || next == '\\'
 }

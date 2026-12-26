@@ -530,10 +530,13 @@ func extractCargoLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 		if !inPkg {
 			continue
 		}
-		if strings.HasPrefix(line, "name =") {
-			name = parseTOMLStringVal(line)
-		} else if strings.HasPrefix(line, "version =") {
-			ver = parseTOMLStringVal(line)
+		if k, v, ok := parseTOMLKeyVal(line); ok {
+			switch k {
+			case "name":
+				name = v
+			case "version":
+				ver = v
+			}
 		}
 	}
 	flush()
@@ -558,8 +561,12 @@ func extractComposerLock(lockPath, sourceDir string) []model.CycloneDXComponent 
 	}
 	var comps []model.CycloneDXComponent
 	for _, p := range lock.Packages {
-		ver := strings.TrimPrefix(strings.TrimSpace(p.Version), "v")
-		if p.Name == "" || ver == "" {
+		name := strings.TrimSpace(p.Name)
+		ver := strings.TrimSpace(p.Version)
+		if len(ver) >= 2 && (ver[0] == 'v' || ver[0] == 'V') && ver[1] >= '0' && ver[1] <= '9' {
+			ver = ver[1:]
+		}
+		if name == "" || ver == "" {
 			continue
 		}
 		lic := ""
@@ -568,9 +575,9 @@ func extractComposerLock(lockPath, sourceDir string) []model.CycloneDXComponent 
 		}
 		comps = append(comps, model.CycloneDXComponent{
 			Type:     "library",
-			Name:     p.Name,
+			Name:     name,
 			Version:  ver,
-			PURL:     fmt.Sprintf("pkg:composer/%s@%s", p.Name, ver),
+			PURL:     fmt.Sprintf("pkg:composer/%s@%s", name, ver),
 			Licenses: model.MakeLicenseChoices(lic),
 			Properties: []model.CycloneDXProperty{
 				{Name: "karon:source_dir", Value: sourceDir},
@@ -672,10 +679,13 @@ func extractPythonTOMLLock(lockPath, sourceDir, scannerName string) []model.Cycl
 		if !inPkg {
 			continue
 		}
-		if strings.HasPrefix(line, "name =") {
-			name = parseTOMLStringVal(line)
-		} else if strings.HasPrefix(line, "version =") {
-			ver = parseTOMLStringVal(line)
+		if k, v, ok := parseTOMLKeyVal(line); ok {
+			switch k {
+			case "name":
+				name = v
+			case "version":
+				ver = v
+			}
 		}
 	}
 	flush()
@@ -698,11 +708,15 @@ func extractPipfileLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 	}
 	var comps []model.CycloneDXComponent
 	for name, entry := range lock.Default {
-		ver := strings.TrimPrefix(strings.TrimSpace(entry.Version), "==")
-		if name == "" || ver == "" {
+		rawVer := strings.TrimSpace(entry.Version)
+		if !strings.HasPrefix(rawVer, "==") {
 			continue
 		}
-		low := strings.ToLower(name)
+		ver := strings.TrimSpace(strings.TrimPrefix(rawVer, "=="))
+		if strings.TrimSpace(name) == "" || ver == "" || strings.ContainsAny(ver, "*<>!=~ ,") {
+			continue
+		}
+		low := strings.ToLower(strings.TrimSpace(name))
 		comps = append(comps, model.CycloneDXComponent{
 			Type:    "library",
 			Name:    low,
@@ -906,11 +920,18 @@ func extractSwiftPackageResolved(path, sourceDir string) []model.CycloneDXCompon
 		if pin.Identity == "" || ver == "" {
 			continue
 		}
-		// Derive GitHub/URL namespace when location is a standard git URL
-		loc := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(pin.Location, "https://"), "http://"), ".git")
+		// Derive GitHub/URL namespace safely (stripping any embedded git credentials first)
+		cleanLoc := SanitizeRepoURL(pin.Location)
+		lowLoc := strings.ToLower(cleanLoc)
+		if strings.HasPrefix(lowLoc, "https://") {
+			cleanLoc = cleanLoc[len("https://"):]
+		} else if strings.HasPrefix(lowLoc, "http://") {
+			cleanLoc = cleanLoc[len("http://"):]
+		}
+		cleanLoc = strings.TrimRight(strings.TrimSuffix(cleanLoc, ".git"), "/")
 		purl := fmt.Sprintf("pkg:swift/%s@%s", pin.Identity, ver)
-		if loc != "" {
-			purl = fmt.Sprintf("pkg:swift/%s@%s", loc, ver)
+		if cleanLoc != "" {
+			purl = fmt.Sprintf("pkg:swift/%s@%s", cleanLoc, ver)
 		}
 		comps = append(comps, model.CycloneDXComponent{
 			Type:    "library",
@@ -927,12 +948,42 @@ func extractSwiftPackageResolved(path, sourceDir string) []model.CycloneDXCompon
 	return comps
 }
 
+func parseTOMLKeyVal(line string) (string, string, bool) {
+	lhs, rhs, ok := strings.Cut(line, "=")
+	if !ok {
+		return "", "", false
+	}
+	key := strings.TrimSpace(lhs)
+	if key == "" {
+		return "", "", false
+	}
+	return key, parseTOMLStringVal(lhs + "=" + rhs), true
+}
+
 func parseTOMLStringVal(line string) string {
 	_, rhs, ok := strings.Cut(line, "=")
 	if !ok {
 		return ""
 	}
 	rhs = strings.TrimSpace(rhs)
-	rhs = strings.Trim(rhs, `"'`)
-	return rhs
+	if len(rhs) == 0 {
+		return ""
+	}
+	if rhs[0] == '"' || rhs[0] == '\'' {
+		quote := rhs[0]
+		for i := 1; i < len(rhs); i++ {
+			if quote == '"' && rhs[i] == '\\' && i+1 < len(rhs) {
+				i++
+				continue
+			}
+			if rhs[i] == quote {
+				return rhs[1:i]
+			}
+		}
+		return strings.Trim(rhs, `"'`)
+	}
+	if idx := strings.IndexByte(rhs, '#'); idx >= 0 {
+		rhs = rhs[:idx]
+	}
+	return strings.TrimSpace(rhs)
 }

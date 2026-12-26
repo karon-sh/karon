@@ -26,8 +26,9 @@ import (
 const maxManifestReadBytes int64 = 16 << 20 // 16 MB safety cap per manifest/lockfile
 
 var (
-	reReqLine = regexp.MustCompile(`^([A-Za-z0-9_.\-]+)\s*==\s*([A-Za-z0-9_.\-+]+)`)
-	reJarFile = regexp.MustCompile(`^([a-zA-Z0-9_.\-]+?)-(\d+\.\d+(?:\.\d+)?(?:[-.][A-Za-z0-9]+)?)\.jar$`)
+	reReqLine     = regexp.MustCompile(`^([A-Za-z0-9_.\-]+)(?:\[[A-Za-z0-9_,.\-\s]+\])?\s*==\s*([A-Za-z0-9_.\-+]+)`)
+	reExactSemver = regexp.MustCompile(`^\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.\-]+)?(?:\+[A-Za-z0-9.\-]+)?$`)
+	reJarFile     = regexp.MustCompile(`^([a-zA-Z0-9_.\-]+?)-(\d+\.\d+(?:\.\d+)?(?:[-.][A-Za-z0-9]+)?)\.jar$`)
 )
 
 // SBOMCollector extracts OS, runtime, and library dependencies using Syft (when available)
@@ -550,8 +551,8 @@ func extractPackageJSON(pkgPath, sourceDir string) []model.CycloneDXComponent {
 	}
 	var comps []model.CycloneDXComponent
 	for name, rawVer := range pkg.Dependencies {
-		ver := strings.TrimLeft(strings.TrimSpace(rawVer), "^~>=< ")
-		if ver == "" || strings.ContainsAny(ver, "*xX ") {
+		ver := strings.TrimPrefix(strings.TrimLeft(strings.TrimSpace(rawVer), "^~>=< "), "v")
+		if !reExactSemver.MatchString(ver) {
 			continue
 		}
 		comps = append(comps, model.CycloneDXComponent{
@@ -619,15 +620,18 @@ func extractPomXML(pomPath, sourceDir string) []model.CycloneDXComponent {
 	}
 	var comps []model.CycloneDXComponent
 	for _, d := range pom.Dependencies {
-		if d.GroupID == "" || d.ArtifactID == "" || d.Version == "" || strings.HasPrefix(d.Version, "${") {
+		grp := strings.TrimSpace(d.GroupID)
+		art := strings.TrimSpace(d.ArtifactID)
+		ver := strings.TrimSpace(d.Version)
+		if grp == "" || art == "" || ver == "" || strings.HasPrefix(ver, "${") {
 			continue
 		}
 		comps = append(comps, model.CycloneDXComponent{
 			Type:    "library",
-			Group:   d.GroupID,
-			Name:    d.GroupID + ":" + d.ArtifactID,
-			Version: d.Version,
-			PURL:    fmt.Sprintf("pkg:maven/%s/%s@%s", d.GroupID, d.ArtifactID, d.Version),
+			Group:   grp,
+			Name:    grp + ":" + art,
+			Version: ver,
+			PURL:    fmt.Sprintf("pkg:maven/%s/%s@%s", grp, art, ver),
 			Properties: []model.CycloneDXProperty{
 				{Name: "karon:source_dir", Value: sourceDir},
 				{Name: "karon:ecosystem", Value: "Maven"},
@@ -685,9 +689,12 @@ func extractGoMod(gomodPath, sourceDir string) []model.CycloneDXComponent {
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "require (") {
-			inRequire = true
-			continue
+		if strings.HasPrefix(line, "require") {
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "require"))
+			if strings.HasPrefix(rest, "(") {
+				inRequire = true
+				continue
+			}
 		}
 		if inRequire && line == ")" {
 			inRequire = false

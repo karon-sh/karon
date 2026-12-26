@@ -214,12 +214,15 @@ func collectGCPServerlessWithClient(ctx context.Context, target GCPServerlessTar
 		served := firstNonEmpty(svc.URI, svc.Name)
 		scannedPaths = append(scannedPaths, served)
 
-		// Properly parse digest-pinned images (repo/svc@sha256:abc) vs tag-pinned (repo/svc:v1)
+		// Properly parse digest-pinned images (repo/svc@sha256:abc or repo/svc:v1@sha256:abc) vs tag-pinned (repo/svc:v1)
 		imgRepo := img
 		imgVer := "latest"
 		if atIdx := strings.Index(img, "@"); atIdx > 0 {
 			imgRepo = img[:atIdx]
 			imgVer = img[atIdx+1:]
+			if colonIdx := strings.LastIndex(imgRepo, ":"); colonIdx > strings.LastIndex(imgRepo, "/") {
+				imgRepo = imgRepo[:colonIdx]
+			}
 		} else if idx := strings.LastIndex(img, ":"); idx > strings.LastIndex(img, "/") {
 			imgRepo = img[:idx]
 			imgVer = img[idx+1:]

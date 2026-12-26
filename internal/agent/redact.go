@@ -17,7 +17,7 @@ var (
 	reQuerySecret = regexp.MustCompile(`(?i)([?&](?:sig|sv_sig|access_token|api_key|apikey|token|secret|password|auth|key)=)([^&\s"']+)`)
 
 	// 3. Mask Authorization / API-Key HTTP headers (Bearer, Basic, Token, ApiKey, Digest, X-API-Key, etc.)
-	reAuthHeader = regexp.MustCompile(`(?i)((?:Authorization:\s*(?:Bearer|Basic|Token|ApiKey|Digest)|X-API-Key:|Api-Token:|DD-API-KEY:)\s*)("[^"]+"|'[^']+'|\S+)`)
+	reAuthHeader = regexp.MustCompile(`(?i)((?:Authorization:\s*(?:Bearer|Basic|Token|ApiKey|Digest)|X-API-Key:|Api-Token:|DD-API-KEY:)\s*)("[^"]+"|'[^']+'|[^\s"']+)`)
 
 	// 4. Mask key=value secrets on command lines (-Djavax.net.ssl.keyStorePassword=..., --password="foo bar", API_KEY=...)
 	reKVSecret = regexp.MustCompile(
@@ -30,7 +30,9 @@ var (
 	)
 
 	// 6. Mask common short credential flags (-p pass, redis-cli -a pass, curl -u user:pass)
-	reShortFlagSecret = regexp.MustCompile(`((?:^|\s)(?:-[pau]|--user)\s+)("[^"]+"|'[^']+'|[^\s\-]\S*)`)
+	//    plus MySQL/MariaDB attached password syntax (mysql -u root -pMySecret123)
+	reShortFlagSecret   = regexp.MustCompile(`((?:^|\s)(?:-[pau]|--user)\s+)("[^"]+"|'[^']+'|[^\s\-]\S*)`)
+	reMySQLAttachedPass = regexp.MustCompile(`(?i)((?:^|\s)(?:mysql|mysqldump|mariadb)\b[^\n]*?\s-p)("[^"]+"|'[^']+'|[^\s"']+)`)
 
 	// 7. Mask raw well-known high-entropy token/key formats even without flag names
 	reRawJWT        = regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b`)
@@ -68,15 +70,21 @@ func RedactCmdlineWithCount(cmdline string) (string, int) {
 		{reKVSecret, "${1}REDACTED"},
 		{reFlagSecret, "${1}REDACTED"},
 		{reShortFlagSecret, "${1}REDACTED"},
+		{reMySQLAttachedPass, "${1}REDACTED"},
 		{reRawJWT, "REDACTED_JWT"},
 		{reRawAWSKey, "REDACTED_AWS_KEY"},
 		{reRawGitHubTok, "REDACTED_GIT_TOKEN"},
 		{reRawSlackTok, "REDACTED_SLACK_TOKEN"},
 		{reRawGCPKey, "REDACTED_GCP_KEY"},
 	} {
-		if matches := item.re.FindAllStringIndex(out, -1); len(matches) > 0 {
-			count += len(matches)
-			out = item.re.ReplaceAllString(out, item.repl)
+		if item.re.MatchString(out) {
+			out = item.re.ReplaceAllStringFunc(out, func(match string) string {
+				replaced := item.re.ReplaceAllString(match, item.repl)
+				if replaced != match {
+					count++
+				}
+				return replaced
+			})
 		}
 	}
 	return out, count

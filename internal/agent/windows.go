@@ -33,8 +33,7 @@ var (
 func parseWindowsHostInfo(info *model.HostInfo) {
 	combined := strings.TrimSpace(info.OSName + " " + info.OSVersion)
 	if m := reWinServerYear.FindStringSubmatch(combined); len(m) >= 2 {
-		cycle := strings.ToLower(strings.TrimSpace(m[1]))
-		cycle = strings.ReplaceAll(cycle, " ", "-")
+		cycle := strings.ToLower(strings.Join(strings.Fields(m[1]), "-"))
 		info.OSDistro = "windows-server"
 		info.OSName = "Microsoft Windows Server"
 		info.OSVersion = strings.ToUpper(strings.ReplaceAll(cycle, "-", " "))
@@ -104,7 +103,7 @@ func parseIISApplicationHostConfigBytes(data []byte) map[string]IISSiteInfo {
 		for _, b := range site.Bindings.List {
 			if m := reIISBinding.FindStringSubmatch(b.BindingInfo); len(m) == 2 {
 				var p uint32
-				if _, err := fmt.Sscanf(m[1], "%d", &p); err == nil && p > 0 && !seenPort[p] {
+				if _, err := fmt.Sscanf(m[1], "%d", &p); err == nil && p > 0 && p <= 65535 && !seenPort[p] {
 					seenPort[p] = true
 					ports = append(ports, p)
 				}
@@ -375,12 +374,34 @@ func extractNuGetDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 		}
 	}
 
-	// 3. *.csproj PackageReference fallback
+	// 3. *.csproj PackageReference fallback (XML parser handles any attribute order, child <Version>, and skips comments)
 	if len(comps) == 0 {
 		if matches, err := filepath.Glob(filepath.Join(accessDir, "*.csproj")); err == nil {
 			for _, p := range matches {
 				data, err := readFileCapped(p, maxManifestReadBytes)
 				if err != nil {
+					continue
+				}
+				var proj struct {
+					ItemGroups []struct {
+						PackageRefs []struct {
+							Include      string `xml:"Include,attr"`
+							Update       string `xml:"Update,attr"`
+							VersionAttr  string `xml:"Version,attr"`
+							VersionChild string `xml:"Version"`
+						} `xml:"PackageReference"`
+					} `xml:"ItemGroup"`
+				}
+				if xml.Unmarshal(data, &proj) == nil {
+					for _, ig := range proj.ItemGroups {
+						for _, pr := range ig.PackageRefs {
+							name := firstStr(pr.Include, pr.Update)
+							ver := firstStr(pr.VersionAttr, pr.VersionChild)
+							if name != "" && ver != "" {
+								addNuGet(name, ver, "native-nuget-csproj")
+							}
+						}
+					}
 					continue
 				}
 				for _, m := range reCsprojPkgRef.FindAllSubmatch(data, -1) {

@@ -101,7 +101,7 @@ func collectAWSLambdaWithClient(ctx context.Context, target AWSLambdaTarget, age
 		path := "/2015-03-31/functions"
 		query := ""
 		if marker != "" {
-			query = "Marker=" + url.QueryEscape(marker)
+			query = "Marker=" + strings.ReplaceAll(url.QueryEscape(marker), "+", "%20")
 		}
 		fullURL := baseURL + path
 		if query != "" {
@@ -135,7 +135,7 @@ func collectAWSLambdaWithClient(ctx context.Context, target AWSLambdaTarget, age
 			return nil, fmt.Errorf("decode aws lambda response: %w", err)
 		}
 		allFuncs = append(allFuncs, out.Functions...)
-		if out.NextMarker == "" {
+		if out.NextMarker == "" || out.NextMarker == marker {
 			break
 		}
 		marker = out.NextMarker

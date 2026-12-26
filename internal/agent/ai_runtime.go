@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	reAIModelFlag = regexp.MustCompile(`(?:--model(?:_name|_id|_path)?|-m)\s*=?\s*([^\s'"]+)`)
-	reGGUFFile    = regexp.MustCompile(`([^\s/\\]+\.(?:gguf|safetensors|onnx|pt|pth|pkl))`)
+	reAIModelFlag = regexp.MustCompile(`(?:--model(?:[_-](?:name|id|path|repository))?)\s*=?\s*([^\s'"]+)`)
+	reGGUFFile    = regexp.MustCompile(`(?i)([^\s/\\]+\.(?:gguf|safetensors|onnx|pt|pth|pkl))`)
 )
 
 // classifyAIRuntime detects live AI/LLM inference servers and vector databases:
@@ -67,16 +67,23 @@ func (c *ProcessCrawler) classifyAIRuntime(pi *model.ProcessInfo, exeBase, baseN
 
 // ExtractAIModelIdentifier passively extracts a served LLM/ML model name or weight filename from CLI args.
 func ExtractAIModelIdentifier(cmdline string, args []string) string {
-	// Pass 1: explicit long flags (--model, --model-id, --model-path, --model-repository) always win
-	// over short `-m`, because `python3 -m vllm.entrypoints... --model org/model` uses `-m` for Python module!
+	if len(args) == 0 && strings.TrimSpace(cmdline) != "" {
+		args = strings.Fields(cmdline)
+	}
+	longFlags := []string{
+		"--model", "--model-id", "--model-path", "--model-repository",
+		"--model_name", "--model_id", "--model_path", "--model_repository",
+	}
+	// Pass 1: explicit long flags always win over short `-m`, because `python3 -m <mod> --model org/model`
+	// uses `-m` for the Python module!
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if (a == "--model" || a == "--model-id" || a == "--model-path" || a == "--model-repository") && i+1 < len(args) {
-			return strings.TrimSpace(args[i+1])
-		}
-		for _, pref := range []string{"--model=", "--model-id=", "--model-path=", "--model-repository="} {
-			if strings.HasPrefix(a, pref) {
-				return strings.TrimSpace(strings.TrimPrefix(a, pref))
+		a := strings.Trim(args[i], `"'`)
+		for _, fl := range longFlags {
+			if a == fl && i+1 < len(args) {
+				return strings.Trim(strings.TrimSpace(args[i+1]), `"'`)
+			}
+			if strings.HasPrefix(a, fl+"=") {
+				return strings.Trim(strings.TrimSpace(strings.TrimPrefix(a, fl+"=")), `"'`)
 			}
 		}
 	}
@@ -85,7 +92,7 @@ func ExtractAIModelIdentifier(cmdline string, args []string) string {
 	if !isPython {
 		for i := 0; i < len(args)-1; i++ {
 			if args[i] == "-m" {
-				return strings.TrimSpace(args[i+1])
+				return strings.Trim(strings.TrimSpace(args[i+1]), `"'`)
 			}
 		}
 	}
@@ -177,14 +184,32 @@ func isAIRuntime(rt string) bool {
 }
 
 // DetectUnsafePickleArtifacts checks whether an AI/ML workload references unsafe Python pickle
-// weight files (.pkl, .pt, .pth) instead of safe formats (.safetensors, .gguf).
+// weight files (.pkl, .pickle, .pt, .pth) instead of safe formats (.safetensors, .gguf).
 func DetectUnsafePickleArtifacts(p model.ProcessInfo) []string {
 	var hits []string
+	seen := map[string]bool{}
+	addHit := func(h string) {
+		if h != "" && !seen[h] {
+			seen[h] = true
+			hits = append(hits, h)
+		}
+	}
 	check := func(s string) {
-		low := strings.ToLower(s)
-		for _, ext := range []string{".pkl", ".pickle", ".pt", ".pth"} {
-			if strings.Contains(low, ext) {
-				hits = append(hits, ext)
+		for _, rawTok := range strings.Fields(s) {
+			// Split flag=value forms so --model=/models/a.pt is inspected on its value portion
+			if _, rhs, ok := strings.Cut(rawTok, "="); ok && rhs != "" {
+				rawTok = rhs
+			}
+			tok := strings.ToLower(strings.Trim(rawTok, `"'(),;[]{}`))
+			if tok == "" || strings.Contains(tok, "://") {
+				continue
+			}
+			// Check longest extensions first so ".pth" never double-counts as ".pt".
+			for _, ext := range []string{".pickle", ".pkl", ".pth", ".pt"} {
+				if strings.HasSuffix(tok, ext) && len(tok) > len(ext) {
+					addHit(ext)
+					break
+				}
 			}
 		}
 	}
@@ -197,8 +222,8 @@ func DetectUnsafePickleArtifacts(p model.ProcessInfo) []string {
 					continue
 				}
 				low := strings.ToLower(ent.Name())
-				if strings.HasSuffix(low, ".pkl") || strings.HasSuffix(low, ".pt") || strings.HasSuffix(low, ".pth") {
-					hits = append(hits, ent.Name())
+				if strings.HasSuffix(low, ".pkl") || strings.HasSuffix(low, ".pickle") || strings.HasSuffix(low, ".pt") || strings.HasSuffix(low, ".pth") {
+					addHit(ent.Name())
 					break
 				}
 			}

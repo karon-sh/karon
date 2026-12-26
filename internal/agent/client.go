@@ -23,7 +23,10 @@ import (
 	"github.com/karon-sh/karon/internal/model"
 )
 
-const maxSpoolFiles = 10
+const (
+	maxSpoolFiles       = 10
+	maxRetryBackoffWait = 30 * time.Second
+)
 
 var spoolSeq atomic.Uint64
 
@@ -203,13 +206,7 @@ func (c *Client) postGzipPayload(ctx context.Context, payload []byte) error {
 		}
 
 		if attempt < attempts {
-			baseWait := baseDur << (attempt - 1)
-			// ±25% jitter prevents fleet-wide synchronized retry storms after a server restart
-			jitterFactor := 0.75 + rand.Float64()*0.5
-			wait := time.Duration(float64(baseWait) * jitterFactor)
-			if wait < 10*time.Millisecond {
-				wait = 10 * time.Millisecond
-			}
+			wait := computeRetryBackoff(baseDur, attempt)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -218,6 +215,37 @@ func (c *Client) postGzipPayload(ctx context.Context, payload []byte) error {
 		}
 	}
 	return lastErr
+}
+
+func computeRetryBackoff(baseDur time.Duration, attempt int) time.Duration {
+	if baseDur <= 0 {
+		baseDur = 250 * time.Millisecond
+	}
+	if attempt < 1 {
+		attempt = 1
+	}
+	shift := attempt - 1
+	if shift > 16 {
+		shift = 16
+	}
+	baseWait := baseDur
+	for i := 0; i < shift; i++ {
+		if baseWait >= maxRetryBackoffWait {
+			baseWait = maxRetryBackoffWait
+			break
+		}
+		baseWait *= 2
+	}
+	if baseWait > maxRetryBackoffWait {
+		baseWait = maxRetryBackoffWait
+	}
+	// ±25% jitter prevents fleet-wide synchronized retry storms after a server restart
+	jitterFactor := 0.75 + rand.Float64()*0.5
+	wait := time.Duration(float64(baseWait) * jitterFactor)
+	if wait < 10*time.Millisecond {
+		wait = 10 * time.Millisecond
+	}
+	return wait
 }
 
 func (c *Client) spoolPayload(payload []byte) error {
@@ -295,6 +323,7 @@ func (c *Client) EvaluateSnapshotPolicy(ctx context.Context, snap *model.Snapsho
 	if err != nil {
 		return false, nil, fmt.Errorf("marshal candidate snapshot: %w", err)
 	}
+	failOn = strings.TrimSpace(failOn)
 	if failOn == "" {
 		failOn = "high"
 	}
@@ -313,12 +342,14 @@ func (c *Client) EvaluateSnapshotPolicy(ctx context.Context, snap *model.Snapsho
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return false, body, fmt.Errorf("policy gate returned %d: %s", resp.StatusCode, string(body))
 	}
 	var parsed struct {
 		OverallStatus string `json:"overall_status"`
 	}
-	_ = json.Unmarshal(body, &parsed)
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return false, body, fmt.Errorf("decode policy gate response: %w", err)
+	}
 	return parsed.OverallStatus == "PASS", body, nil
 }

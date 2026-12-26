@@ -120,13 +120,24 @@ func CertNeedsRotation(certPath string, renewBefore time.Duration) (bool, time.T
 	if err != nil {
 		return false, time.Time{}, "", err
 	}
-	blk, _ := pem.Decode(raw)
-	if blk == nil {
-		return false, time.Time{}, "", fmt.Errorf("invalid certificate PEM")
+	var cert *x509.Certificate
+	rest := raw
+	for len(rest) > 0 {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		if blk.Type != "CERTIFICATE" {
+			continue
+		}
+		if parsed, perr := x509.ParseCertificate(blk.Bytes); perr == nil {
+			cert = parsed
+			break
+		}
 	}
-	cert, err := x509.ParseCertificate(blk.Bytes)
-	if err != nil {
-		return false, time.Time{}, "", err
+	if cert == nil {
+		return false, time.Time{}, "", fmt.Errorf("invalid certificate PEM")
 	}
 	if renewBefore <= 0 {
 		renewBefore = 14 * 24 * time.Hour
@@ -178,6 +189,9 @@ func RotateAgentCertIfNeeded(ctx context.Context, client *Client, enrollDir stri
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return false, err
+	}
+	if strings.TrimSpace(out.ClientCertPEM) == "" {
+		return false, fmt.Errorf("cert rotation response missing client_cert_pem")
 	}
 	if _, err := writeEnrolledPKI(enrollDir, keyPEM, []byte(out.ClientCertPEM), []byte(out.CACertPEM), out.CommonName, out.NotAfter, "", "", ""); err != nil {
 		return false, err

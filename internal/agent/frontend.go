@@ -57,9 +57,9 @@ var (
 	reYarnVersion  = regexp.MustCompile(`^\s+version[:\s]+"?([^"\s]+)"?`)
 	rePnpmPkgKey   = regexp.MustCompile(`^\s{2}['"]?/?(@?[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)?)[/@](\d+\.\d+\.\d+[^'"(\s:]*)`)
 
-	// Web server root directives
-	reNginxRoot     = regexp.MustCompile(`(?m)^\s*root\s+([^;\s]+)\s*;`)
-	reApacheDocRoot = regexp.MustCompile(`(?im)^\s*DocumentRoot\s+"?([^"\s]+)"?`)
+	// Web server root directives (supports unquoted, double-quoted, and single-quoted paths including spaces)
+	reNginxRoot     = regexp.MustCompile(`(?:^|[;\s{])root\s+(?:"([^"]+)"|'([^']+)'|([^;\s"']+))\s*;`)
+	reApacheDocRoot = regexp.MustCompile(`(?i)^\s*DocumentRoot\s+(?:"([^"]+)"|'([^']+)'|([^\s"']+))`)
 )
 
 // extractFrontendBundleDeps scans a served web/SPA directory for static frontend JS/CSS libraries
@@ -306,10 +306,17 @@ func isAbsAnyOS(dir string) bool {
 
 // parseNginxRootFromConfig extracts the first served `root <dir>;` directory from nginx config text.
 func parseNginxRootFromConfig(content string) string {
-	for _, m := range reNginxRoot.FindAllStringSubmatch(content, -1) {
-		dir := strings.Trim(strings.TrimSpace(m[1]), `"'`)
-		if dir != "" && isAbsAnyOS(dir) {
-			return dir
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		for _, m := range reNginxRoot.FindAllStringSubmatch(line, -1) {
+			dir := strings.TrimSpace(firstNonEmptyAgent(m[1], m[2], m[3]))
+			if dir != "" && isAbsAnyOS(dir) {
+				return dir
+			}
 		}
 	}
 	return ""
@@ -317,10 +324,26 @@ func parseNginxRootFromConfig(content string) string {
 
 // parseApacheDocRootFromConfig extracts the first `DocumentRoot <dir>` directory from Apache httpd config text.
 func parseApacheDocRootFromConfig(content string) string {
-	for _, m := range reApacheDocRoot.FindAllStringSubmatch(content, -1) {
-		dir := strings.Trim(strings.TrimSpace(m[1]), `"'`)
-		if dir != "" && isAbsAnyOS(dir) {
-			return dir
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if m := reApacheDocRoot.FindStringSubmatch(line); len(m) == 4 {
+			dir := strings.TrimSpace(firstNonEmptyAgent(m[1], m[2], m[3]))
+			if dir != "" && isAbsAnyOS(dir) {
+				return dir
+			}
+		}
+	}
+	return ""
+}
+
+func firstNonEmptyAgent(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
 		}
 	}
 	return ""

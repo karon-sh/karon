@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"runtime"
 	"strconv"
@@ -52,8 +53,7 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 			strings.Contains(cmdLower, "--inspect") ||
 			strings.Contains(cmdLower, "debugpy") ||
 			strings.Contains(cmdLower, "dlv ")
-		debugPort := findMatchingPort(p.ListeningPorts, []uint32{5005, 9229, 5678, 2345})
-		debugExp := portSpecificExposure(p.ListeningBindings, debugPort, p.Exposure)
+		debugPort, debugExp := findMostExposedPort(p.ListeningPorts, []uint32{5005, 9229, 5678, 2345}, p.ListeningBindings, p.Exposure)
 		if (debugPort > 0 || hasDebugFlag) && debugExp != "loopback" && debugExp != "none" {
 			portDesc := ""
 			if debugPort > 0 {
@@ -73,8 +73,7 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 		}
 
 		// 3. Unencrypted datastore / broker exposed on all interfaces (0.0.0.0 / ::)
-		dsPort := findMatchingPort(p.ListeningPorts, []uint32{6379, 27017, 11211, 9200, 5672})
-		dsExp := portSpecificExposure(p.ListeningBindings, dsPort, p.Exposure)
+		dsPort, dsExp := findMostExposedPort(p.ListeningPorts, []uint32{6379, 27017, 11211, 9200, 5672}, p.ListeningBindings, p.Exposure)
 		if dsPort > 0 && isDatastorePortExposed([]uint32{dsPort}, dsExp) {
 			proto := InferServiceProtocol(dsPort)
 			add(model.SecurityFinding{
@@ -209,9 +208,8 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 		if p.Runtime == "elasticsearch" || p.Runtime == "opensearch" {
 			secDisabled := strings.Contains(cmdLower, "xpack.security.enabled=false") ||
 				strings.Contains(cmdLower, "plugins.security.disabled=true")
-			sPort := findMatchingPort(p.ListeningPorts, []uint32{9200, 9300})
-			sExp := portSpecificExposure(p.ListeningBindings, sPort, p.Exposure)
-			if secDisabled && sExp != "loopback" {
+			_, sExp := findMostExposedPort(p.ListeningPorts, []uint32{9200, 9300}, p.ListeningBindings, p.Exposure)
+			if secDisabled && sExp != "loopback" && sExp != "none" {
 				add(model.SecurityFinding{
 					CheckID:     "search-unauthenticated",
 					Severity:    "CRITICAL",
@@ -227,8 +225,7 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 		}
 
 		// 12. Critical backend control planes exposed without loopback/TLS isolation (ZooKeeper :2181, etcd :2379, Vault -dev, Consul :8500, RabbitMQ mgmt :15672)
-		if ctrlPort := findMatchingPort(p.ListeningPorts, []uint32{2181, 2379, 8500, 15672}); ctrlPort > 0 {
-			cExp := portSpecificExposure(p.ListeningBindings, ctrlPort, p.Exposure)
+		if ctrlPort, cExp := findMostExposedPort(p.ListeningPorts, []uint32{2181, 2379, 8500, 15672}, p.ListeningBindings, p.Exposure); ctrlPort > 0 {
 			if cExp != "loopback" && cExp != "none" &&
 				(p.Runtime == "zookeeper" || p.Runtime == "etcd" || p.Runtime == "consul" || p.Runtime == "rabbitmq") {
 				add(model.SecurityFinding{
@@ -244,7 +241,7 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 				})
 			}
 		}
-		if p.Runtime == "vault" && strings.Contains(cmdLower, " -dev") {
+		if p.Runtime == "vault" && (strings.Contains(cmdLower, " -dev") || strings.Contains(cmdLower, " --dev")) {
 			add(model.SecurityFinding{
 				CheckID:     "infra-control-exposed",
 				Severity:    "CRITICAL",
@@ -260,8 +257,7 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 
 		// 13. Shadow AI / unauthenticated LLM inference endpoint exposed beyond loopback
 		if p.Runtime == "ollama" || p.Runtime == "vllm" || p.Runtime == "llama-cpp" || p.Runtime == "triton" || p.Runtime == "tgi" || p.Runtime == "litellm" {
-			aiPort := findMatchingPort(p.ListeningPorts, []uint32{11434, 8000, 8001, 8080, 3000, 4000})
-			aiExp := portSpecificExposure(p.ListeningBindings, aiPort, p.Exposure)
+			aiPort, aiExp := findMostExposedPort(p.ListeningPorts, []uint32{11434, 8000, 8001, 8080, 3000, 4000}, p.ListeningBindings, p.Exposure)
 			if aiPort > 0 && aiExp != "loopback" && aiExp != "none" {
 				add(model.SecurityFinding{
 					CheckID:     "shadow-ai-exposed",
@@ -309,14 +305,26 @@ func InspectContainerImageRef(specRef, resolvedRef string) (isLatest bool, missi
 	if ref == "" {
 		return false, false
 	}
-	// Strip common runtime URI prefixes if present
+	// Strip common runtime URI prefixes case-insensitively
+	lowerRef := strings.ToLower(ref)
 	for _, pref := range []string{"docker-pullable://", "docker://", "containerd://", "cri-o://"} {
-		ref = strings.TrimPrefix(ref, pref)
+		if strings.HasPrefix(lowerRef, pref) {
+			ref = strings.TrimSpace(ref[len(pref):])
+			break
+		}
 	}
-	// Digest-pinned reference (either image@sha256:... or image:tag@sha256:...) is immutable
-	if idx := strings.Index(ref, "@sha256:"); idx > 0 {
+	if ref == "" {
+		return false, false
+	}
+	// Digest-pinned reference (image@sha256:<hex> or image:tag@sha256:<hex>) is immutable only with valid hex digest
+	if idx := strings.Index(strings.ToLower(ref), "@sha256:"); idx > 0 {
 		digestHex := strings.TrimSpace(ref[idx+len("@sha256:"):])
-		if len(digestHex) >= 32 {
+		if isHexSHA256Digest(digestHex) {
+			return false, false
+		}
+		// Malformed digest: inspect the pre-'@' reference so :latest / untagged refs are still classified accurately
+		ref = strings.TrimSpace(ref[:idx])
+		if ref == "" {
 			return false, false
 		}
 	}
@@ -339,19 +347,56 @@ func InspectContainerImageRef(specRef, resolvedRef string) (isLatest bool, missi
 	return false, true
 }
 
+func isHexSHA256Digest(s string) bool {
+	if len(s) < 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func findMostExposedPort(ports, candidates []uint32, bindings []string, fallback string) (uint32, string) {
+	candSet := make(map[uint32]bool, len(candidates))
+	for _, c := range candidates {
+		candSet[c] = true
+	}
+	var bestPort uint32
+	bestExp := fallback
+	bestRank := -1
+	for _, p := range ports {
+		if !candSet[p] {
+			continue
+		}
+		exp := portSpecificExposure(bindings, p, fallback)
+		rank := exposureRank(exp)
+		if bestPort == 0 || rank > bestRank {
+			bestPort = p
+			bestExp = exp
+			bestRank = rank
+		}
+	}
+	return bestPort, bestExp
+}
+
 func portSpecificExposure(bindings []string, port uint32, fallback string) string {
 	if port == 0 || len(bindings) == 0 {
 		return fallback
 	}
-	suffix := fmt.Sprintf(":%d", port)
+	wantPort := strconv.FormatUint(uint64(port), 10)
 	best := ""
 	for _, b := range bindings {
-		if strings.HasSuffix(b, suffix) {
-			ip := strings.Trim(strings.TrimSuffix(b, suffix), "[]")
-			exp := classifyBindExposure(ip)
-			if exposureRank(exp) > exposureRank(best) {
-				best = exp
-			}
+		host, bPort, err := net.SplitHostPort(strings.TrimSpace(b))
+		if err != nil || bPort != wantPort {
+			continue
+		}
+		exp := classifyBindExposure(host)
+		if exposureRank(exp) > exposureRank(best) {
+			best = exp
 		}
 	}
 	if best == "" {

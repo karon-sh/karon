@@ -96,6 +96,9 @@ func collectAzureFunctionsWithClient(ctx context.Context, target AzureFunctionsT
 			return nil, fmt.Errorf("decode azure sites response: %w", err)
 		}
 		allSites = append(allSites, out.Value...)
+		if out.NextLink == "" || out.NextLink == nextURL {
+			break
+		}
 		nextURL = out.NextLink
 	}
 

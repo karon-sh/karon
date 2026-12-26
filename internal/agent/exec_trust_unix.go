@@ -20,7 +20,7 @@ var trustedUnixExecPrefixes = []string{
 	"/usr/lib/",
 	"/usr/lib64/",
 	"/usr/libexec/",
-	"/usr/java",
+	"/usr/java/",
 	"/usr/opt/",
 	"/opt/homebrew/",
 	"/opt/freeware/",

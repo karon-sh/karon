@@ -22,6 +22,9 @@ func ScanContainerImage(ctx context.Context, imageRef string, cfg *Config, agent
 	}
 	start := time.Now()
 
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
 	appMeta := cfg.App
 	hostName, _ := os.Hostname()
 	if appMeta.Name == "" || appMeta.Name == "unknown" || (hostName != "" && appMeta.Name == hostName) {
@@ -128,9 +131,22 @@ func ScanContainerImage(ctx context.Context, imageRef string, cfg *Config, agent
 }
 
 func deriveAppNameFromImage(ref string) string {
-	clean := strings.TrimPrefix(ref, "dir:")
-	clean = strings.Split(clean, "@")[0]
-	clean = strings.Split(clean, ":")[0]
+	clean := strings.TrimSpace(ref)
+	low := strings.ToLower(clean)
+	for _, pref := range []string{"dir:", "docker-pullable://", "docker://", "containerd://", "cri-o://"} {
+		if strings.HasPrefix(low, pref) {
+			clean = clean[len(pref):]
+			break
+		}
+	}
+	if at := strings.Index(clean, "@"); at >= 0 {
+		clean = clean[:at]
+	}
+	// Strip tag only after the final '/' so registry ports (localhost:5000/org/app) are preserved.
+	lastSlash := strings.LastIndex(clean, "/")
+	if colon := strings.LastIndex(clean, ":"); colon > lastSlash {
+		clean = clean[:colon]
+	}
 	parts := strings.Split(strings.Trim(clean, "/"), "/")
 	if len(parts) > 0 && parts[len(parts)-1] != "" {
 		return parts[len(parts)-1]

@@ -285,28 +285,35 @@ func SanitizeRepoURL(raw string) string {
 	if s == "" {
 		return ""
 	}
-	s = strings.TrimPrefix(s, "git+")
-	s = strings.TrimSuffix(s, ".git")
-
-	// Shorthand "github:owner/repo"
-	if strings.HasPrefix(s, "github:") {
-		return "https://github.com/" + strings.TrimPrefix(s, "github:")
+	if len(s) >= 4 && strings.EqualFold(s[:4], "git+") {
+		s = s[4:]
 	}
-	// SCP-style [user[:pass]@]host:org/repo (strip any embedded token/password before @)
+
+	// Shorthand "github:owner/repo" (strip query/fragment tokens and .git)
+	if len(s) >= 7 && strings.EqualFold(s[:7], "github:") {
+		rest := s[7:]
+		rest = strings.SplitN(rest, "?", 2)[0]
+		rest = strings.SplitN(rest, "#", 2)[0]
+		rest = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(rest), ".git"), "/")
+		return "https://github.com/" + rest
+	}
+	// SCP-style [user[:pass]@]host:org/repo (use LastIndex('@') so passwords containing '@' never leak!)
 	if !strings.Contains(s, "://") && strings.Contains(s, "@") {
-		if _, afterAt, ok := strings.Cut(s, "@"); ok {
+		if lastAt := strings.LastIndex(s, "@"); lastAt >= 0 {
+			afterAt := s[lastAt+1:]
 			if host, path, ok2 := strings.Cut(afterAt, ":"); ok2 && host != "" {
-				path = strings.Split(path, "?")[0]
-				path = strings.Split(path, "#")[0]
+				path = strings.SplitN(path, "?", 2)[0]
+				path = strings.SplitN(path, "#", 2)[0]
 				return "https://" + host + "/" + strings.TrimPrefix(strings.TrimSuffix(path, ".git"), "/")
 			}
 		}
 	}
 	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
-		u.User = nil     // never leak PATs or passwords!
-		u.RawQuery = ""  // never leak ?access_token=... or SAS tokens!
+		u.User = nil    // never leak PATs or passwords!
+		u.RawQuery = "" // never leak ?access_token=... or SAS tokens!
 		u.Fragment = ""
-		if u.Scheme == "ssh" || u.Scheme == "git" {
+		lowScheme := strings.ToLower(u.Scheme)
+		if lowScheme == "ssh" || lowScheme == "git" {
 			u.Scheme = "https"
 		}
 		return strings.TrimSuffix(u.String(), ".git")

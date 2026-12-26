@@ -75,7 +75,7 @@ func inspectProcMapsForCobol(mapsContent string) *cobolDetectResult {
 		if len(fields) < 6 {
 			continue
 		}
-		path := fields[len(fields)-1]
+		path := strings.TrimSpace(strings.TrimSuffix(strings.Join(fields[5:], " "), " (deleted)"))
 		if !strings.Contains(strings.ToLower(path), "cob") {
 			continue
 		}
