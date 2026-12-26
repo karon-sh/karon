@@ -21,6 +21,7 @@ interface Props {
   onSelectGuide: (slug: string) => void;
   onGoHome: () => void;
   onOpenPlatform?: () => void;
+  onOpenPricing?: () => void;
   onOpenInsights?: (slug?: string) => void;
   onLaunchDemo: (tab?: string) => void;
 }
@@ -73,6 +74,7 @@ export function DocsPage({
   onSelectGuide,
   onGoHome,
   onOpenPlatform,
+  onOpenPricing,
   onOpenInsights,
   onLaunchDemo,
 }: Props) {
@@ -100,6 +102,7 @@ export function DocsPage({
         active="docs"
         onGoHome={onGoHome}
         onOpenPlatform={() => onOpenPlatform?.()}
+        onOpenPricing={onOpenPricing}
         onOpenInsights={(s) => onOpenInsights?.(s)}
         onOpenDocs={(s) => onSelectGuide(s || 'getting-started')}
         onLaunchDemo={(t) => onLaunchDemo(t || guide.demoTab || 'overview')}

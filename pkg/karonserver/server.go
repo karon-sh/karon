@@ -12,7 +12,10 @@ import (
 	"github.com/karon-sh/karon/pkg/karonmodel"
 )
 
-const DefaultTenantID = server.DefaultTenantID
+const (
+	DefaultTenantID       = server.DefaultTenantID
+	LockIDPeriodicCVESync = server.LockIDPeriodicCVESync
+)
 
 type (
 	Store                   = server.Store
@@ -37,10 +40,19 @@ type (
 	QuotaChecker            = server.QuotaChecker
 	TenantUsageSummary      = server.TenantUsageSummary
 	TenantMeteringSnapshot  = server.TenantMeteringSnapshot
+	DistinctQueryComponent  = server.DistinctQueryComponent
+	SharedIntelCacheSummary = server.SharedIntelCacheSummary
 	PruneResult             = server.PruneResult
 	OverviewResponse        = server.OverviewResponse
 	AppSummary              = server.AppSummary
 	HostSummary             = server.HostSummary
+	ComplianceReport        = server.ComplianceReport
+	SCIMUser                = server.SCIMUser
+	SCIMEmail               = server.SCIMEmail
+	SCIMGroup               = server.SCIMGroup
+	SCIMGroupMember         = server.SCIMGroupMember
+	EnclaveRollupBundle     = server.EnclaveRollupBundle
+	EnclaveStatusView       = server.EnclaveStatusView
 )
 
 func OpenStore(dbPathOrDSN string) (*Store, error) {
@@ -97,4 +109,16 @@ func SnapshotHostID(snap *karonmodel.Snapshot) string {
 
 func GeneratePostgresRLSDDL() []string {
 	return server.GeneratePostgresRLSDDL()
+}
+
+func RefreshEOLCatalogFromAPI(ctx context.Context, baseURL string, products []string, client *http.Client) (int, error) {
+	return server.RefreshEOLCatalogFromAPI(ctx, baseURL, products, client)
+}
+
+func SignRollupHMAC(secret string, payload []byte) string {
+	return server.SignRollupHMAC(secret, payload)
+}
+
+func VerifyRollupHMAC(secret, sigHeader string, payload []byte) bool {
+	return server.VerifyRollupHMAC(secret, sigHeader, payload)
 }

@@ -68,6 +68,24 @@ func (e *CVEEnricher) SetGrypeEnabled(enabled bool) {
 	e.mu.Unlock()
 }
 
+// SetOSVBaseURL overrides the OSV.dev API endpoint (useful for offline tests or air-gapped mirrors).
+func (e *CVEEnricher) SetOSVBaseURL(baseURL string) {
+	e.mu.Lock()
+	if strings.TrimSpace(baseURL) != "" {
+		e.osvBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	}
+	e.mu.Unlock()
+}
+
+// SetHTTPClient overrides the outbound HTTP client used for OSV.dev, KEV, and EPSS enrichment.
+func (e *CVEEnricher) SetHTTPClient(c *http.Client) {
+	e.mu.Lock()
+	if c != nil {
+		e.httpClient = c
+	}
+	e.mu.Unlock()
+}
+
 type SyncStatus struct {
 	Syncing        bool   `json:"syncing"`
 	GrypeAvailable bool   `json:"grype_available"`
@@ -153,10 +171,20 @@ func (e *CVEEnricher) triggerAsyncSync(bypassDebounce, forceScan bool) {
 // SyncAll queries OSV.dev and Anchore Grype (when installed & enabled) for every distinct component PURL stored in Karon,
 // refreshes the CISA KEV catalog, and dispatches optional webhook alerts for new CRITICAL / KEV findings.
 func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
-	return e.syncAll(ctx, true)
+	return e.syncAllWithComponents(ctx, true, nil)
+}
+
+// SyncComponents enriches a caller-supplied deduplicated slice of components (e.g. union across all
+// RLS-isolated tenants in Karon Cloud) into the shared global vulnerabilities & component_vulnerabilities cache.
+func (e *CVEEnricher) SyncComponents(ctx context.Context, comps []DistinctQueryComponent) (int, error) {
+	return e.syncAllWithComponents(ctx, true, comps)
 }
 
 func (e *CVEEnricher) syncAll(ctx context.Context, force bool) (int, error) {
+	return e.syncAllWithComponents(ctx, force, nil)
+}
+
+func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, overrideComps []DistinctQueryComponent) (int, error) {
 	e.mu.Lock()
 	if e.syncing {
 		e.resyncPending = true
@@ -194,9 +222,17 @@ func (e *CVEEnricher) syncAll(ctx context.Context, force bool) (int, error) {
 		}
 	}()
 
-	comps, err := e.store.ListUniqueQueryableComponents(ctx)
-	if err != nil {
-		return 0, err
+	var (
+		comps []DistinctQueryComponent
+		err   error
+	)
+	if overrideComps != nil {
+		comps = overrideComps
+	} else {
+		comps, err = e.store.ListUniqueQueryableComponents(ctx)
+		if err != nil {
+			return 0, err
+		}
 	}
 	if len(comps) == 0 {
 		return 0, nil

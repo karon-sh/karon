@@ -6,6 +6,7 @@ interface Props {
   version: string;
   onGoHome: () => void;
   onOpenPlatform: () => void;
+  onOpenPricing?: () => void;
   onOpenInsights: (slug?: string) => void;
   onOpenDocs: (slug?: string) => void;
   onLaunchDemo: (tab?: string) => void;
@@ -53,6 +54,7 @@ export function PlatformPage({
   version,
   onGoHome,
   onOpenPlatform,
+  onOpenPricing,
   onOpenInsights,
   onOpenDocs,
   onLaunchDemo,
@@ -63,6 +65,7 @@ export function PlatformPage({
         active="platform"
         onGoHome={onGoHome}
         onOpenPlatform={onOpenPlatform}
+        onOpenPricing={onOpenPricing}
         onOpenInsights={onOpenInsights}
         onOpenDocs={onOpenDocs}
         onLaunchDemo={onLaunchDemo}
@@ -276,6 +279,7 @@ export function PlatformPage({
       <SiteFooter
         onGoHome={onGoHome}
         onOpenPlatform={onOpenPlatform}
+        onOpenPricing={onOpenPricing}
         onOpenInsights={onOpenInsights}
         onOpenDocs={onOpenDocs}
         onLaunchDemo={onLaunchDemo}

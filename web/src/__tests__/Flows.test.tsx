@@ -1495,4 +1495,17 @@ describe('End-to-End Karon UI Flows', () => {
       expect(screen.getByText(/- commons-collections@3\.2\.1/)).toBeInTheDocument();
     });
   });
+
+  it('navigates from Landing Page to Pricing & Cloud Security page (/pricing)', async () => {
+    window.history.pushState({}, '', '/');
+    render(<App />);
+    await waitFor(() => screen.getByText(/See what is actually running in production/i));
+
+    fireEvent.click(screen.getAllByText('Pricing')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Transparent pricing built for real production fleets/i)).toBeInTheDocument();
+      expect(screen.getByText(/PostgreSQL 16 FORCE ROW LEVEL SECURITY/i)).toBeInTheDocument();
+      expect(screen.getByText(/Isolated Per-Tenant mTLS PKI \+ AWS KMS/i)).toBeInTheDocument();
+    });
+  });
 });

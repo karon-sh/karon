@@ -342,6 +342,52 @@ func (s *Store) PruneStaleDataForTenant(ctx context.Context, tenantID string, ho
 	return res, err
 }
 
+// SharedIntelCacheSummary reports aggregate counts in the global shared CVE/KEV/EPSS tables
+// (contains zero tenant-identifying rows).
+type SharedIntelCacheSummary struct {
+	CachedVulnerabilities int `json:"cached_vulnerabilities"`
+	CachedPURLLinks       int `json:"cached_purl_links"`
+	CachedKEVCount        int `json:"cached_kev_count"`
+	CachedEPSSCount       int `json:"cached_epss_count"`
+}
+
+// GetSharedIntelCacheSummary inspects the global shared intelligence cache tables.
+func (s *Store) GetSharedIntelCacheSummary(ctx context.Context) (*SharedIntelCacheSummary, error) {
+	out := &SharedIntelCacheSummary{}
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM vulnerabilities`).Scan(&out.CachedVulnerabilities)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM component_vulnerabilities`).Scan(&out.CachedPURLLinks)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM vulnerabilities WHERE is_kev = 1`).Scan(&out.CachedKEVCount)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM vulnerabilities WHERE epss_score > 0`).Scan(&out.CachedEPSSCount)
+	return out, nil
+}
+
+// ListTenantQueryableComponents returns distinct PURL components for a single tenant inside a
+// PostgreSQL RLS-scoped transaction (`SET LOCAL app.current_tenant`), enabling multi-tenant
+// control planes to build a deduplicated fleet-wide PURL union under FORCE ROW LEVEL SECURITY.
+func (s *Store) ListTenantQueryableComponents(ctx context.Context, tenantID string) ([]DistinctQueryComponent, error) {
+	tid := NormalizeTenantID(tenantID)
+	var list []DistinctQueryComponent
+	err := s.WithTenantTx(WithTenant(ctx, tid), func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, rebindSQL(s.dialect, `
+			SELECT DISTINCT type, purl, ecosystem, name, version
+			FROM components
+			WHERE tenant_id = ? AND purl != '' AND type IN ('library', 'framework', 'operating-system')
+		`), tid)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c DistinctQueryComponent
+			if rows.Scan(&c.Type, &c.PURL, &c.Ecosystem, &c.Name, &c.Version) == nil {
+				list = append(list, c)
+			}
+		}
+		return rows.Err()
+	})
+	return list, err
+}
+
 // SnapshotHostID derives the canonical host identifier used by IngestSnapshot.
 func SnapshotHostID(snap *model.Snapshot) string {
 	if snap == nil {

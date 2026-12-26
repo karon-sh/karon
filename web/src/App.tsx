@@ -47,6 +47,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 // Route-level & tab-level code splitting keeps initial JS chunk lean (<250 KB gzipped)
 const LandingPage = lazy(() => import('./components/LandingPage').then((m) => ({ default: m.LandingPage })));
 const PlatformPage = lazy(() => import('./components/PlatformPage').then((m) => ({ default: m.PlatformPage })));
+const PricingPage = lazy(() => import('./components/PricingPage').then((m) => ({ default: m.PricingPage })));
 const InsightsPage = lazy(() => import('./components/InsightsPage').then((m) => ({ default: m.InsightsPage })));
 const DocsPage = lazy(() => import('./components/DocsPage').then((m) => ({ default: m.DocsPage })));
 const AppsPage = lazy(() => import('./components/AppsPage').then((m) => ({ default: m.AppsPage })));
@@ -295,6 +296,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
+  const openPricing = () => {
+    setView({ kind: 'pricing' });
+    const p = withBase('/pricing');
+    if (`${window.location.pathname}${window.location.search}` !== p) {
+      window.history.pushState({}, '', p);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
   const openInsights = (slug?: string) => {
     const cleanSlug = slug?.trim() || undefined;
     setView({ kind: 'insights', slug: cleanSlug });
@@ -347,6 +357,7 @@ export default function App() {
           overview={overview}
           onLaunchDemo={launchDemo}
           onOpenPlatform={openPlatform}
+          onOpenPricing={openPricing}
           onOpenInsights={openInsights}
           onOpenDocs={openDocs}
           onGoHome={goHome}
@@ -362,6 +373,23 @@ export default function App() {
           version={appVersion}
           onGoHome={goHome}
           onOpenPlatform={openPlatform}
+          onOpenPricing={openPricing}
+          onOpenInsights={openInsights}
+          onOpenDocs={openDocs}
+          onLaunchDemo={launchDemo}
+        />
+      </Suspense>
+    );
+  }
+
+  if (view.kind === 'pricing') {
+    return (
+      <Suspense fallback={pageFallback}>
+        <PricingPage
+          version={appVersion}
+          onGoHome={goHome}
+          onOpenPlatform={openPlatform}
+          onOpenPricing={openPricing}
           onOpenInsights={openInsights}
           onOpenDocs={openDocs}
           onLaunchDemo={launchDemo}
@@ -377,6 +405,7 @@ export default function App() {
           slug={view.slug}
           onGoHome={goHome}
           onOpenPlatform={openPlatform}
+          onOpenPricing={openPricing}
           onOpenInsights={openInsights}
           onOpenDocs={openDocs}
           onLaunchDemo={launchDemo}
@@ -394,6 +423,7 @@ export default function App() {
           onSelectGuide={openDocs}
           onGoHome={goHome}
           onOpenPlatform={openPlatform}
+          onOpenPricing={openPricing}
           onOpenInsights={openInsights}
           onLaunchDemo={launchDemo}
         />

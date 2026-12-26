@@ -10,6 +10,7 @@ interface Props {
   overview: OverviewResponse | null;
   onLaunchDemo: (initialTab?: string) => void;
   onOpenPlatform?: () => void;
+  onOpenPricing?: () => void;
   onOpenInsights?: (slug?: string) => void;
   onOpenDocs?: (slug?: string) => void;
   onGoHome?: () => void;
@@ -135,6 +136,7 @@ export function LandingPage({
   overview,
   onLaunchDemo,
   onOpenPlatform,
+  onOpenPricing,
   onOpenInsights,
   onOpenDocs,
   onGoHome,
@@ -145,6 +147,7 @@ export function LandingPage({
   const [copied, setCopied] = useState(false);
 
   const openPlatform = () => onOpenPlatform?.();
+  const openPricing = () => onOpenPricing?.();
   const openInsights = (slug?: string) => onOpenInsights?.(slug);
   const openDocs = (slug?: string) => onOpenDocs?.(slug || 'getting-started');
   const goHome = () => onGoHome?.();
@@ -174,6 +177,7 @@ export function LandingPage({
         active="home"
         onGoHome={goHome}
         onOpenPlatform={openPlatform}
+        onOpenPricing={onOpenPricing ? openPricing : undefined}
         onOpenInsights={openInsights}
         onOpenDocs={openDocs}
         onLaunchDemo={onLaunchDemo}
@@ -469,47 +473,67 @@ export function LandingPage({
 
               {/* Compact Editions */}
               <div id="editions" className="lg:col-span-6">
-                <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">Editions</div>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">Editions &amp; Cloud</div>
+                  {onOpenPricing && (
+                    <button
+                      onClick={openPricing}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-300 transition hover:text-white"
+                    >
+                      Compare plans &amp; security <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
                 <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white">
-                  Apache-2.0 core. Enterprise options.
+                  Apache-2.0 core. Zero-ops Cloud &amp; Enterprise.
                 </h2>
                 <p className="mt-2 text-sm text-zinc-400">
-                  Self-host the complete discovery and SBOM engine forever, or offload control-plane operations.
+                  Self-host the complete discovery and SBOM engine forever, or offload control-plane operations — dead K8s pods (&gt;2h) excluded ($0).
                 </p>
 
                 <div className="mt-6 divide-y divide-white/[0.08] rounded-lg border border-white/[0.08]">
                   {[
                     {
                       name: 'Community',
-                      tag: 'Apache-2.0 · Free',
-                      desc: 'Full self-hosted agent, SQLite or Postgres HA, OSV + Grype, Renovate, and MCP server.',
+                      tag: 'Apache-2.0 · $0 Forever',
+                      desc: 'Full self-hosted agent, SQLite or Postgres HA, OSV + Grype, Renovate, and read-only MCP.',
                       actionLabel: 'Install docs',
                       onClick: () => openDocs('getting-started'),
                     },
                     {
-                      name: 'Karon Cloud',
-                      tag: 'Managed SaaS · Early Access',
-                      desc: 'Multi-tenant control plane, automated mTLS rotation, and 365-day drift history.',
-                      actionLabel: 'Join waitlist',
+                      name: 'Karon Cloud Free',
+                      tag: 'Managed SaaS · 10 Active Hosts',
+                      desc: 'Zero-ops workspace, dedicated isolated per-tenant mTLS CA, and 7-day live drift history.',
+                      actionLabel: 'View pricing',
+                      onClick: onOpenPricing ? openPricing : undefined,
+                      href: 'https://github.com/karon-sh/karon/discussions',
+                    },
+                    {
+                      name: 'Karon Cloud Pro',
+                      tag: '$49/mo (50 hosts) + $1/extra host',
+                      desc: '100 hosts = $99/mo. 90-day drift history, dead K8s pods >2h excluded ($0), 10% overage grace, and Slack/Jira/DX.',
+                      actionLabel: 'Compare plans',
+                      onClick: onOpenPricing ? openPricing : undefined,
                       href: 'https://github.com/karon-sh/karon/discussions',
                     },
                     {
                       name: 'Enterprise',
-                      tag: 'Self-Hosted · Air-Gapped',
-                      desc: 'Multi-enclave federation, Entra/Okta SCIM sync, FIPS builds, and dedicated support.',
-                      actionLabel: 'Executive brief',
+                      tag: 'EU/UK & US Cloud · or Air-Gapped',
+                      desc: 'Self-serve Okta/Entra SSO + SCIM 2.0, 1–7yr S3 WORM Evidence Vault, hybrid enclaves & offline Ed25519 license.',
+                      actionLabel: 'Security & plans',
+                      onClick: onOpenPricing ? openPricing : undefined,
                       href: 'https://github.com/karon-sh/karon/blob/main/docs/EXECUTIVE_BRIEF.md',
                     },
                   ].map((tier) => (
                     <div key={tier.name} className="flex items-start justify-between gap-4 p-4">
                       <div>
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
                           <span className="text-sm font-semibold text-white">{tier.name}</span>
                           <span className="font-mono text-[11px] text-zinc-500">{tier.tag}</span>
                         </div>
                         <p className="mt-1 text-xs leading-relaxed text-zinc-400">{tier.desc}</p>
                       </div>
-                      {'onClick' in tier && tier.onClick ? (
+                      {tier.onClick ? (
                         <button
                           onClick={tier.onClick}
                           className="shrink-0 text-xs font-medium text-zinc-300 transition hover:text-white"
@@ -538,6 +562,7 @@ export function LandingPage({
       <SiteFooter
         onGoHome={goHome}
         onOpenPlatform={openPlatform}
+        onOpenPricing={onOpenPricing ? openPricing : undefined}
         onOpenInsights={openInsights}
         onOpenDocs={openDocs}
         onLaunchDemo={onLaunchDemo}

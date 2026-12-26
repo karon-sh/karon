@@ -89,16 +89,128 @@ func (s *Store) Dialect() string {
 	return string(s.dialect)
 }
 
+// tenantRows wraps *sql.Rows so PostgreSQL queries automatically run inside a transaction
+// scoped with `SET LOCAL app.current_tenant` (`is_local = true`) and commit cleanly on Close().
+type tenantRows struct {
+	*sql.Rows
+	ownTx  *sql.Tx
+	closed bool
+}
+
+func (r *tenantRows) Close() error {
+	if r == nil {
+		return nil
+	}
+	var err error
+	if r.Rows != nil {
+		err = r.Rows.Close()
+	}
+	if !r.closed && r.ownTx != nil {
+		r.closed = true
+		_ = r.ownTx.Commit()
+	}
+	return err
+}
+
+func (r *tenantRows) Next() bool {
+	if r == nil || r.Rows == nil {
+		return false
+	}
+	hasNext := r.Rows.Next()
+	if !hasNext && !r.closed && r.ownTx != nil {
+		_ = r.Close()
+	}
+	return hasNext
+}
+
+// tenantRow wraps *sql.Row so single-row PostgreSQL queries automatically run inside a transaction
+// scoped with `SET LOCAL app.current_tenant` and commit immediately inside Scan().
+type tenantRow struct {
+	row   *sql.Row
+	ownTx *sql.Tx
+	err   error
+}
+
+func (r *tenantRow) Scan(dest ...any) error {
+	if r.err != nil {
+		if r.ownTx != nil {
+			_ = r.ownTx.Rollback()
+		}
+		return r.err
+	}
+	err := r.row.Scan(dest...)
+	if r.ownTx != nil {
+		if err != nil && err != sql.ErrNoRows {
+			_ = r.ownTx.Rollback()
+		} else {
+			_ = r.ownTx.Commit()
+		}
+	}
+	return err
+}
+
 func (s *Store) exec(ctx context.Context, q string, args ...any) (sql.Result, error) {
-	return s.db.ExecContext(ctx, rebindSQL(s.dialect, q), args...)
+	rq := rebindSQL(s.dialect, q)
+	if s.dialect != dialectPostgres {
+		return s.db.ExecContext(ctx, rq, args...)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := s.ApplyPostgresTenantSession(ctx, tx); err != nil {
+		return nil, err
+	}
+	res, err := tx.ExecContext(ctx, rq, args...)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
-func (s *Store) query(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
-	return s.db.QueryContext(ctx, rebindSQL(s.dialect, q), args...)
+func (s *Store) query(ctx context.Context, q string, args ...any) (*tenantRows, error) {
+	rq := rebindSQL(s.dialect, q)
+	if s.dialect != dialectPostgres {
+		rows, err := s.db.QueryContext(ctx, rq, args...)
+		if err != nil {
+			return nil, err
+		}
+		return &tenantRows{Rows: rows}, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ApplyPostgresTenantSession(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, rq, args...)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return &tenantRows{Rows: rows, ownTx: tx}, nil
 }
 
-func (s *Store) queryRow(ctx context.Context, q string, args ...any) *sql.Row {
-	return s.db.QueryRowContext(ctx, rebindSQL(s.dialect, q), args...)
+func (s *Store) queryRow(ctx context.Context, q string, args ...any) *tenantRow {
+	rq := rebindSQL(s.dialect, q)
+	if s.dialect != dialectPostgres {
+		return &tenantRow{row: s.db.QueryRowContext(ctx, rq, args...)}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return &tenantRow{err: err}
+	}
+	if err := s.ApplyPostgresTenantSession(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return &tenantRow{err: err}
+	}
+	return &tenantRow{row: tx.QueryRowContext(ctx, rq, args...), ownTx: tx}
 }
 
 func (s *Store) txExec(ctx context.Context, tx *sql.Tx, q string, args ...any) (sql.Result, error) {

@@ -307,6 +307,7 @@ Sitemap: ${SITE_URL}/sitemap.xml
     { loc: `${SITE_URL}/`, priority: '1.0' },
     { loc: `${SITE_URL}/platform`, priority: '0.9' },
     { loc: `${SITE_URL}/platform.md`, priority: '0.7' },
+    { loc: `${SITE_URL}/pricing`, priority: '0.9' },
     { loc: `${SITE_URL}/insights`, priority: '0.9' },
     ...insightFiles.flatMap(({ article }) => [
       { loc: `${SITE_URL}/insights/${article.slug}`, priority: '0.8' },

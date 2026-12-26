@@ -3,6 +3,7 @@ import { withBase } from '../routes';
 interface Props {
   onGoHome: () => void;
   onOpenPlatform: () => void;
+  onOpenPricing?: () => void;
   onOpenInsights: (slug?: string) => void;
   onOpenDocs: (slug?: string) => void;
   onLaunchDemo: (tab?: string) => void;
@@ -13,6 +14,7 @@ const GITHUB_URL = 'https://github.com/karon-sh/karon';
 export function SiteFooter({
   onGoHome,
   onOpenPlatform,
+  onOpenPricing,
   onOpenInsights,
   onOpenDocs,
   onLaunchDemo,
@@ -41,6 +43,13 @@ export function SiteFooter({
                   Platform &amp; Architecture
                 </button>
               </li>
+              {onOpenPricing && (
+                <li>
+                  <button onClick={onOpenPricing} className="transition hover:text-white">
+                    Pricing &amp; Karon Cloud
+                  </button>
+                </li>
+              )}
               <li>
                 <button onClick={() => onLaunchDemo('overview')} className="transition hover:text-white">
                   Interactive Demo

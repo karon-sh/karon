@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { ArrowUpRight, Menu, X } from 'lucide-react';
 import { withBase } from '../routes';
 
-export type SiteNavSection = 'home' | 'platform' | 'insights' | 'docs';
+export type SiteNavSection = 'home' | 'platform' | 'pricing' | 'insights' | 'docs';
 
 interface Props {
   active: SiteNavSection;
   onGoHome: () => void;
   onOpenPlatform: () => void;
+  onOpenPricing?: () => void;
   onOpenInsights: (slug?: string) => void;
   onOpenDocs: (slug?: string) => void;
   onLaunchDemo: (tab?: string) => void;
@@ -19,6 +20,7 @@ export function SiteHeader({
   active,
   onGoHome,
   onOpenPlatform,
+  onOpenPricing,
   onOpenInsights,
   onOpenDocs,
   onLaunchDemo,
@@ -50,6 +52,11 @@ export function SiteHeader({
           <button onClick={onOpenPlatform} className={navLinkCls(active === 'platform')}>
             Platform
           </button>
+          {onOpenPricing && (
+            <button onClick={onOpenPricing} className={navLinkCls(active === 'pricing')}>
+              Pricing
+            </button>
+          )}
           <button onClick={() => onOpenInsights()} className={navLinkCls(active === 'insights')}>
             Insights
           </button>
@@ -95,6 +102,17 @@ export function SiteHeader({
             >
               Platform
             </button>
+            {onOpenPricing && (
+              <button
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenPricing();
+                }}
+                className={`text-left ${navLinkCls(active === 'pricing')}`}
+              >
+                Pricing
+              </button>
+            )}
             <button
               onClick={() => {
                 setMobileOpen(false);

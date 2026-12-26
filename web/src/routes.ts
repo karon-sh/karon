@@ -1,6 +1,7 @@
 export type AppView =
   | { kind: 'home' }
   | { kind: 'platform' }
+  | { kind: 'pricing' }
   | { kind: 'insights'; slug?: string }
   | { kind: 'docs'; slug: string }
   | { kind: 'app' };
@@ -54,6 +55,9 @@ export function parseRoute(pathname: string, hostname?: string): AppView {
   }
   if (rel === '/platform' || rel === '/platform/') {
     return { kind: 'platform' };
+  }
+  if (rel === '/pricing' || rel === '/pricing/') {
+    return { kind: 'pricing' };
   }
   if (rel === '/insights' || rel === '/insights/') {
     return { kind: 'insights' };

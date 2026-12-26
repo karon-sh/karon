@@ -9,6 +9,7 @@ interface Props {
   slug?: string;
   onGoHome: () => void;
   onOpenPlatform: () => void;
+  onOpenPricing?: () => void;
   onOpenInsights: (slug?: string) => void;
   onOpenDocs: (slug?: string) => void;
   onLaunchDemo: (tab?: string) => void;
@@ -27,6 +28,7 @@ export function InsightsPage({
   slug,
   onGoHome,
   onOpenPlatform,
+  onOpenPricing,
   onOpenInsights,
   onOpenDocs,
   onLaunchDemo,
@@ -45,6 +47,7 @@ export function InsightsPage({
           active="insights"
           onGoHome={onGoHome}
           onOpenPlatform={onOpenPlatform}
+          onOpenPricing={onOpenPricing}
           onOpenInsights={onOpenInsights}
           onOpenDocs={onOpenDocs}
           onLaunchDemo={onLaunchDemo}
@@ -203,6 +206,7 @@ export function InsightsPage({
         <SiteFooter
           onGoHome={onGoHome}
           onOpenPlatform={onOpenPlatform}
+          onOpenPricing={onOpenPricing}
           onOpenInsights={onOpenInsights}
           onOpenDocs={onOpenDocs}
           onLaunchDemo={onLaunchDemo}
@@ -221,6 +225,7 @@ export function InsightsPage({
         active="insights"
         onGoHome={onGoHome}
         onOpenPlatform={onOpenPlatform}
+        onOpenPricing={onOpenPricing}
         onOpenInsights={onOpenInsights}
         onOpenDocs={onOpenDocs}
         onLaunchDemo={onLaunchDemo}
@@ -318,6 +323,7 @@ export function InsightsPage({
       <SiteFooter
         onGoHome={onGoHome}
         onOpenPlatform={onOpenPlatform}
+        onOpenPricing={onOpenPricing}
         onOpenInsights={onOpenInsights}
         onOpenDocs={onOpenDocs}
         onLaunchDemo={onLaunchDemo}
