@@ -174,7 +174,10 @@ func (s *Store) GenerateAIFixKit(ctx context.Context, appID string) (*AIFixKit, 
 		if targets[i].Severity != targets[j].Severity {
 			return severityWeight(targets[i].Severity) > severityWeight(targets[j].Severity)
 		}
-		return targets[i].Package < targets[j].Package
+		if targets[i].Package != targets[j].Package {
+			return targets[i].Package < targets[j].Package
+		}
+		return targets[i].CVEID < targets[j].CVEID
 	})
 
 	// Collect high-risk licenses
@@ -471,7 +474,7 @@ func renovateDatasource(eco string) string {
 		return "npm"
 	case "pypi":
 		return "pypi"
-	case "go":
+	case "go", "golang":
 		return "go"
 	case "nuget":
 		return "nuget"
@@ -479,7 +482,7 @@ func renovateDatasource(eco string) string {
 		return "crate"
 	case "packagist", "composer":
 		return "packagist"
-	case "rubygems", "bundler":
+	case "rubygems", "bundler", "gem", "ruby":
 		return "rubygems"
 	default:
 		return ""
@@ -583,7 +586,7 @@ func (s *Store) GenerateOrgRenovatePreset(ctx context.Context, teamFilter string
 				if v.IsKEV {
 					pin.IsKEV = true
 				}
-				if br.FixedVersion != "" && (pin.Fixed == "" || br.FixedVersion > pin.Fixed) {
+				if br.FixedVersion != "" && (pin.Fixed == "" || compareSemverStrings(br.FixedVersion, pin.Fixed) > 0) {
 					pin.Fixed = br.FixedVersion
 				}
 				pin.CVEs[v.ID] = true

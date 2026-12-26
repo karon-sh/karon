@@ -58,6 +58,8 @@ func (s *Store) UpsertVEXStatement(ctx context.Context, in VEXStatement) (*VEXSt
 	in.CVEID = strings.ToUpper(strings.TrimSpace(in.CVEID))
 	in.AppID = strings.TrimSpace(in.AppID)
 	in.Status = strings.ToLower(strings.TrimSpace(in.Status))
+	in.ExpiresAt = strings.TrimSpace(in.ExpiresAt)
+	in.Author = strings.TrimSpace(in.Author)
 	if in.CVEID == "" || in.AppID == "" {
 		return nil, fmt.Errorf("cve_id and app_id are required")
 	}
@@ -66,7 +68,7 @@ func (s *Store) UpsertVEXStatement(ctx context.Context, in VEXStatement) (*VEXSt
 	default:
 		return nil, fmt.Errorf("invalid VEX status %q (expected not_affected, risk_accepted, in_triage, fixed_pending_deploy)", in.Status)
 	}
-	if in.Status == "risk_accepted" && strings.TrimSpace(in.ExpiresAt) == "" {
+	if in.Status == "risk_accepted" && in.ExpiresAt == "" {
 		return nil, fmt.Errorf("expires_at (RFC3339 or YYYY-MM-DD) is mandatory for risk_accepted exceptions")
 	}
 	if in.ExpiresAt != "" {
@@ -78,18 +80,19 @@ func (s *Store) UpsertVEXStatement(ctx context.Context, in VEXStatement) (*VEXSt
 		in.Author = "appsec-operator"
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
+	tenantID := TenantFromContext(ctx)
 
 	_, err := s.exec(ctx, `
-		INSERT INTO vex_statements (cve_id, app_id, status, justification, impact_statement, author, expires_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(cve_id, app_id) DO UPDATE SET
+		INSERT INTO vex_statements (tenant_id, cve_id, app_id, status, justification, impact_statement, author, expires_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, cve_id, app_id) DO UPDATE SET
 			status=excluded.status,
 			justification=excluded.justification,
 			impact_statement=excluded.impact_statement,
 			author=excluded.author,
 			expires_at=excluded.expires_at,
 			updated_at=excluded.updated_at
-	`, in.CVEID, in.AppID, in.Status, in.Justification, in.ImpactStatement, in.Author, in.ExpiresAt, nowStr, nowStr)
+	`, tenantID, in.CVEID, in.AppID, in.Status, in.Justification, in.ImpactStatement, in.Author, in.ExpiresAt, nowStr, nowStr)
 	if err != nil {
 		return nil, err
 	}
@@ -108,14 +111,15 @@ func (s *Store) UpsertVEXStatement(ctx context.Context, in VEXStatement) (*VEXSt
 
 // GetVEXStatement retrieves a single VEX statement by ID (with owning app team for RBAC checks).
 func (s *Store) GetVEXStatement(ctx context.Context, id int64) (*VEXStatement, error) {
+	tenantID := TenantFromContext(ctx)
 	var st VEXStatement
 	err := s.queryRow(ctx, `
 		SELECT v.id, v.cve_id, v.app_id, COALESCE(a.name, ''), COALESCE(a.team, ''),
 		       v.status, v.justification, v.impact_statement, v.author, v.expires_at, v.created_at, v.updated_at
 		FROM vex_statements v
-		LEFT JOIN apps a ON v.app_id = a.id
-		WHERE v.id = ?
-	`, id).Scan(
+		LEFT JOIN apps a ON v.app_id = a.id AND a.tenant_id = v.tenant_id
+		WHERE v.tenant_id = ? AND v.id = ?
+	`, tenantID, id).Scan(
 		&st.ID, &st.CVEID, &st.AppID, &st.AppName, &st.Team,
 		&st.Status, &st.Justification, &st.ImpactStatement, &st.Author, &st.ExpiresAt, &st.CreatedAt, &st.UpdatedAt,
 	)
@@ -128,14 +132,16 @@ func (s *Store) GetVEXStatement(ctx context.Context, id int64) (*VEXStatement, e
 
 // DeleteVEXStatement removes a VEX statement by ID.
 func (s *Store) DeleteVEXStatement(ctx context.Context, id int64) error {
-	_, err := s.exec(ctx, `DELETE FROM vex_statements WHERE id = ?`, id)
+	tenantID := TenantFromContext(ctx)
+	_, err := s.exec(ctx, `DELETE FROM vex_statements WHERE tenant_id = ? AND id = ?`, tenantID, id)
 	return err
 }
 
 // ListVEXStatements returns all recorded VEX statements, dynamically flagging expired exceptions.
 func (s *Store) ListVEXStatements(ctx context.Context, appFilter string) ([]VEXStatement, error) {
-	where := `WHERE 1=1`
-	var args []any
+	tenantID := TenantFromContext(ctx)
+	where := `WHERE v.tenant_id = ?`
+	args := []any{tenantID}
 	if aid := strings.TrimSpace(appFilter); aid != "" {
 		where += ` AND v.app_id = ?`
 		args = append(args, aid)
@@ -144,7 +150,7 @@ func (s *Store) ListVEXStatements(ctx context.Context, appFilter string) ([]VEXS
 		SELECT v.id, v.cve_id, v.app_id, COALESCE(a.name, ''), COALESCE(a.team, ''),
 		       v.status, v.justification, v.impact_statement, v.author, v.expires_at, v.created_at, v.updated_at
 		FROM vex_statements v
-		LEFT JOIN apps a ON v.app_id = a.id
+		LEFT JOIN apps a ON v.app_id = a.id AND a.tenant_id = v.tenant_id
 		`+where+`
 		ORDER BY v.updated_at DESC, v.id DESC
 	`, args...)
@@ -217,7 +223,11 @@ func buildOpenVEXFromItems(items []VEXStatement) *OpenVEXDocument {
 			ovStatus = "fixed"
 		case "risk_accepted":
 			ovStatus = "affected"
-			action = fmt.Sprintf("Risk accepted by %s until %s: %s", st.Author, st.ExpiresAt, st.ImpactStatement)
+			if impact := strings.TrimSpace(st.ImpactStatement); impact != "" {
+				action = fmt.Sprintf("Risk accepted by %s until %s: %s", st.Author, st.ExpiresAt, impact)
+			} else {
+				action = fmt.Sprintf("Risk accepted by %s until %s", st.Author, st.ExpiresAt)
+			}
 		}
 		doc.Statements = append(doc.Statements, OpenVEXStatement{
 			Vulnerability:   map[string]string{"name": st.CVEID},
@@ -238,7 +248,7 @@ func parseVEXExpiry(raw string) (time.Time, error) {
 		return t, nil
 	}
 	if t, err := time.Parse("2006-01-02", s); err == nil {
-		return t.Add(24*time.Hour - time.Second), nil
+		return t.Add(24*time.Hour - time.Nanosecond), nil
 	}
 	return time.Time{}, fmt.Errorf("expected YYYY-MM-DD or RFC3339 timestamp")
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -60,6 +61,7 @@ type AuthStatus struct {
 	RBACEnabled    bool         `json:"rbac_enabled"`
 	IsDemoOverride bool         `json:"is_demo_override,omitempty"`
 	AvailableTeams []string     `json:"available_teams,omitempty"`
+	TenantID       string       `json:"tenant_id,omitempty"`
 }
 
 // AuthManager implements stateless HMAC-signed session cookies + provider-agnostic OAuth2/OIDC authorization code flow.
@@ -266,7 +268,7 @@ func (a *AuthManager) verifySessionToken(tok string) *SessionUser {
 		return nil
 	}
 	var u SessionUser
-	if json.Unmarshal(raw, &u) != nil || u.Email == "" {
+	if json.Unmarshal(raw, &u) != nil || strings.TrimSpace(u.Email) == "" {
 		return nil
 	}
 	if time.Now().UTC().Unix() > u.Exp {
@@ -280,7 +282,7 @@ func (a *AuthManager) resolveRedirectURL(r *http.Request) string {
 		return a.cfg.RedirectURL
 	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if isSecureRequest(r) {
 		scheme = "https"
 	}
 	callbackPath := "/auth/google/callback"
@@ -291,7 +293,14 @@ func (a *AuthManager) resolveRedirectURL(r *http.Request) string {
 }
 
 func isSecureRequest(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	if r.TLS != nil {
+		return true
+	}
+	xfp := r.Header.Get("X-Forwarded-Proto")
+	if idx := strings.IndexByte(xfp, ','); idx >= 0 {
+		xfp = xfp[:idx]
+	}
+	return strings.EqualFold(strings.TrimSpace(xfp), "https")
 }
 
 // HandleGoogleLogin redirects the browser to the configured OIDC provider's consent screen with a CSRF state cookie.
@@ -355,7 +364,8 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 	a.mu.RUnlock()
 
 	stateCookie, err := r.Cookie(stateCookieName)
-	if err != nil || stateCookie.Value == "" || stateCookie.Value != r.URL.Query().Get("state") {
+	stateParam := r.URL.Query().Get("state")
+	if err != nil || stateCookie.Value == "" || subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(stateParam)) != 1 {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
 		return
 	}
@@ -440,16 +450,15 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	email := firstNonEmpty(strings.TrimSpace(profile.Email), strings.TrimSpace(profile.PreferredUsername), strings.TrimSpace(profile.UPN))
-	if email == "" || !strings.Contains(email, "@") {
+	localPart, emailDom, hasAt := strings.Cut(email, "@")
+	if !hasAt || localPart == "" || emailDom == "" || strings.Contains(emailDom, "@") {
 		writeError(w, http.StatusUnauthorized, "incomplete oidc user profile")
 		return
 	}
 
-	domain := strings.ToLower(profile.HD)
+	domain := strings.ToLower(strings.TrimSpace(profile.HD))
 	if domain == "" {
-		if _, dom, ok := strings.Cut(email, "@"); ok {
-			domain = strings.ToLower(dom)
-		}
+		domain = strings.ToLower(emailDom)
 	}
 	if len(a.allowedDomain) > 0 && !a.allowedDomain[domain] {
 		writeError(w, http.StatusForbidden, "email domain not authorized for this Karon instance")

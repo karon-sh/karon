@@ -74,15 +74,14 @@ func newSafeOutboundHTTPClient(timeout time.Duration) *http.Client {
 // sanitizeCSVCell neutralizes spreadsheet formula injection (CSV/DDE injection)
 // on untrusted agent-discovered fields before writing them to CSV exports.
 func sanitizeCSVCell(s string) string {
-	trimmed := strings.TrimLeft(s, " \t")
-	if trimmed == "" {
-		return s
+	trimmed := strings.TrimLeft(s, " \t\r\n")
+	if trimmed != "" {
+		switch trimmed[0] {
+		case '=', '+', '-', '@':
+			return "'" + s
+		}
 	}
-	switch trimmed[0] {
-	case '=', '+', '-', '@':
-		return "'" + s
-	}
-	if strings.HasPrefix(s, "\t") || strings.HasPrefix(s, "\r") {
+	if strings.HasPrefix(s, "\t") || strings.HasPrefix(s, "\r") || strings.HasPrefix(s, "\n") {
 		return "'" + s
 	}
 	return s

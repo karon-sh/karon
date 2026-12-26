@@ -112,6 +112,9 @@ func (a *RemediationAdvisor) Generate(ctx context.Context, detail *AppDetailResp
 
 // BuildDeterministicBrief produces a zero-hallucination, air-gap-safe modernization & CVE remediation brief.
 func BuildDeterministicBrief(detail *AppDetailResponse) *RemediationBrief {
+	if detail == nil {
+		detail = &AppDetailResponse{}
+	}
 	now := time.Now().UTC()
 	brief := &RemediationBrief{
 		AppID:       detail.App.ID,
@@ -147,6 +150,19 @@ func BuildDeterministicBrief(detail *AppDetailResponse) *RemediationBrief {
 	var pkgOrder []pkgKey
 
 	for _, v := range detail.Vulnerabilities {
+		if v.IsSuppressed {
+			continue
+		}
+		var activeTargets []VulnImpactTarget
+		for _, br := range v.BlastRadius {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
+			}
+			activeTargets = append(activeTargets, br)
+		}
+		if len(v.BlastRadius) > 0 && len(activeTargets) == 0 {
+			continue
+		}
 		if v.IsKEV {
 			kevCount++
 			score += 35
@@ -163,7 +179,7 @@ func BuildDeterministicBrief(detail *AppDetailResponse) *RemediationBrief {
 			score += 3
 		}
 
-		for _, br := range v.BlastRadius {
+		for _, br := range activeTargets {
 			k := pkgKey{name: br.PackageName, inst: br.InstalledVersion, eco: br.Ecosystem}
 			agg, exists := byPkg[k]
 			if !exists {
@@ -184,7 +200,7 @@ func BuildDeterministicBrief(detail *AppDetailResponse) *RemediationBrief {
 			if severityRank(sev) < severityRank(agg.maxSev) {
 				agg.maxSev = sev
 			}
-			if agg.fixed == "" && br.FixedVersion != "" {
+			if br.FixedVersion != "" && (agg.fixed == "" || compareSemverStrings(br.FixedVersion, agg.fixed) > 0) {
 				agg.fixed = br.FixedVersion
 			}
 			if !containsStr(agg.cveIDs, v.ID) {
@@ -415,9 +431,11 @@ func upgradeCommandForPackage(ecosystem, pkg, fixed string) string {
 			return fmt.Sprintf("pip install --upgrade \"%s>=%s\"", pkg, ver)
 		}
 		return fmt.Sprintf("pip install --upgrade %s", pkg)
-	case eco == "go":
+	case eco == "go" || eco == "golang":
 		if ver != "" {
-			if !strings.HasPrefix(ver, "v") {
+			if strings.HasPrefix(ver, "V") {
+				ver = "v" + ver[1:]
+			} else if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
 			}
 			return fmt.Sprintf("go get %s@%s && go mod tidy", pkg, ver)

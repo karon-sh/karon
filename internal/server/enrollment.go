@@ -147,6 +147,12 @@ func randSerial() (*big.Int, error) {
 
 // SignAgentCSR validates a PKCS#10 CSR and signs a host-scoped client authentication certificate.
 func (ca *EnrollmentCA) SignAgentCSR(csrPEM []byte, cn string, ttl time.Duration) (certPEM []byte, serialHex string, notAfter time.Time, err error) {
+	return ca.SignAgentCSRForTenant(csrPEM, cn, DefaultTenantID, ttl)
+}
+
+// SignAgentCSRForTenant signs a host-scoped client authentication certificate with an embedded
+// tenant OrganizationalUnit ("tenant:<slug>") so multi-tenant servers can verify agent ownership cryptographically.
+func (ca *EnrollmentCA) SignAgentCSRForTenant(csrPEM []byte, cn, tenantID string, ttl time.Duration) (certPEM []byte, serialHex string, notAfter time.Time, err error) {
 	if ca == nil || ca.Cert == nil || ca.Signer == nil {
 		return nil, "", time.Time{}, fmt.Errorf("enrollment CA is not configured")
 	}
@@ -180,9 +186,14 @@ func (ca *EnrollmentCA) SignAgentCSR(csrPEM []byte, cn string, ttl time.Duration
 	if subjectCN == "" {
 		return nil, "", time.Time{}, fmt.Errorf("CSR common name is required")
 	}
+	normTenant := NormalizeTenantID(tenantID)
 	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: subjectCN, Organization: []string{"Karon Agent"}},
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			CommonName:         subjectCN,
+			Organization:       []string{"Karon Agent"},
+			OrganizationalUnit: []string{"tenant:" + normTenant},
+		},
 		NotBefore:             now.Add(-2 * time.Minute),
 		NotAfter:              notAfter,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
@@ -270,10 +281,11 @@ func (s *Store) CreateEnrollmentToken(ctx context.Context, req EnrollmentTokenRe
 	exp := now.Add(time.Duration(ttlMin) * time.Minute)
 	env := firstNonEmpty(strings.TrimSpace(req.Environment), "prod")
 
+	tenantID := TenantFromContext(ctx)
 	_, err := s.exec(ctx, `
-		INSERT INTO enrollment_tokens (token_hash, label, app_name, environment, team, max_uses, used_count, expires_at, revoked, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)
-	`, tokenHash, strings.TrimSpace(req.Label), strings.TrimSpace(req.AppName), env, strings.TrimSpace(req.Team),
+		INSERT INTO enrollment_tokens (token_hash, tenant_id, label, app_name, environment, team, max_uses, used_count, expires_at, revoked, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)
+	`, tokenHash, tenantID, strings.TrimSpace(req.Label), strings.TrimSpace(req.AppName), env, strings.TrimSpace(req.Team),
 		maxUses, exp.Format(time.RFC3339), createdBy, now.Format(time.RFC3339))
 	if err != nil {
 		return nil, fmt.Errorf("store enrollment token: %w", err)
@@ -295,37 +307,44 @@ func (s *Store) CreateEnrollmentToken(ctx context.Context, req EnrollmentTokenRe
 
 // ConsumeEnrollmentToken validates and atomically consumes one use of a bootstrap join token.
 func (s *Store) ConsumeEnrollmentToken(ctx context.Context, rawToken string) (appName, env, team string, err error) {
+	_, appName, env, team, err = s.ConsumeEnrollmentTokenWithTenant(ctx, rawToken)
+	return appName, env, team, err
+}
+
+// ConsumeEnrollmentTokenWithTenant validates and atomically consumes one use of a bootstrap join token,
+// returning the owning tenant_id bound to the token so multi-tenant servers issue tenant-scoped mTLS certs.
+func (s *Store) ConsumeEnrollmentTokenWithTenant(ctx context.Context, rawToken string) (tenantID, appName, env, team string, err error) {
 	if strings.TrimSpace(rawToken) == "" {
-		return "", "", "", fmt.Errorf("missing enrollment token")
+		return "", "", "", "", fmt.Errorf("missing enrollment token")
 	}
 	th := hashEnrollToken(rawToken)
 	var maxUses, used, revoked int
 	var expStr string
 	if err := s.queryRow(ctx, `
-		SELECT app_name, environment, team, max_uses, used_count, expires_at, revoked
+		SELECT tenant_id, app_name, environment, team, max_uses, used_count, expires_at, revoked
 		FROM enrollment_tokens WHERE token_hash = ?
-	`, th).Scan(&appName, &env, &team, &maxUses, &used, &expStr, &revoked); err != nil {
-		return "", "", "", fmt.Errorf("invalid enrollment token")
+	`, th).Scan(&tenantID, &appName, &env, &team, &maxUses, &used, &expStr, &revoked); err != nil {
+		return "", "", "", "", fmt.Errorf("invalid enrollment token")
 	}
 	if revoked != 0 {
-		return "", "", "", fmt.Errorf("enrollment token has been revoked")
+		return "", "", "", "", fmt.Errorf("enrollment token has been revoked")
 	}
 	exp, perr := time.Parse(time.RFC3339, expStr)
 	if perr != nil || time.Now().UTC().After(exp) {
-		return "", "", "", fmt.Errorf("enrollment token has expired")
+		return "", "", "", "", fmt.Errorf("enrollment token has expired")
 	}
 	if used >= maxUses {
-		return "", "", "", fmt.Errorf("enrollment token usage limit reached")
+		return "", "", "", "", fmt.Errorf("enrollment token usage limit reached")
 	}
 	res, err := s.exec(ctx, `
 		UPDATE enrollment_tokens SET used_count = used_count + 1
 		WHERE token_hash = ? AND used_count < max_uses AND revoked = 0
 	`, th)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	if aff, _ := res.RowsAffected(); aff == 0 {
-		return "", "", "", fmt.Errorf("enrollment token already consumed")
+		return "", "", "", "", fmt.Errorf("enrollment token already consumed")
 	}
-	return appName, env, team, nil
+	return NormalizeTenantID(tenantID), appName, env, team, nil
 }

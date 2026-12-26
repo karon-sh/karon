@@ -77,32 +77,55 @@ func sanitizeDownloadFilename(raw string) string {
 }
 
 // ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, policy rules, RBAC, mTLS, SIEM audit logging, and operational integrations.
+// IngestAuthenticator validates agent ingestion, CI policy gate, and mTLS cert rotation requests
+// in a multi-tenant SaaS control plane (e.g. per-tenant API keys or tenant-bound mTLS client certs).
+type IngestAuthenticator func(r *http.Request) (tenantID string, actor string, ok bool, errMsg string)
+
+// ReadAuthenticator validates console and read API requests in a multi-tenant SaaS control plane
+// (e.g. cloud workspace session cookies or scoped read API keys).
+type ReadAuthenticator func(r *http.Request) (tenantID string, user *SessionUser, access *AccessContext, ok bool, errMsg string)
+
+// QuotaChecker optionally enforces per-tenant workload/host plan limits before ingesting a snapshot.
+// Returning a non-nil error rejects ingestion with HTTP 402 Payment Required.
+type QuotaChecker func(ctx context.Context, tenantID string, snap *model.Snapshot) error
+
+// EnrollmentCAResolver optionally resolves an isolated per-tenant Intermediate CA for mTLS agent enrollment
+// and certificate rotation inside a multi-tenant control plane (Phase 1.4).
+type EnrollmentCAResolver func(ctx context.Context, tenantID string) (*EnrollmentCA, error)
+
+type cloudAuthUserCtxKey struct{}
+type cloudAccessCtxKey struct{}
+
 type ServerOptions struct {
-	APIKey           string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
-	ReadAPIKey       string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
-	CORSOrigin       string              // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
-	WebDir           string              // Optional directory containing built frontend SPA assets
-	PolicyFile       string              // Optional YAML file overriding built-in runtime governance policy rules
-	RBACFile         string              // Optional YAML file defining Google SSO RBAC roles & team scopes
-	WebhookURL       string              // Optional Slack / MS Teams webhook URL for alerts & executive digests
-	ServiceNow       ServiceNowConfig    // Optional live ServiceNow REST credentials (zero creds required for preview)
-	DX               DXConfig            // Optional live DX (getdx.com) Web API credentials for catalog upsert
-	Teams            TeamsConfig         // Optional Microsoft Teams Adaptive Card webhook configuration
-	Jira             JiraConfig          // Optional Jira remediation epic/issue sync configuration
-	PagerDuty        PagerDutyConfig     // Optional PagerDuty Events API v2 KEV escalation configuration
-	AuditLogPath     string              // Optional append-only SHA-256 hash-chained JSONL SIEM audit log file path
-	RequireAgentMTLS bool                // Require a verified mTLS client certificate on agent ingest & CI gate endpoints
-	TLSEnabled       bool                // True when karon-server is serving HTTPS
-	MTLSEnabled      bool                // True when karon-server has a client CA pool configured for mTLS
-	OTLPEnabled      bool                // True when OpenTelemetry OTLP metrics export is active
-	SyncCooldown     time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
-	Advisor          *RemediationAdvisor // Optional remediation & AI modernization advisor
-	Auth             *AuthManager        // Optional OAuth2/OIDC SSO manager (Google, Entra ID, Okta, Keycloak)
-	Notifier         *AlertNotifier      // Optional shared webhook notifier for KEV, shadow drift, TLS & mTLS expiry alerts
-	TenantResolver   TenantResolver      // Optional multi-tenant request resolver hook for commercial/SaaS control planes (defaults to "default")
-	EnrollmentCA     *EnrollmentCA       // Optional internal CA for 1-click agent enrollment tokens & zero-restart mTLS cert rotation
-	HubSigningSecret string              // Optional HMAC-SHA256 signing secret verifying multi-enclave federation rollups
-	SCIMToken        string              // Optional Bearer token enabling SCIM 2.0 /scim/v2/Users & /Groups dynamic RBAC sync
+	APIKey              string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
+	ReadAPIKey          string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
+	CORSOrigin          string              // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
+	WebDir              string              // Optional directory containing built frontend SPA assets
+	PolicyFile          string              // Optional YAML file overriding built-in runtime governance policy rules
+	RBACFile            string              // Optional YAML file defining Google SSO RBAC roles & team scopes
+	WebhookURL          string              // Optional Slack / MS Teams webhook URL for alerts & executive digests
+	ServiceNow          ServiceNowConfig    // Optional live ServiceNow REST credentials (zero creds required for preview)
+	DX                  DXConfig            // Optional live DX (getdx.com) Web API credentials for catalog upsert
+	Teams               TeamsConfig         // Optional Microsoft Teams Adaptive Card webhook configuration
+	Jira                JiraConfig          // Optional Jira remediation epic/issue sync configuration
+	PagerDuty           PagerDutyConfig     // Optional PagerDuty Events API v2 KEV escalation configuration
+	AuditLogPath        string              // Optional append-only SHA-256 hash-chained JSONL SIEM audit log file path
+	RequireAgentMTLS    bool                // Require a verified mTLS client certificate on agent ingest & CI gate endpoints
+	TLSEnabled          bool                // True when karon-server is serving HTTPS
+	MTLSEnabled         bool                // True when karon-server has a client CA pool configured for mTLS
+	OTLPEnabled         bool                // True when OpenTelemetry OTLP metrics export is active
+	SyncCooldown        time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
+	Advisor             *RemediationAdvisor // Optional remediation & AI modernization advisor
+	Auth                *AuthManager        // Optional OAuth2/OIDC SSO manager (Google, Entra ID, Okta, Keycloak)
+	Notifier            *AlertNotifier      // Optional shared webhook notifier for KEV, shadow drift, TLS & mTLS expiry alerts
+	TenantResolver      TenantResolver      // Optional multi-tenant request resolver hook for commercial/SaaS control planes (defaults to "default")
+	IngestAuthenticator  IngestAuthenticator  // Optional multi-tenant agent ingest / CI gate authenticator hook
+	ReadAuthenticator    ReadAuthenticator    // Optional multi-tenant console / read API authenticator hook
+	QuotaChecker         QuotaChecker         // Optional per-tenant plan quota check executed before snapshot ingestion
+	EnrollmentCA         *EnrollmentCA        // Optional internal CA for 1-click agent enrollment tokens & zero-restart mTLS cert rotation
+	EnrollmentCAResolver EnrollmentCAResolver // Optional per-tenant isolated CA resolver for multi-tenant SaaS control planes
+	HubSigningSecret    string              // Optional HMAC-SHA256 signing secret verifying multi-enclave federation rollups
+	SCIMToken           string              // Optional Bearer token enabling SCIM 2.0 /scim/v2/Users & /Groups dynamic RBAC sync
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -123,7 +146,11 @@ type Server struct {
 	jira              JiraConfig
 	pagerDuty         PagerDutyConfig
 	tenantResolver    TenantResolver
+	ingestAuth        IngestAuthenticator
+	readAuth          ReadAuthenticator
+	quotaChecker      QuotaChecker
 	enrollCA          *EnrollmentCA
+	enrollCAResolver  EnrollmentCAResolver
 	hubSigningSecret  string
 	scimToken         string
 	apiKey            string
@@ -201,7 +228,11 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		jira:             opts.Jira,
 		pagerDuty:        opts.PagerDuty,
 		tenantResolver:   opts.TenantResolver,
+		ingestAuth:       opts.IngestAuthenticator,
+		readAuth:         opts.ReadAuthenticator,
+		quotaChecker:     opts.QuotaChecker,
 		enrollCA:         opts.EnrollmentCA,
+		enrollCAResolver: opts.EnrollmentCAResolver,
 		hubSigningSecret: strings.TrimSpace(opts.HubSigningSecret),
 		scimToken:        strings.TrimSpace(opts.SCIMToken),
 		apiKey:           opts.APIKey,
@@ -384,6 +415,23 @@ func validBearerToken(authHeader, expected string) bool {
 
 func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Multi-tenant SaaS control plane read authenticator hook takes precedence when configured.
+		if s.readAuth != nil {
+			tid, user, acc, ok, errMsg := s.readAuth(r)
+			if !ok {
+				writeError(w, http.StatusUnauthorized, firstNonEmpty(errMsg, "workspace authentication required"))
+				return
+			}
+			ctx := WithTenant(r.Context(), tid)
+			if user != nil {
+				ctx = context.WithValue(ctx, cloudAuthUserCtxKey{}, user)
+			}
+			if acc != nil {
+				ctx = context.WithValue(ctx, cloudAccessCtxKey{}, *acc)
+			}
+			next(w, r.WithContext(ctx))
+			return
+		}
 		// Allow programmatic callers with valid ReadAPIKey (e.g. Prometheus scraper or CI)
 		if s.readAPIKey != "" && validBearerToken(r.Header.Get("Authorization"), s.readAPIKey) {
 			next(w, r)
@@ -412,6 +460,11 @@ func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) accessContext(r *http.Request) AccessContext {
+	if r != nil {
+		if acc, ok := r.Context().Value(cloudAccessCtxKey{}).(AccessContext); ok {
+			return acc
+		}
+	}
 	// Programmatic ReadAPIKey bearer tokens (e.g. Prometheus scraper, MCP client, SIEM audit pull)
 	// receive read-only security_auditor access (never admin writes!) when no SSO user cookie is present.
 	if s.readAPIKey != "" && s.auth.CurrentUser(r) == nil && validBearerToken(r.Header.Get("Authorization"), s.readAPIKey) {
@@ -432,6 +485,29 @@ func (s *Server) accessContext(r *http.Request) AccessContext {
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
+	if s.readAuth != nil {
+		tid, user, acc, ok, _ := s.readAuth(r)
+		st := AuthStatus{
+			SSOEnabled:    true,
+			Provider:      "karon-cloud",
+			DemoMode:      false,
+			Authenticated: ok,
+			User:          user,
+			LoginURL:      "/cloud",
+		}
+		if ok {
+			st.TenantID = NormalizeTenantID(tid)
+			if acc != nil {
+				st.Role = acc.Role
+				st.AllowedTeams = acc.AllowedTeams
+				st.CanAdmin = acc.CanAdmin
+				st.CanWriteVEX = acc.CanWriteVEX
+				st.RBACEnabled = acc.RBACEnabled
+			}
+		}
+		writeJSON(w, http.StatusOK, st)
+		return
+	}
 	st := s.auth.Status(r)
 	acc := s.accessContext(r)
 	st.Role = acc.Role
@@ -440,6 +516,9 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	st.CanWriteVEX = acc.CanWriteVEX
 	st.RBACEnabled = acc.RBACEnabled
 	st.IsDemoOverride = acc.IsDemoOverride
+	if tid := TenantFromContext(r.Context()); tid != DefaultTenantID {
+		st.TenantID = tid
+	}
 	// Only expose distinct team names in open / demo preview mode (never when SSO or ReadAPIKey auth is active).
 	if !s.auth.Enabled() && s.readAPIKey == "" {
 		st.AvailableTeams = s.store.ListDistinctTeams(r.Context())
@@ -467,6 +546,11 @@ func (s *Server) requireAdminRole(w http.ResponseWriter, r *http.Request, action
 func (s *Server) requestActor(r *http.Request) string {
 	if cn, ok := verifiedClientCertIdentity(r); ok {
 		return "mtls:" + cn
+	}
+	if r != nil {
+		if cu, ok := r.Context().Value(cloudAuthUserCtxKey{}).(*SessionUser); ok && cu != nil && cu.Email != "" {
+			return cu.Email
+		}
 	}
 	if u := s.auth.CurrentUser(r); u != nil && u.Email != "" {
 		return u.Email
@@ -594,29 +678,48 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	certCN, certNotAfter, certOK := verifiedClientCertInfo(r)
-	if s.requireAgentMTLS && !certOK {
-		s.audit.Record(AuditEvent{
-			Action:   "auth.denied",
-			Actor:    "anonymous-agent",
-			SourceIP: requestSourceIP(r),
-			Target:   "POST /api/v1/snapshots",
-			Status:   "denied",
-			Details:  map[string]any{"reason": "missing_or_unverified_mtls_client_cert"},
-		})
-		writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for agent ingestion")
-		return
-	}
-	if !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
-		s.audit.Record(AuditEvent{
-			Action:   "auth.denied",
-			Actor:    firstNonEmpty(certCN, "anonymous-agent"),
-			SourceIP: requestSourceIP(r),
-			Target:   "POST /api/v1/snapshots",
-			Status:   "denied",
-			Details:  map[string]any{"reason": "invalid_api_key"},
-		})
-		writeError(w, http.StatusUnauthorized, "invalid api key")
-		return
+	cloudIngestActor := ""
+	if s.ingestAuth != nil {
+		tid, actor, ok, errMsg := s.ingestAuth(r)
+		if !ok {
+			s.audit.Record(AuditEvent{
+				Action:   "auth.denied",
+				Actor:    firstNonEmpty(certCN, "anonymous-agent"),
+				SourceIP: requestSourceIP(r),
+				Target:   "POST /api/v1/snapshots",
+				Status:   "denied",
+				Details:  map[string]any{"reason": firstNonEmpty(errMsg, "invalid_tenant_api_key")},
+			})
+			writeError(w, http.StatusUnauthorized, firstNonEmpty(errMsg, "invalid agent api key"))
+			return
+		}
+		r = r.WithContext(WithTenant(r.Context(), tid))
+		cloudIngestActor = actor
+	} else {
+		if s.requireAgentMTLS && !certOK {
+			s.audit.Record(AuditEvent{
+				Action:   "auth.denied",
+				Actor:    "anonymous-agent",
+				SourceIP: requestSourceIP(r),
+				Target:   "POST /api/v1/snapshots",
+				Status:   "denied",
+				Details:  map[string]any{"reason": "missing_or_unverified_mtls_client_cert"},
+			})
+			writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for agent ingestion")
+			return
+		}
+		if !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
+			s.audit.Record(AuditEvent{
+				Action:   "auth.denied",
+				Actor:    firstNonEmpty(certCN, "anonymous-agent"),
+				SourceIP: requestSourceIP(r),
+				Target:   "POST /api/v1/snapshots",
+				Status:   "denied",
+				Details:  map[string]any{"reason": "invalid_api_key"},
+			})
+			writeError(w, http.StatusUnauthorized, "invalid api key")
+			return
+		}
 	}
 
 	wireLimited := &io.LimitedReader{R: r.Body, N: maxCompressedPayloadBytes + 1}
@@ -658,6 +761,21 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 	if snap.App.Environment == "" {
 		snap.App.Environment = "default"
 	}
+	if s.quotaChecker != nil {
+		if qerr := s.quotaChecker(r.Context(), TenantFromContext(r.Context()), &snap); qerr != nil {
+			s.audit.Record(AuditEvent{
+				Action:   "snapshot.quota_exceeded",
+				Actor:    firstNonEmpty(cloudIngestActor, certCN, snap.AgentID),
+				Role:     "agent",
+				SourceIP: requestSourceIP(r),
+				Target:   snap.Host.Hostname,
+				Status:   "denied",
+				Details:  map[string]any{"tenant_id": TenantFromContext(r.Context()), "reason": qerr.Error()},
+			})
+			writeError(w, http.StatusPaymentRequired, qerr.Error())
+			return
+		}
+	}
 
 	appID, err := s.store.IngestSnapshot(r.Context(), &snap)
 	if err != nil {
@@ -667,9 +785,19 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.store.RecordAgentHeartbeat(r.Context(), &snap, appID, certCN, certNotAfter)
 	s.ingestedSnapshots.Add(1)
-	ingestActor := snap.AgentID
+	ingestActor := firstNonEmpty(cloudIngestActor, snap.AgentID)
 	if certOK {
 		ingestActor = "mtls:" + certCN
+	}
+	auditDetails := map[string]any{
+		"agent_id":   snap.AgentID,
+		"hostname":   snap.Host.Hostname,
+		"processes":  len(snap.Processes),
+		"components": len(snap.SBOM.Components),
+		"mtls":       certOK,
+	}
+	if tid := TenantFromContext(r.Context()); tid != DefaultTenantID {
+		auditDetails["tenant_id"] = tid
 	}
 	s.audit.Record(AuditEvent{
 		Action:   "snapshot.ingested",
@@ -678,13 +806,7 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 		SourceIP: requestSourceIP(r),
 		Target:   appID,
 		Status:   "ok",
-		Details: map[string]any{
-			"agent_id":   snap.AgentID,
-			"hostname":   snap.Host.Hostname,
-			"processes":  len(snap.Processes),
-			"components": len(snap.SBOM.Components),
-			"mtls":       certOK,
-		},
+		Details:  auditDetails,
 	})
 
 	log.Printf("[karon-server] ingested snapshot agent=%s app=%s host=%s procs=%d components=%d",
@@ -1022,6 +1144,17 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	events := s.audit.List(actionFilter, limit, false)
+	if tid := TenantFromContext(r.Context()); tid != DefaultTenantID {
+		filtered := make([]AuditEvent, 0, len(events))
+		for _, ev := range events {
+			if ev.Details != nil {
+				if et, ok := ev.Details["tenant_id"].(string); ok && et == tid {
+					filtered = append(filtered, ev)
+				}
+			}
+		}
+		events = filtered
+	}
 	chainOK := VerifyAuditChain(s.audit.List("", defaultAuditRingCapacity, true)) == nil
 	writeJSON(w, http.StatusOK, map[string]any{
 		"file_sink_enabled": s.audit.FileEnabled(),
@@ -1082,20 +1215,40 @@ func (s *Server) handleEvaluatePolicies(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleEvaluateCandidateSnapshot(w http.ResponseWriter, r *http.Request) {
 	certCN, certOK := verifiedClientCertIdentity(r)
-	if s.requireAgentMTLS && !certOK {
-		writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for CI policy evaluation")
-		return
-	}
-	// Require authentication whenever ANY auth mechanism (APIKey, ReadAPIKey, or SSO) is configured.
-	authConfigured := s.apiKey != "" || s.readAPIKey != "" || s.auth.Enabled()
-	if authConfigured {
-		authHdr := r.Header.Get("Authorization")
-		authed := (s.apiKey != "" && validBearerToken(authHdr, s.apiKey)) ||
-			(s.readAPIKey != "" && validBearerToken(authHdr, s.readAPIKey)) ||
-			(s.auth.Enabled() && s.auth.CurrentUser(r) != nil)
+	if s.ingestAuth != nil || s.readAuth != nil {
+		authed := false
+		if s.ingestAuth != nil {
+			if tid, _, ok, _ := s.ingestAuth(r); ok {
+				r = r.WithContext(WithTenant(r.Context(), tid))
+				authed = true
+			}
+		}
+		if !authed && s.readAuth != nil {
+			if tid, _, _, ok, _ := s.readAuth(r); ok {
+				r = r.WithContext(WithTenant(r.Context(), tid))
+				authed = true
+			}
+		}
 		if !authed {
 			writeError(w, http.StatusUnauthorized, "authentication required for CI policy evaluation")
 			return
+		}
+	} else {
+		if s.requireAgentMTLS && !certOK {
+			writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for CI policy evaluation")
+			return
+		}
+		// Require authentication whenever ANY auth mechanism (APIKey, ReadAPIKey, or SSO) is configured.
+		authConfigured := s.apiKey != "" || s.readAPIKey != "" || s.auth.Enabled()
+		if authConfigured {
+			authHdr := r.Header.Get("Authorization")
+			authed := (s.apiKey != "" && validBearerToken(authHdr, s.apiKey)) ||
+				(s.readAPIKey != "" && validBearerToken(authHdr, s.readAPIKey)) ||
+				(s.auth.Enabled() && s.auth.CurrentUser(r) != nil)
+			if !authed {
+				writeError(w, http.StatusUnauthorized, "authentication required for CI policy evaluation")
+				return
+			}
 		}
 	}
 	// Enforce bounded concurrency just like snapshot ingestion to prevent memory/CPU DoS.

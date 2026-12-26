@@ -408,6 +408,7 @@ export default function App() {
       okta: 'Okta',
       keycloak: 'Keycloak',
       auth0: 'Auth0',
+      'karon-cloud': 'Karon Cloud',
     };
     const providerButtonLabels: Record<string, string> = {
       google: 'Google',
@@ -415,6 +416,7 @@ export default function App() {
       okta: 'Okta',
       keycloak: 'Keycloak',
       auth0: 'Auth0',
+      'karon-cloud': 'Karon Cloud',
     };
     const providerKey = authStatus.provider || 'google';
     const providerName = providerLabels[providerKey] || 'Enterprise OIDC';
@@ -617,6 +619,15 @@ export default function App() {
         </nav>
 
         <div className="border-t border-slate-800/80 p-4 text-[11px] text-slate-500">
+          {authStatus?.provider === 'karon-cloud' && authStatus.tenant_id && (
+            <a
+              href="/cloud"
+              className="mb-2 flex items-center justify-between rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-indigo-200 transition hover:bg-indigo-500/20"
+            >
+              <span className="truncate">WS: {authStatus.tenant_id}</span>
+              <span className="shrink-0 text-indigo-300">Manage →</span>
+            </a>
+          )}
           {authStatus?.user && (
             <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2">
               <div className="min-w-0">

@@ -74,7 +74,7 @@ func (s *Store) resolveScopeSets(ctx context.Context, acc AccessContext) (*rbacS
 
 	// Also include hosts that carry components for allowed apps even if no process row exists (e.g. serverless / static SBOMs).
 	if len(appIDs) > 0 {
-		if rows, err := s.query(ctx, `SELECT DISTINCT app_id, host_id FROM components WHERE host_id != ''`); err == nil {
+		if rows, err := s.query(ctx, `SELECT DISTINCT app_id, host_id FROM components WHERE tenant_id = ? AND host_id != ''`, TenantFromContext(ctx)); err == nil {
 			for rows.Next() {
 				var aid, hid string
 				if rows.Scan(&aid, &hid) == nil && appIDs[aid] {
@@ -110,9 +110,16 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 		bestReach := "local-only"
 		anyLoaded := false
 		teamVEXStatus := ""
+		seenAnyVEX := false
+		firstAnyVEXOwnerAllowed := false
 		allSuppressed := true
 		for _, br := range v.BlastRadius {
-			if acc.CanAccessTeam(br.Team) {
+			allowed := acc.CanAccessTeam(br.Team)
+			if br.VEXStatus != "" && !seenAnyVEX {
+				seenAnyVEX = true
+				firstAnyVEXOwnerAllowed = allowed
+			}
+			if allowed {
 				keptTargets = append(keptTargets, br)
 				appsSet[br.AppID] = true
 				hostsSet[br.HostID] = true
@@ -127,7 +134,7 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 				if br.VEXStatus != "" && teamVEXStatus == "" {
 					teamVEXStatus = br.VEXStatus
 				}
-				if br.VEXStatus != "not_affected" && br.VEXStatus != "fixed_pending_deploy" {
+				if !(VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
 					allSuppressed = false
 				}
 			}
@@ -146,6 +153,10 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 				v.IsSuppressed = false
 			} else {
 				v.VEXStatus = teamVEXStatus
+				if !firstAnyVEXOwnerAllowed {
+					v.VEXJustification = ""
+					v.VEXExpiresAt = ""
+				}
 				v.IsSuppressed = allSuppressed
 			}
 			filtered = append(filtered, v)
@@ -330,7 +341,7 @@ func (s *Store) FilterLicensesForAccess(ctx context.Context, resp *LicenseSummar
 	licCounts := map[string]int{}
 	totalComps := 0
 	licensedComps := 0
-	if rows, err := s.query(ctx, `SELECT app_id, license_id FROM components WHERE type != 'operating-system'`); err == nil {
+	if rows, err := s.query(ctx, `SELECT app_id, license_id FROM components WHERE tenant_id = ? AND type != 'operating-system'`, TenantFromContext(ctx)); err == nil {
 		for rows.Next() {
 			var aid, lic string
 			if rows.Scan(&aid, &lic) == nil && scope.appIDs[aid] {

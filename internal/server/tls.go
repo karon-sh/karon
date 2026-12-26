@@ -87,7 +87,7 @@ func verifiedClientCertInfo(r *http.Request) (string, time.Time, bool) {
 	if id == "" && len(leaf.URIs) > 0 {
 		id = leaf.URIs[0].String()
 	}
-	if id == "" {
+	if id == "" && leaf.SerialNumber != nil {
 		id = leaf.SerialNumber.String()
 	}
 	return id, leaf.NotAfter.UTC(), true

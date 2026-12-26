@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,6 +61,9 @@ func (c *EPSSClient) Baseline(cveID string) (EPSSScore, bool) {
 // FetchBatch queries FIRST.org EPSS API for up to hundreds of CVE-* IDs in batches of 80.
 func (c *EPSSClient) FetchBatch(ctx context.Context, client *http.Client, cveIDs []string) (map[string]EPSSScore, error) {
 	out := make(map[string]EPSSScore)
+	if c == nil {
+		return out, nil
+	}
 	var valid []string
 	seen := map[string]bool{}
 	for _, id := range cveIDs {
@@ -85,8 +90,8 @@ func (c *EPSSClient) FetchBatch(ctx context.Context, client *http.Client, cveIDs
 		if end > len(valid) {
 			end = len(valid)
 		}
-		url := baseURL + "?cve=" + strings.Join(valid[start:end], ",")
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		reqURL := baseURL + "?cve=" + url.QueryEscape(strings.Join(valid[start:end], ","))
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 		if err != nil {
 			continue
 		}
@@ -111,10 +116,12 @@ func (c *EPSSClient) FetchBatch(ctx context.Context, client *http.Client, cveIDs
 			continue
 		}
 		for _, item := range parsed.Data {
-			sc, err1 := strconv.ParseFloat(item.EPSS, 64)
-			pct, err2 := strconv.ParseFloat(item.Percentile, 64)
-			if err1 == nil && err2 == nil {
-				out[strings.ToUpper(item.CVE)] = EPSSScore{Score: sc, Percentile: pct}
+			sc, err1 := strconv.ParseFloat(strings.TrimSpace(item.EPSS), 64)
+			pct, err2 := strconv.ParseFloat(strings.TrimSpace(item.Percentile), 64)
+			if err1 == nil && err2 == nil &&
+				!math.IsNaN(sc) && !math.IsInf(sc, 0) && sc >= 0 && sc <= 1.0 &&
+				!math.IsNaN(pct) && !math.IsInf(pct, 0) && pct >= 0 && pct <= 1.0 {
+				out[strings.ToUpper(strings.TrimSpace(item.CVE))] = EPSSScore{Score: sc, Percentile: pct}
 			}
 		}
 	}

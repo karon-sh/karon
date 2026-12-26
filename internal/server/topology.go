@@ -67,14 +67,16 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 	vulns, _ := s.ListVulnerabilities(ctx, "", "", "")
 	posture, _ := s.GetPostureSummary(ctx, "", "")
 
+	tenantID := TenantFromContext(ctx)
 	// Map host IPs & hostnames -> owning app_ids for resolving raw TCP remote_ip edges to real Karon apps
 	ipToApp := map[string]string{}
 	hostToApp := map[string]string{}
 	if rows, err := s.query(ctx, `
 		SELECT DISTINCT p.app_id, h.hostname, h.ip_addresses_json
 		FROM processes p
-		JOIN hosts h ON p.host_id = h.id
-	`); err == nil {
+		JOIN hosts h ON p.host_id = h.id AND h.tenant_id = p.tenant_id
+		WHERE p.tenant_id = ?
+	`, tenantID); err == nil {
 		for rows.Next() {
 			var aid, hname, ipsRaw string
 			if rows.Scan(&aid, &hname, &ipsRaw) == nil {
@@ -100,6 +102,9 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 			continue
 		}
 		for _, br := range v.BlastRadius {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
+			}
 			if v.IsKEV {
 				kevByApp[br.AppID]++
 			}
@@ -162,8 +167,9 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 	if rows, err := s.query(ctx, `
 		SELECT source_app_id, target_app_id, target_ip, target_host, target_port, protocol
 		FROM service_edges
+		WHERE tenant_id = ?
 		ORDER BY source_app_id ASC, target_port ASC
-	`); err == nil {
+	`, tenantID); err == nil {
 		for rows.Next() {
 			var srcApp, tgtApp, tgtIP, tgtHost, proto string
 			var port int
@@ -251,7 +257,14 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 	attackEdgeIDs := map[string]bool{}
 	seenPath := map[string]bool{}
 
-	for _, start := range nodeMap {
+	startIDs := make([]string, 0, len(nodeMap))
+	for id := range nodeMap {
+		startIDs = append(startIDs, id)
+	}
+	sort.Strings(startIDs)
+
+	for _, startID := range startIDs {
+		start := nodeMap[startID]
 		if start.Kind != "app" {
 			continue
 		}
@@ -345,6 +358,9 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 		}
 		return attackPaths[i].Summary < attackPaths[j].Summary
 	})
+	for i := range attackPaths {
+		attackPaths[i].ID = fmt.Sprintf("ap-%d", i+1)
+	}
 
 	return &ServiceTopologyResponse{
 		Nodes:          nodes,

@@ -126,36 +126,51 @@ func (n *AlertNotifier) NotifyNewCriticalOrKEV(ctx context.Context, vulns []Vuln
 	n.mu.Lock()
 	var fresh []WebhookFinding
 	var freshIDs []string
+	batchSeen := map[string]bool{}
 	kevCount := 0
 	for _, v := range vulns {
-		if !v.IsKEV && strings.ToUpper(v.Severity) != "CRITICAL" {
+		if v.IsSuppressed || (!v.IsKEV && strings.ToUpper(v.Severity) != "CRITICAL") {
 			continue
 		}
-		if n.isCooledDownLocked("cve:"+v.ID, now) {
+		key := "cve:" + v.ID
+		if batchSeen[key] || n.isCooledDownLocked(key, now) {
 			continue
-		}
-		freshIDs = append(freshIDs, "cve:"+v.ID)
-		if v.IsKEV {
-			kevCount++
 		}
 
 		appSet := map[string]bool{}
 		teamSet := map[string]bool{}
-		var apps, teams []string
-		fixed := ""
+		var apps, teams, fixCandidates []string
+		hasActiveTarget := len(v.BlastRadius) == 0
 		for _, br := range v.BlastRadius {
-			lbl := br.AppName + " (" + br.Environment + ")"
-			if !appSet[lbl] {
-				appSet[lbl] = true
-				apps = append(apps, lbl)
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
 			}
-			if br.Team != "" && !teamSet[br.Team] {
-				teamSet[br.Team] = true
-				teams = append(teams, br.Team)
+			hasActiveTarget = true
+			if appName := strings.TrimSpace(br.AppName); appName != "" {
+				lbl := appName
+				if env := strings.TrimSpace(br.Environment); env != "" {
+					lbl += " (" + env + ")"
+				}
+				if !appSet[lbl] {
+					appSet[lbl] = true
+					apps = append(apps, lbl)
+				}
 			}
-			if fixed == "" && br.FixedVersion != "" {
-				fixed = br.FixedVersion
+			if team := strings.TrimSpace(br.Team); team != "" && !teamSet[team] {
+				teamSet[team] = true
+				teams = append(teams, team)
 			}
+			if fv := strings.TrimSpace(br.FixedVersion); fv != "" {
+				fixCandidates = append(fixCandidates, fv)
+			}
+		}
+		if !hasActiveTarget {
+			continue
+		}
+		batchSeen[key] = true
+		freshIDs = append(freshIDs, key)
+		if v.IsKEV {
+			kevCount++
 		}
 		fresh = append(fresh, WebhookFinding{
 			CVEID:        v.ID,
@@ -165,7 +180,7 @@ func (n *AlertNotifier) NotifyNewCriticalOrKEV(ctx context.Context, vulns []Vuln
 			Summary:      v.Summary,
 			AffectedApps: apps,
 			Teams:        teams,
-			FixedVersion: fixed,
+			FixedVersion: pickRecommendedFixVersion(fixCandidates),
 		})
 	}
 	n.mu.Unlock()
@@ -279,13 +294,19 @@ func EvaluateSnapshotAlerts(snap *model.Snapshot, certCN string, certNotAfter ti
 
 	// 3. Expiring or expired agent mTLS client certificate (<= 30 days)
 	if !certNotAfter.IsZero() {
-		days := int(math.Floor(certNotAfter.Sub(now).Hours() / 24))
-		if days <= mtlsExpiryAlertDays {
+		remaining := certNotAfter.Sub(now)
+		isExpired := !certNotAfter.After(now)
+		if isExpired || remaining <= mtlsExpiryAlertDays*24*time.Hour {
+			days := int(math.Floor(remaining.Hours() / 24))
 			sev := "HIGH"
-			summary := fmt.Sprintf("Agent mTLS client certificate %q (%s) expires in %d day(s)", firstNonEmpty(certCN, snap.AgentID), host, days)
-			if days <= 0 {
+			var summary string
+			if isExpired {
 				sev = "CRITICAL"
 				summary = fmt.Sprintf("Agent mTLS client certificate %q (%s) is EXPIRED", firstNonEmpty(certCN, snap.AgentID), host)
+			} else if days < 1 {
+				summary = fmt.Sprintf("Agent mTLS client certificate %q (%s) expires in <1 day", firstNonEmpty(certCN, snap.AgentID), host)
+			} else {
+				summary = fmt.Sprintf("Agent mTLS client certificate %q (%s) expires in %d day(s)", firstNonEmpty(certCN, snap.AgentID), host, days)
 			}
 			fp := fmt.Sprintf("mtls:%s:%s:%s", snap.AgentID, certCN, certNotAfter.UTC().Format(time.RFC3339))
 			add(OperationalAlert{
@@ -319,11 +340,16 @@ func (n *AlertNotifier) NotifyOperationalAlerts(ctx context.Context, alerts []Op
 	n.mu.Lock()
 	var fresh []OperationalAlert
 	var freshKeys []string
+	batchSeen := map[string]bool{}
 	for _, a := range alerts {
-		key := "op:" + a.Fingerprint
-		if n.isCooledDownLocked(key, now) {
+		key := "op:" + strings.TrimSpace(a.Fingerprint)
+		if strings.TrimSpace(a.Fingerprint) == "" {
+			key = "op-anon:" + a.Kind + "|" + a.Hostname + "|" + a.Summary
+		}
+		if batchSeen[key] || n.isCooledDownLocked(key, now) {
 			continue
 		}
+		batchSeen[key] = true
 		fresh = append(fresh, a)
 		freshKeys = append(freshKeys, key)
 	}

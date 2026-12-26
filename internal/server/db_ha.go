@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentSchemaVersion tracks the audited database schema revision for safe zero-downtime upgrades.
-const CurrentSchemaVersion = 11
+const CurrentSchemaVersion = 12
 
 // Stable 64-bit PostgreSQL advisory lock IDs coordinating multi-replica karon-server HA deployments.
 const (
@@ -201,13 +201,14 @@ func (s *Store) RecordAgentHeartbeat(ctx context.Context, snap *model.Snapshot, 
 		certExpStr = mtlsNotAfter.UTC().Format(time.RFC3339)
 	}
 	osLabel := strings.TrimSpace(snap.Host.OSName + " " + snap.Host.OSVersion)
+	tenantID := TenantFromContext(ctx)
 	_, err := s.exec(ctx, `
 		INSERT INTO agents (
-			agent_id, host_id, hostname, app_id, agent_version, platform, os_name,
+			tenant_id, agent_id, host_id, hostname, app_id, agent_version, platform, os_name,
 			syft_available, syft_version, last_duration_ms, mtls_cn, mtls_cert_not_after,
 			snapshot_count, first_seen_at, last_seen_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-		ON CONFLICT(agent_id) DO UPDATE SET
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+		ON CONFLICT(tenant_id, agent_id) DO UPDATE SET
 			host_id = excluded.host_id,
 			hostname = excluded.hostname,
 			app_id = excluded.app_id,
@@ -221,7 +222,7 @@ func (s *Store) RecordAgentHeartbeat(ctx context.Context, snap *model.Snapshot, 
 			mtls_cert_not_after = CASE WHEN excluded.mtls_cert_not_after != '' THEN excluded.mtls_cert_not_after ELSE agents.mtls_cert_not_after END,
 			snapshot_count = agents.snapshot_count + 1,
 			last_seen_at = excluded.last_seen_at
-	`, agentID, hostID, snap.Host.Hostname, appID, snap.AgentVersion, snap.Host.Platform, osLabel,
+	`, tenantID, agentID, hostID, snap.Host.Hostname, appID, snap.AgentVersion, snap.Host.Platform, osLabel,
 		syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, mtlsCN, certExpStr, nowStr, nowStr)
 	return err
 }
@@ -234,13 +235,15 @@ func (s *Store) ListAgentHealth(ctx context.Context) (*AgentFleetSummary, error)
 		Agents:        []AgentHealthView{},
 	}
 
+	tenantID := TenantFromContext(ctx)
 	rows, err := s.query(ctx, `
 		SELECT agent_id, host_id, hostname, app_id, agent_version, platform, os_name,
 		       syft_available, syft_version, last_duration_ms, mtls_cn, mtls_cert_not_after,
 		       snapshot_count, first_seen_at, last_seen_at
 		FROM agents
+		WHERE tenant_id = ?
 		ORDER BY last_seen_at DESC, agent_id ASC
-	`)
+	`, tenantID)
 	if err != nil {
 		return summary, err
 	}

@@ -229,12 +229,12 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		INSERT INTO hosts (id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
 		                   container_id, k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
+		ON CONFLICT(tenant_id, id) DO UPDATE SET
 			hostname=excluded.hostname, os=excluded.os, os_name=excluded.os_name, os_version=excluded.os_version,
 			os_distro=excluded.os_distro, kernel_version=excluded.kernel_version, arch=excluded.arch,
 			platform=excluded.platform, container_id=excluded.container_id, k8s_namespace=excluded.k8s_namespace,
 			k8s_pod=excluded.k8s_pod, k8s_node=excluded.k8s_node, ip_addresses_json=excluded.ip_addresses_json,
-			cpus=excluded.cpus, memory_mb=excluded.memory_mb, last_seen_at=excluded.last_seen_at, tenant_id=excluded.tenant_id
+			cpus=excluded.cpus, memory_mb=excluded.memory_mb, last_seen_at=excluded.last_seen_at
 	`, hostID, snap.Host.Hostname, snap.Host.OS, snap.Host.OSName, snap.Host.OSVersion, snap.Host.OSDistro,
 		snap.Host.KernelVersion, snap.Host.Arch, snap.Host.Platform, snap.Host.ContainerID,
 		snap.Host.K8sNamespace, snap.Host.K8sPod, snap.Host.K8sNode, string(ipsJSON),
@@ -299,20 +299,20 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	s.detectAndRecordHostDrift(ctx, tx, hostID, snap.Host.Hostname, defaultAppID, snap.App.Name, nowStr, snap)
 
 	// Upsert Apps & clear stale processes/components/certs atomically
-	// Full host sweeps clear all prior processes/components for host_id so stopped apps on shared VMs never linger as ghosts.
-	if _, err = s.txExec(ctx, tx, `DELETE FROM processes WHERE host_id = ?`, hostID); err != nil {
+	// Full host sweeps clear all prior processes/components for (tenant_id, host_id) so stopped apps on shared VMs never linger as ghosts.
+	if _, err = s.txExec(ctx, tx, `DELETE FROM processes WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
 		return "", err
 	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM components WHERE host_id = ?`, hostID); err != nil {
+	if _, err = s.txExec(ctx, tx, `DELETE FROM components WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
 		return "", err
 	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM tls_certs WHERE host_id = ?`, hostID); err != nil {
+	if _, err = s.txExec(ctx, tx, `DELETE FROM tls_certs WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
 		return "", err
 	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM service_edges WHERE source_host_id = ?`, hostID); err != nil {
+	if _, err = s.txExec(ctx, tx, `DELETE FROM service_edges WHERE tenant_id = ? AND source_host_id = ?`, tenantID, hostID); err != nil {
 		return "", err
 	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM security_findings WHERE host_id = ?`, hostID); err != nil {
+	if _, err = s.txExec(ctx, tx, `DELETE FROM security_findings WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
 		return "", err
 	}
 
@@ -328,10 +328,9 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		_, err = s.txExec(ctx, tx, `
 			INSERT INTO apps (id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET
+			ON CONFLICT(tenant_id, id) DO UPDATE SET
 				team=excluded.team, owner=excluded.owner, business_unit=excluded.business_unit,
-				criticality=excluded.criticality, tags_json=excluded.tags_json, last_seen_at=excluded.last_seen_at,
-				tenant_id=excluded.tenant_id
+				criticality=excluded.criticality, tags_json=excluded.tags_json, last_seen_at=excluded.last_seen_at
 		`, aid, meta.Name, meta.Environment, meta.Team, meta.Owner, meta.BusinessUnit, crit, string(tagsJSON), nowStr, tenantID)
 		if err != nil {
 			return "", fmt.Errorf("upsert app %s: %w", aid, err)
@@ -382,12 +381,12 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			}
 		}
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO processes (app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
+			INSERT INTO processes (tenant_id, app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
 			                       entrypoint, runtime, runtime_version, runtime_detail, framework,
 			                       listening_ports_json, listening_bindings_json, exposure, memory_rss_mb, started_at, artifact_modified_at, is_unmapped,
 			                       git_repo, git_commit, image_ref, image_spec, image_signed, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, tenantID, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
 			p.Entrypoint, p.Runtime, p.RuntimeVersion, p.RuntimeDetail, p.Framework,
 			string(portsJSON), string(bindingsJSON), exp, p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt,
 			p.GitRepo, p.GitCommit, p.ImageRef, p.ImageSpec, imgSignedInt, nowStr)
@@ -416,9 +415,9 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			loadedInt = 1
 		}
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO components (app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, loaded_in_memory, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, lic, licRisk, loadedInt, nowStr)
+			INSERT INTO components (tenant_id, app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, loaded_in_memory, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, tenantID, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, lic, licRisk, loadedInt, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert component: %w", err)
 		}
@@ -441,11 +440,11 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			weakInt = 1
 		}
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO tls_certs (app_id, host_id, port, source, subject_cn, issuer, not_before, not_after,
+			INSERT INTO tls_certs (tenant_id, app_id, host_id, port, source, subject_cn, issuer, not_before, not_after,
 			                       days_until_expiry, is_expired, is_self_signed, signature_algo, weak_algo,
 			                       status, process_name, served_dir, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, aid, hostID, tc.Port, tc.Source, tc.SubjectCN, tc.Issuer, tc.NotBefore, tc.NotAfter,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, tenantID, aid, hostID, tc.Port, tc.Source, tc.SubjectCN, tc.Issuer, tc.NotBefore, tc.NotAfter,
 			tc.DaysUntilExpiry, expInt, selfInt, tc.SignatureAlgo, weakInt, tc.Status, tc.ProcessName, tc.ServedDir, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert tls cert: %w", err)
@@ -474,9 +473,9 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			}
 			seenEdge[key] = true
 			_, err = s.txExec(ctx, tx, `
-				INSERT INTO service_edges (source_app_id, source_host_id, target_app_id, target_ip, target_host, target_port, protocol, last_seen_at)
-				VALUES (?, ?, '', ?, ?, ?, ?, ?)
-			`, aid, hostID, oc.RemoteIP, oc.RemoteHost, oc.RemotePort, proto, nowStr)
+				INSERT INTO service_edges (tenant_id, source_app_id, source_host_id, target_app_id, target_ip, target_host, target_port, protocol, last_seen_at)
+				VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)
+			`, tenantID, aid, hostID, oc.RemoteIP, oc.RemoteHost, oc.RemotePort, proto, nowStr)
 			if err != nil {
 				return "", fmt.Errorf("insert service edge: %w", err)
 			}
@@ -492,9 +491,9 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			aid = mapped
 		}
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO security_findings (app_id, host_id, check_id, severity, title, detail, remediation, pid, process_name, served_dir, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, aid, hostID, sf.CheckID, strings.ToUpper(sf.Severity), sf.Title, sf.Detail, sf.Remediation, sf.PID, sf.ProcessName, sf.ServedDir, nowStr)
+			INSERT INTO security_findings (tenant_id, app_id, host_id, check_id, severity, title, detail, remediation, pid, process_name, served_dir, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, tenantID, aid, hostID, sf.CheckID, strings.ToUpper(sf.Severity), sf.Title, sf.Detail, sf.Remediation, sf.PID, sf.ProcessName, sf.ServedDir, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert security finding: %w", err)
 		}
@@ -508,9 +507,9 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	var prevHash string
 	_ = s.txQueryRow(ctx, tx, `
 		SELECT sbom_sha256 FROM snapshots
-		WHERE app_id = ? AND host_id = ?
+		WHERE tenant_id = ? AND app_id = ? AND host_id = ?
 		ORDER BY id DESC LIMIT 1
-	`, snapshotAppID, hostID).Scan(&prevHash)
+	`, tenantID, snapshotAppID, hostID).Scan(&prevHash)
 
 	storedSBOM := string(sbomJSON)
 	if prevHash != "" && prevHash == sbomHash {
@@ -522,9 +521,9 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		syftInt = 1
 	}
 	_, err = s.txExec(ctx, tx, `
-		INSERT INTO snapshots (agent_id, app_id, host_id, collected_at, syft_available, syft_version, duration_ms, raw_sbom_json, sbom_sha256)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, snap.AgentID, snapshotAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, storedSBOM, sbomHash)
+		INSERT INTO snapshots (tenant_id, agent_id, app_id, host_id, collected_at, syft_available, syft_version, duration_ms, raw_sbom_json, sbom_sha256)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, tenantID, snap.AgentID, snapshotAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, storedSBOM, sbomHash)
 	if err != nil {
 		return "", fmt.Errorf("insert snapshot: %w", err)
 	}
@@ -759,15 +758,16 @@ type AppDetailResponse struct {
 
 // GetOverview returns org-wide landscape KPIs and charts.
 func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
+	tenantID := TenantFromContext(ctx)
 	ov := &OverviewResponse{
 		ServerVersion:  version.Normalized(),
 		SeverityCounts: map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0},
 	}
 
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM apps`).Scan(&ov.TotalApps)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM hosts`).Scan(&ov.TotalHosts)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM processes`).Scan(&ov.TotalProcesses)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components`).Scan(&ov.TotalComponents)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM apps WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalApps)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM hosts WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalHosts)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM processes WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalProcesses)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalComponents)
 
 	// Severity counts across live deployed components
 	rows, err := s.query(ctx, `
@@ -775,8 +775,9 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		WHERE c.tenant_id = ?
 		GROUP BY v.severity
-	`)
+	`, tenantID)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -792,48 +793,49 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		SELECT COUNT(DISTINCT cv.vuln_id)
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
-	`).Scan(&ov.UniqueCVEs)
+		WHERE c.tenant_id = ?
+	`, tenantID).Scan(&ov.UniqueCVEs)
 	_ = s.queryRow(ctx, `
 		SELECT COUNT(DISTINCT v.id)
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
-		WHERE v.is_kev = 1
-	`).Scan(&ov.KEVCount)
+		WHERE c.tenant_id = ? AND v.is_kev = 1
+	`, tenantID).Scan(&ov.KEVCount)
 	_ = s.queryRow(ctx, `
 		SELECT COUNT(DISTINCT v.id)
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
-		WHERE v.is_kev = 1 OR v.epss_score >= 0.10
-	`).Scan(&ov.ExploitableCVEs)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE is_expired = 1 OR status = 'expired'`).Scan(&ov.ExpiredCerts)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE is_expired = 0 AND status IN ('expiring_soon', 'warning')`).Scan(&ov.ExpiringCerts)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM change_events`).Scan(&ov.RecentChanges)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE license_risk = 'high'`).Scan(&ov.HighRiskLicenses)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM security_findings`).Scan(&ov.PostureFindings)
+		WHERE c.tenant_id = ? AND (v.is_kev = 1 OR v.epss_score >= 0.10)
+	`, tenantID).Scan(&ov.ExploitableCVEs)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE tenant_id = ? AND (is_expired = 1 OR status = 'expired')`, tenantID).Scan(&ov.ExpiredCerts)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE tenant_id = ? AND is_expired = 0 AND status IN ('expiring_soon', 'warning')`, tenantID).Scan(&ov.ExpiringCerts)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM change_events WHERE tenant_id = ?`, tenantID).Scan(&ov.RecentChanges)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ? AND license_risk = 'high'`, tenantID).Scan(&ov.HighRiskLicenses)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM security_findings WHERE tenant_id = ?`, tenantID).Scan(&ov.PostureFindings)
 	if activeVEX, err := s.ActiveVEXMap(ctx); err == nil {
 		ov.ActiveVEXCount = len(activeVEX)
 	}
 
 	ov.RuntimeBreakdown = s.queryCounts(ctx, `
 		SELECT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END AS lbl, COUNT(*)
-		FROM processes WHERE runtime != ''
+		FROM processes WHERE tenant_id = ? AND runtime != ''
 		GROUP BY lbl ORDER BY COUNT(*) DESC LIMIT 12
-	`)
+	`, tenantID)
 	ov.OSBreakdown = s.queryCounts(ctx, `
 		SELECT TRIM(os_name || ' ' || os_version) AS lbl, COUNT(*)
-		FROM hosts WHERE os_name != ''
+		FROM hosts WHERE tenant_id = ? AND os_name != ''
 		GROUP BY lbl ORDER BY COUNT(*) DESC LIMIT 10
-	`)
+	`, tenantID)
 	ov.PlatformBreakdown = s.queryCounts(ctx, `
-		SELECT platform, COUNT(*) FROM hosts WHERE platform != ''
+		SELECT platform, COUNT(*) FROM hosts WHERE tenant_id = ? AND platform != ''
 		GROUP BY platform ORDER BY COUNT(*) DESC
-	`)
+	`, tenantID)
 	ov.EnvBreakdown = s.queryCounts(ctx, `
-		SELECT environment, COUNT(*) FROM apps
+		SELECT environment, COUNT(*) FROM apps WHERE tenant_id = ?
 		GROUP BY environment ORDER BY COUNT(*) DESC
-	`)
+	`, tenantID)
 
 	// Compute EOL, Shadow/Unmapped, and Legacy (>365d deployed age) counts
 	if allProcs, err := s.queryProcesses(ctx, ""); err == nil {
@@ -882,9 +884,9 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 	return ov, nil
 }
 
-func (s *Store) queryCounts(ctx context.Context, q string) []CountItem {
+func (s *Store) queryCounts(ctx context.Context, q string, args ...any) []CountItem {
 	items := []CountItem{}
-	rows, err := s.query(ctx, q)
+	rows, err := s.query(ctx, q, args...)
 	if err != nil {
 		return items
 	}
@@ -900,8 +902,9 @@ func (s *Store) queryCounts(ctx context.Context, q string) []CountItem {
 
 // ListApps returns all discovered applications with runtime, host, and CVE rollups.
 func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search string) ([]AppSummary, error) {
-	query := `SELECT id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at FROM apps WHERE 1=1`
-	var args []any
+	tenantID := TenantFromContext(ctx)
+	query := `SELECT id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at FROM apps WHERE tenant_id = ?`
+	args := []any{tenantID}
 	if envFilter != "" {
 		query += ` AND LOWER(environment) = LOWER(?)`
 		args = append(args, envFilter)
@@ -948,11 +951,11 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 	// Batched O(1) SQL rollups across all apps (eliminates 7xN per-app queries at 2,500+ host scale)
 	if r, err := s.query(ctx, `
 		SELECT app_id, COUNT(DISTINCT host_id) FROM (
-			SELECT app_id, host_id FROM processes
+			SELECT app_id, host_id FROM processes WHERE tenant_id = ?
 			UNION
-			SELECT app_id, host_id FROM components
+			SELECT app_id, host_id FROM components WHERE tenant_id = ?
 		) ah GROUP BY app_id
-	`); err == nil {
+	`, tenantID, tenantID); err == nil {
 		for r.Next() {
 			var aid string
 			var cnt int
@@ -965,7 +968,7 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 		r.Close()
 	}
 
-	if r, err := s.query(ctx, `SELECT app_id, COUNT(*) FROM processes GROUP BY app_id`); err == nil {
+	if r, err := s.query(ctx, `SELECT app_id, COUNT(*) FROM processes WHERE tenant_id = ? GROUP BY app_id`, tenantID); err == nil {
 		for r.Next() {
 			var aid string
 			var cnt int
@@ -978,7 +981,7 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 		r.Close()
 	}
 
-	if r, err := s.query(ctx, `SELECT app_id, COUNT(*) FROM components GROUP BY app_id`); err == nil {
+	if r, err := s.query(ctx, `SELECT app_id, COUNT(*) FROM components WHERE tenant_id = ? GROUP BY app_id`, tenantID); err == nil {
 		for r.Next() {
 			var aid string
 			var cnt int
@@ -993,8 +996,8 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 
 	if r, err := s.query(ctx, `
 		SELECT DISTINCT app_id, CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
-		FROM processes WHERE runtime != '' ORDER BY 1, 2
-	`); err == nil {
+		FROM processes WHERE tenant_id = ? AND runtime != '' ORDER BY 1, 2
+	`, tenantID); err == nil {
 		for r.Next() {
 			var aid, rt string
 			if r.Scan(&aid, &rt) == nil {
@@ -1009,14 +1012,14 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 	if r, err := s.query(ctx, `
 		SELECT DISTINCT ah.app_id, h.platform
 		FROM (
-			SELECT app_id, host_id FROM processes
+			SELECT app_id, host_id FROM processes WHERE tenant_id = ?
 			UNION
-			SELECT app_id, host_id FROM components
+			SELECT app_id, host_id FROM components WHERE tenant_id = ?
 		) ah
-		JOIN hosts h ON ah.host_id = h.id
+		JOIN hosts h ON ah.host_id = h.id AND h.tenant_id = ?
 		WHERE h.platform != ''
 		ORDER BY 1, 2
-	`); err == nil {
+	`, tenantID, tenantID, tenantID); err == nil {
 		for r.Next() {
 			var aid, pl string
 			if r.Scan(&aid, &pl) == nil {
@@ -1033,8 +1036,9 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		WHERE c.tenant_id = ?
 		GROUP BY c.app_id, v.severity
-	`); err == nil {
+	`, tenantID); err == nil {
 		for r.Next() {
 			var aid, sev string
 			var cnt int
@@ -1070,12 +1074,13 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 
 // GetAppDetail returns complete deep-dive data for one application using targeted indexed queries (zero full-table scans).
 func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailResponse, error) {
+	tenantID := TenantFromContext(ctx)
 	var a AppSummary
 	var tagsRaw string
 	err := s.queryRow(ctx, `
 		SELECT id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at
-		FROM apps WHERE id = ?
-	`, appID).Scan(&a.ID, &a.Name, &a.Environment, &a.Team, &a.Owner, &a.BusinessUnit, &a.Criticality, &tagsRaw, &a.LastSeenAt)
+		FROM apps WHERE tenant_id = ? AND id = ?
+	`, tenantID, appID).Scan(&a.ID, &a.Name, &a.Environment, &a.Team, &a.Owner, &a.BusinessUnit, &a.Criticality, &tagsRaw, &a.LastSeenAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1143,7 +1148,7 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 	if comps, err := s.ListComponentsPaged(ctx, "", "", appID, 2000, 0); err == nil && comps != nil {
 		detail.Components = comps
 	}
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE app_id = ?`, appID).Scan(&a.ComponentCount)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ? AND app_id = ?`, tenantID, appID).Scan(&a.ComponentCount)
 
 	// 4. Vulnerabilities & TLS certificates affecting this app
 	if vulns, err := s.ListVulnerabilities(ctx, "", "", appID); err == nil && vulns != nil {
@@ -1157,9 +1162,9 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
-		WHERE c.app_id = ?
+		WHERE c.tenant_id = ? AND c.app_id = ?
 		GROUP BY v.severity
-	`, appID); err == nil {
+	`, tenantID, appID); err == nil {
 		for r.Next() {
 			var sev string
 			var cnt int
@@ -1176,8 +1181,9 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 
 // GetAppSBOM builds a CycloneDX 1.5 JSON SBOM for an application from stored components.
 func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXBOM, error) {
+	tenantID := TenantFromContext(ctx)
 	var name, env string
-	if err := s.queryRow(ctx, `SELECT name, environment FROM apps WHERE id=?`, appID).Scan(&name, &env); err != nil {
+	if err := s.queryRow(ctx, `SELECT name, environment FROM apps WHERE tenant_id = ? AND id = ?`, tenantID, appID).Scan(&name, &env); err != nil {
 		return nil, err
 	}
 	comps, err := s.ListComponents(ctx, "", "", appID)
@@ -1217,6 +1223,19 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 }
 
 func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...any) ([]ProcessView, error) {
+	tenantID := TenantFromContext(ctx)
+	trimmed := strings.TrimSpace(whereClause)
+	scopedWhere := `WHERE p.tenant_id = ?`
+	if trimmed != "" {
+		if strings.HasPrefix(strings.ToUpper(trimmed), "WHERE ") {
+			scopedWhere = `WHERE p.tenant_id = ? AND (` + strings.TrimSpace(trimmed[6:]) + `)`
+		} else {
+			scopedWhere = `WHERE p.tenant_id = ? ` + trimmed
+		}
+	}
+	scopedArgs := make([]any, 0, len(args)+1)
+	scopedArgs = append(scopedArgs, tenantID)
+	scopedArgs = append(scopedArgs, args...)
 	q := `
 		SELECT p.id, p.app_id, a.name, a.environment, a.team, a.business_unit, p.host_id, h.hostname, h.platform,
 		       TRIM(h.os_name || ' ' || h.os_version), h.os_distro, h.os_version, p.pid, p.user_name, p.name, p.exe,
@@ -1224,12 +1243,12 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 		       p.runtime_detail, p.framework, p.listening_ports_json, p.listening_bindings_json, p.exposure,
 		       p.memory_rss_mb, p.artifact_modified_at, p.is_unmapped, p.git_repo, p.git_commit, p.image_ref, p.image_spec, p.image_signed, p.last_seen_at
 		FROM processes p
-		JOIN apps a ON p.app_id = a.id
-		JOIN hosts h ON p.host_id = h.id
-		` + whereClause + `
+		JOIN apps a ON p.app_id = a.id AND a.tenant_id = p.tenant_id
+		JOIN hosts h ON p.host_id = h.id AND h.tenant_id = p.tenant_id
+		` + scopedWhere + `
 		ORDER BY p.runtime ASC, p.runtime_version DESC, a.name ASC
 	`
-	rows, err := s.query(ctx, q, args...)
+	rows, err := s.query(ctx, q, scopedArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1428,6 +1447,7 @@ func (s *Store) ExportInventoryCSVForAccess(ctx context.Context, w io.Writer, ac
 		kev   int
 	}
 	riskByApp := map[string]appRisk{}
+	tenantID := TenantFromContext(ctx)
 	if r, err := s.query(ctx, `
 		SELECT c.app_id,
 		       COUNT(DISTINCT v.id) AS total_cves,
@@ -1436,8 +1456,9 @@ func (s *Store) ExportInventoryCSVForAccess(ctx context.Context, w io.Writer, ac
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		WHERE c.tenant_id = ?
 		GROUP BY c.app_id
-	`); err == nil {
+	`, tenantID); err == nil {
 		for r.Next() {
 			var aid string
 			var rk appRisk
@@ -1491,16 +1512,30 @@ func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSum
 }
 
 func (s *Store) listHostsByAppID(ctx context.Context, appID string) ([]HostSummary, error) {
-	where := `WHERE id IN (SELECT host_id FROM processes WHERE app_id = ? UNION SELECT host_id FROM components WHERE app_id = ?)`
-	return s.queryHosts(ctx, where, appID, appID)
+	tenantID := TenantFromContext(ctx)
+	where := `WHERE id IN (SELECT host_id FROM processes WHERE tenant_id = ? AND app_id = ? UNION SELECT host_id FROM components WHERE tenant_id = ? AND app_id = ?)`
+	return s.queryHosts(ctx, where, tenantID, appID, tenantID, appID)
 }
 
 func (s *Store) queryHosts(ctx context.Context, where string, args ...any) ([]HostSummary, error) {
+	tenantID := TenantFromContext(ctx)
+	trimmed := strings.TrimSpace(where)
+	scopedWhere := `WHERE tenant_id = ?`
+	if trimmed != "" {
+		if strings.HasPrefix(strings.ToUpper(trimmed), "WHERE ") {
+			scopedWhere = `WHERE tenant_id = ? AND (` + strings.TrimSpace(trimmed[6:]) + `)`
+		} else {
+			scopedWhere = `WHERE tenant_id = ? ` + trimmed
+		}
+	}
+	scopedArgs := make([]any, 0, len(args)+1)
+	scopedArgs = append(scopedArgs, tenantID)
+	scopedArgs = append(scopedArgs, args...)
 	q := `SELECT id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
 	             k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at
-	      FROM hosts ` + where + ` ORDER BY platform ASC, hostname ASC`
+	      FROM hosts ` + scopedWhere + ` ORDER BY platform ASC, hostname ASC`
 
-	rows, err := s.query(ctx, q, args...)
+	rows, err := s.query(ctx, q, scopedArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1534,7 +1569,7 @@ func (s *Store) queryHosts(ctx context.Context, where string, args ...any) ([]Ho
 	}
 
 	// Batched rollups across hosts (eliminates 4xN per-host queries)
-	if r, err := s.query(ctx, `SELECT host_id, COUNT(DISTINCT app_id), COUNT(*) FROM processes GROUP BY host_id`); err == nil {
+	if r, err := s.query(ctx, `SELECT host_id, COUNT(DISTINCT app_id), COUNT(*) FROM processes WHERE tenant_id = ? GROUP BY host_id`, tenantID); err == nil {
 		for r.Next() {
 			var hid string
 			var appCnt, procCnt int
@@ -1552,8 +1587,9 @@ func (s *Store) queryHosts(ctx context.Context, where string, args ...any) ([]Ho
 		SELECT c.host_id, COUNT(DISTINCT cv.vuln_id || '|' || c.purl)
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		WHERE c.tenant_id = ?
 		GROUP BY c.host_id
-	`); err == nil {
+	`, tenantID); err == nil {
 		for r.Next() {
 			var hid string
 			var cnt int
@@ -1568,8 +1604,8 @@ func (s *Store) queryHosts(ctx context.Context, where string, args ...any) ([]Ho
 
 	if r, err := s.query(ctx, `
 		SELECT DISTINCT host_id, CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
-		FROM processes WHERE runtime != '' ORDER BY 1, 2
-	`); err == nil {
+		FROM processes WHERE tenant_id = ? AND runtime != '' ORDER BY 1, 2
+	`, tenantID); err == nil {
 		for r.Next() {
 			var hid, rt string
 			if r.Scan(&hid, &rt) == nil {
@@ -1601,6 +1637,7 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 		offset = 0
 	}
 
+	tenantID := TenantFromContext(ctx)
 	q := `
 		SELECT c.id, c.app_id, a.name, a.environment, c.host_id, h.hostname,
 		       c.type, c.name, c.version, c.purl, c.ecosystem, c.source_dir, c.scanner,
@@ -1612,11 +1649,11 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 		                 ORDER BY CASE v.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END
 		                 LIMIT 1), '') AS max_sev
 		FROM components c
-		JOIN apps a ON c.app_id = a.id
-		JOIN hosts h ON c.host_id = h.id
-		WHERE 1=1
+		JOIN apps a ON c.app_id = a.id AND a.tenant_id = c.tenant_id
+		JOIN hosts h ON c.host_id = h.id AND h.tenant_id = c.tenant_id
+		WHERE c.tenant_id = ?
 	`
-	var args []any
+	args := []any{tenantID}
 	if search != "" {
 		q += ` AND (LOWER(c.name) LIKE ? OR LOWER(c.purl) LIKE ? OR LOWER(c.source_dir) LIKE ? OR LOWER(c.license_id) LIKE ?)`
 		like := "%" + strings.ToLower(search) + "%"
@@ -1658,9 +1695,10 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 // ListVulnerabilities joins open CVE data with live deployed components to compute full org blast radius,
 // CISA KEV status, FIRST.org EPSS probability, and network/internet reachability.
 func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search, appID string) ([]VulnerabilitySummary, error) {
+	tenantID := TenantFromContext(ctx)
 	// Preload highest network exposure per (app_id, host_id) in one O(1) query
 	exposureMap := map[string]string{}
-	if er, err := s.query(ctx, `SELECT app_id, host_id, exposure, listening_ports_json FROM processes`); err == nil {
+	if er, err := s.query(ctx, `SELECT app_id, host_id, exposure, listening_ports_json FROM processes WHERE tenant_id = ?`, tenantID); err == nil {
 		for er.Next() {
 			var aid, hid, exp, portsRaw string
 			if er.Scan(&aid, &hid, &exp, &portsRaw) == nil {
@@ -1684,11 +1722,11 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		FROM vulnerabilities v
 		JOIN component_vulnerabilities cv ON v.id = cv.vuln_id
 		JOIN components c ON c.purl = cv.purl AND c.purl != ''
-		JOIN apps a ON c.app_id = a.id
-		JOIN hosts h ON c.host_id = h.id
-		WHERE 1=1
+		JOIN apps a ON c.app_id = a.id AND a.tenant_id = c.tenant_id
+		JOIN hosts h ON c.host_id = h.id AND h.tenant_id = c.tenant_id
+		WHERE c.tenant_id = ?
 	`
-	var args []any
+	args := []any{tenantID}
 	if severityFilter != "" {
 		if strings.EqualFold(severityFilter, "KEV") {
 			q += ` AND v.is_kev = 1`
@@ -2028,42 +2066,45 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 	}
 	defer tx.Rollback()
 
-	// 1. Prune expired ephemeral container/K8s pods
+	// 1. Prune expired ephemeral container/K8s pods (strictly tenant-matched so shared host_ids across tenants never collide)
 	if podTTL > 0 {
 		podCutoff := now.Add(-podTTL).Format(time.RFC3339)
-		if r, err := s.txExec(ctx, tx, `
-			DELETE FROM processes WHERE host_id IN (
-				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
-			)
-		`, podCutoff); err != nil {
-			return res, err
-		} else {
-			_ = r
-		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM components WHERE host_id IN (
-				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			DELETE FROM processes WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = processes.tenant_id AND h.id = processes.host_id
+				  AND h.platform IN ('kubernetes', 'docker') AND h.last_seen_at < ?
 			)
 		`, podCutoff); err != nil {
 			return res, err
 		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM tls_certs WHERE host_id IN (
-				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			DELETE FROM components WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = components.tenant_id AND h.id = components.host_id
+				  AND h.platform IN ('kubernetes', 'docker') AND h.last_seen_at < ?
 			)
 		`, podCutoff); err != nil {
 			return res, err
 		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM service_edges WHERE source_host_id IN (
-				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			DELETE FROM tls_certs WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = tls_certs.tenant_id AND h.id = tls_certs.host_id
+				  AND h.platform IN ('kubernetes', 'docker') AND h.last_seen_at < ?
 			)
 		`, podCutoff); err != nil {
 			return res, err
 		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM security_findings WHERE host_id IN (
-				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			DELETE FROM service_edges WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = service_edges.tenant_id AND h.id = service_edges.source_host_id
+				  AND h.platform IN ('kubernetes', 'docker') AND h.last_seen_at < ?
+			)
+		`, podCutoff); err != nil {
+			return res, err
+		}
+		if _, err := s.txExec(ctx, tx, `
+			DELETE FROM security_findings WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = security_findings.tenant_id AND h.id = security_findings.host_id
+				  AND h.platform IN ('kubernetes', 'docker') AND h.last_seen_at < ?
 			)
 		`, podCutoff); err != nil {
 			return res, err
@@ -2081,27 +2122,37 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 	if hostTTL > 0 {
 		hostCutoff := now.Add(-hostTTL).Format(time.RFC3339)
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM processes WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+			DELETE FROM processes WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = processes.tenant_id AND h.id = processes.host_id AND h.last_seen_at < ?
+			)
 		`, hostCutoff); err != nil {
 			return res, err
 		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM components WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+			DELETE FROM components WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = components.tenant_id AND h.id = components.host_id AND h.last_seen_at < ?
+			)
 		`, hostCutoff); err != nil {
 			return res, err
 		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM tls_certs WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+			DELETE FROM tls_certs WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = tls_certs.tenant_id AND h.id = tls_certs.host_id AND h.last_seen_at < ?
+			)
 		`, hostCutoff); err != nil {
 			return res, err
 		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM service_edges WHERE source_host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+			DELETE FROM service_edges WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = service_edges.tenant_id AND h.id = service_edges.source_host_id AND h.last_seen_at < ?
+			)
 		`, hostCutoff); err != nil {
 			return res, err
 		}
 		if _, err := s.txExec(ctx, tx, `
-			DELETE FROM security_findings WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+			DELETE FROM security_findings WHERE EXISTS (
+				SELECT 1 FROM hosts h WHERE h.tenant_id = security_findings.tenant_id AND h.id = security_findings.host_id AND h.last_seen_at < ?
+			)
 		`, hostCutoff); err != nil {
 			return res, err
 		}
@@ -2122,12 +2173,12 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 		_, _ = s.txExec(ctx, tx, `DELETE FROM change_events WHERE occurred_at < ?`, evCutoff)
 	}
 
-	// 3. Remove orphaned apps with zero remaining processes and components
+	// 3. Remove orphaned apps with zero remaining processes and components (tenant-scoped)
 	if res.PrunedHosts > 0 {
 		if r, err := s.txExec(ctx, tx, `
 			DELETE FROM apps
-			WHERE id NOT IN (SELECT DISTINCT app_id FROM processes)
-			  AND id NOT IN (SELECT DISTINCT app_id FROM components)
+			WHERE NOT EXISTS (SELECT 1 FROM processes p WHERE p.tenant_id = apps.tenant_id AND p.app_id = apps.id)
+			  AND NOT EXISTS (SELECT 1 FROM components c WHERE c.tenant_id = apps.tenant_id AND c.app_id = apps.id)
 		`); err != nil {
 			return res, err
 		} else if n, _ := r.RowsAffected(); n > 0 {
@@ -2135,13 +2186,13 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 		}
 	}
 
-	// 4. Prune old snapshot history beyond retention (always keeping latest snapshot per app_id+host_id)
+	// 4. Prune old snapshot history beyond retention (always keeping latest snapshot per tenant_id+app_id+host_id)
 	if snapshotRetention > 0 {
 		snapCutoff := now.Add(-snapshotRetention).Format(time.RFC3339)
 		if r, err := s.txExec(ctx, tx, `
 			DELETE FROM snapshots
 			WHERE collected_at < ?
-			  AND id NOT IN (SELECT MAX(id) FROM snapshots GROUP BY app_id, host_id)
+			  AND id NOT IN (SELECT MAX(id) FROM snapshots GROUP BY tenant_id, app_id, host_id)
 		`, snapCutoff); err != nil {
 			return res, err
 		} else if n, _ := r.RowsAffected(); n > 0 {

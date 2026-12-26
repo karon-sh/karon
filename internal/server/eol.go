@@ -651,7 +651,7 @@ func EvaluateRuntimeEOL(runtimeName, version string, now time.Time) EOLInfo {
 func EvaluateOSEOL(distro, version string, now time.Time) EOLInfo {
 	key := strings.ToLower(strings.TrimSpace(distro))
 	switch {
-	case strings.Contains(key, "redhat") || strings.Contains(key, "rhel") || strings.Contains(key, "centos") || strings.Contains(key, "rocky") || strings.Contains(key, "alma"):
+	case strings.Contains(key, "redhat") || strings.Contains(key, "red hat") || strings.Contains(key, "rhel") || strings.Contains(key, "centos") || strings.Contains(key, "rocky") || strings.Contains(key, "alma"):
 		key = "rhel"
 	case strings.Contains(key, "ubuntu"):
 		key = "ubuntu"
@@ -687,23 +687,32 @@ func evaluateProductEOL(productKey, version string, now time.Time) EOLInfo {
 		return EOLInfo{Status: "unknown"}
 	}
 
-	m := reMajorMinor.FindStringSubmatch(strings.TrimSpace(version))
-	if len(m) < 2 {
+	trimmed := strings.TrimSpace(version)
+	normalizedExact := strings.ReplaceAll(strings.TrimPrefix(strings.ToLower(trimmed), "v"), " ", "-")
+
+	// Match exact normalized cycle (e.g. "2012-r2" / "2012 R2") first, then major.minor.patch, major.minor, major.
+	var candidates []string
+	if normalizedExact != "" {
+		candidates = append(candidates, normalizedExact)
+	}
+	if m := reMajorMinor.FindStringSubmatch(trimmed); m != nil {
+		major := m[1]
+		majorMinor := major
+		if m[2] != "" {
+			majorMinor = major + "." + m[2]
+		}
+		majorMinorPatch := majorMinor
+		if m[3] != "" {
+			majorMinorPatch = majorMinor + "." + m[3]
+		}
+		candidates = append(candidates, majorMinorPatch, majorMinor, major)
+	}
+	if len(candidates) == 0 {
 		return EOLInfo{Status: "unknown", LatestCycle: prod.latest}
 	}
-	major := m[1]
-	majorMinor := major
-	if len(m) >= 3 && m[2] != "" {
-		majorMinor = major + "." + m[2]
-	}
-	majorMinorPatch := majorMinor
-	if len(m) >= 4 && m[3] != "" {
-		majorMinorPatch = majorMinor + "." + m[3]
-	}
 
-	// Match exact major.minor.patch first (e.g. 4.6.2, 4.7.2), then major.minor (e.g. 1.8, 3.8), then major (e.g. 18, 7)
 	var matched *eolCycle
-	for _, candidate := range []string{majorMinorPatch, majorMinor, major} {
+	for _, candidate := range candidates {
 		for i := range prod.cycles {
 			if prod.cycles[i].cycle == candidate {
 				matched = &prod.cycles[i]
@@ -804,7 +813,7 @@ func RefreshEOLCatalogFromAPI(ctx context.Context, baseURL string, products []st
 			Cycle any `json:"cycle"`
 			EOL   any `json:"eol"`
 		}
-		if json.Unmarshal(body, &rows) != nil || len(rows) == 0 {
+		if json.Unmarshal(body, &rows) != nil {
 			continue
 		}
 		var cycles []eolCycle
@@ -814,27 +823,33 @@ func RefreshEOLCatalogFromAPI(ctx context.Context, baseURL string, products []st
 			if cyc == "" || cyc == "<nil>" {
 				continue
 			}
-			if latest == "" {
-				latest = cyc
-			}
+			eolDate := ""
 			switch ev := r.EOL.(type) {
 			case string:
 				if len(ev) == 10 {
-					cycles = append(cycles, eolCycle{cycle: cyc, eolDate: ev})
+					if _, perr := time.Parse("2006-01-02", ev); perr == nil {
+						eolDate = ev
+					}
 				}
 			case bool:
 				if !ev {
 					// Active cycle without fixed EOL date yet
-					cycles = append(cycles, eolCycle{cycle: cyc, eolDate: "2030-12-31"})
+					eolDate = "2030-12-31"
+				} else {
+					// Already EOL without a specific date in endoflife.date
+					eolDate = "1970-01-01"
 				}
 			}
+			if eolDate == "" {
+				continue
+			}
+			if latest == "" {
+				latest = cyc
+			}
+			cycles = append(cycles, eolCycle{cycle: cyc, eolDate: eolDate})
 		}
 		if len(cycles) > 0 {
 			eolCatalogMu.Lock()
-			prev := eolCatalog[prodKey]
-			if latest == "" {
-				latest = prev.latest
-			}
 			eolCatalog[prodKey] = eolProduct{latest: latest, cycles: cycles}
 			eolCatalogMu.Unlock()
 			updated++

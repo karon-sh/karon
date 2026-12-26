@@ -20,36 +20,134 @@ func isPostgresDSN(dsn string) bool {
 }
 
 // rebindSQL converts SQLite-style '?' positional placeholders into PostgreSQL '$1, $2, ...'
-// placeholders while ignoring '?' characters inside single-quoted string literals.
+// placeholders while ignoring '?' characters inside single-quoted string literals,
+// double-quoted identifiers, dollar-quoted strings, and SQL line/block comments.
 func rebindSQL(dialect dbDialect, query string) string {
 	if dialect != dialectPostgres || !strings.ContainsRune(query, '?') {
 		return query
 	}
 	var b strings.Builder
 	b.Grow(len(query) + 16)
-	inSingleQuote := false
 	paramIdx := 1
-	for i := 0; i < len(query); i++ {
+	n := len(query)
+	for i := 0; i < n; {
 		ch := query[i]
+		// Single-quoted string literal ('...' with '' escapes)
 		if ch == '\'' {
 			b.WriteByte(ch)
-			if inSingleQuote && i+1 < len(query) && query[i+1] == '\'' {
-				b.WriteByte(query[i+1])
+			i++
+			for i < n {
+				b.WriteByte(query[i])
+				if query[i] == '\'' {
+					if i+1 < n && query[i+1] == '\'' {
+						b.WriteByte(query[i+1])
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
 				i++
-				continue
 			}
-			inSingleQuote = !inSingleQuote
 			continue
 		}
-		if ch == '?' && !inSingleQuote {
+		// Double-quoted identifier ("..." with "" escapes)
+		if ch == '"' {
+			b.WriteByte(ch)
+			i++
+			for i < n {
+				b.WriteByte(query[i])
+				if query[i] == '"' {
+					if i+1 < n && query[i+1] == '"' {
+						b.WriteByte(query[i+1])
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		// SQL single-line comment (-- ... \n)
+		if ch == '-' && i+1 < n && query[i+1] == '-' {
+			start := i
+			i += 2
+			for i < n && query[i] != '\n' {
+				i++
+			}
+			b.WriteString(query[start:i])
+			continue
+		}
+		// SQL block comment (/* ... */ with PostgreSQL nesting support)
+		if ch == '/' && i+1 < n && query[i+1] == '*' {
+			start := i
+			i += 2
+			depth := 1
+			for i < n && depth > 0 {
+				if query[i] == '/' && i+1 < n && query[i+1] == '*' {
+					depth++
+					i += 2
+				} else if query[i] == '*' && i+1 < n && query[i+1] == '/' {
+					depth--
+					i += 2
+				} else {
+					i++
+				}
+			}
+			b.WriteString(query[start:i])
+			continue
+		}
+		// PostgreSQL dollar-quoted string ($$...$$ or $tag$...$tag$)
+		if ch == '$' {
+			if tag, ok := matchDollarQuoteTag(query[i:]); ok {
+				b.WriteString(tag)
+				i += len(tag)
+				if end := strings.Index(query[i:], tag); end >= 0 {
+					b.WriteString(query[i : i+end+len(tag)])
+					i += end + len(tag)
+				} else {
+					b.WriteString(query[i:])
+					i = n
+				}
+				continue
+			}
+		}
+		if ch == '?' {
 			b.WriteByte('$')
 			b.WriteString(strconv.Itoa(paramIdx))
 			paramIdx++
+			i++
 			continue
 		}
 		b.WriteByte(ch)
+		i++
 	}
 	return b.String()
+}
+
+func matchDollarQuoteTag(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '$' {
+		return "", false
+	}
+	if s[1] == '$' {
+		return "$$", true
+	}
+	c := s[1]
+	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+		return "", false
+	}
+	for i := 2; i < len(s); i++ {
+		ch := s[i]
+		if ch == '$' {
+			return s[:i+1], true
+		}
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			return "", false
+		}
+	}
+	return "", false
 }
 
 // schemaStatements returns dialect-appropriate DDL statements for SQLite and PostgreSQL.
@@ -65,7 +163,8 @@ func schemaStatements(dialect dbDialect) []string {
 
 	return []string{
 		`CREATE TABLE IF NOT EXISTS apps (
-			id TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			id TEXT NOT NULL,
 			name TEXT NOT NULL,
 			environment TEXT NOT NULL,
 			team TEXT NOT NULL DEFAULT '',
@@ -73,10 +172,12 @@ func schemaStatements(dialect dbDialect) []string {
 			business_unit TEXT NOT NULL DEFAULT '',
 			criticality TEXT NOT NULL DEFAULT 'tier-2',
 			tags_json TEXT NOT NULL DEFAULT '{}',
-			last_seen_at TEXT NOT NULL
+			last_seen_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS hosts (
-			id TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			id TEXT NOT NULL,
 			hostname TEXT NOT NULL,
 			os TEXT NOT NULL DEFAULT '',
 			os_name TEXT NOT NULL DEFAULT '',
@@ -92,10 +193,12 @@ func schemaStatements(dialect dbDialect) []string {
 			ip_addresses_json TEXT NOT NULL DEFAULT '[]',
 			cpus INTEGER NOT NULL DEFAULT 0,
 			memory_mb ` + bigInt + ` NOT NULL DEFAULT 0,
-			last_seen_at TEXT NOT NULL
+			last_seen_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS snapshots (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			agent_id TEXT NOT NULL,
 			app_id TEXT NOT NULL,
 			host_id TEXT NOT NULL,
@@ -108,6 +211,7 @@ func schemaStatements(dialect dbDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS processes (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			app_id TEXT NOT NULL,
 			host_id TEXT NOT NULL,
 			pid INTEGER NOT NULL,
@@ -139,6 +243,7 @@ func schemaStatements(dialect dbDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS components (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			app_id TEXT NOT NULL,
 			host_id TEXT NOT NULL,
 			type TEXT NOT NULL DEFAULT 'library',
@@ -171,6 +276,7 @@ func schemaStatements(dialect dbDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS tls_certs (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			app_id TEXT NOT NULL,
 			host_id TEXT NOT NULL,
 			port INTEGER NOT NULL DEFAULT 0,
@@ -191,6 +297,7 @@ func schemaStatements(dialect dbDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS change_events (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			occurred_at TEXT NOT NULL,
 			app_id TEXT NOT NULL,
 			app_name TEXT NOT NULL DEFAULT '',
@@ -211,7 +318,8 @@ func schemaStatements(dialect dbDialect) []string {
 			PRIMARY KEY (purl, vuln_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS daily_metrics (
-			metric_date TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			metric_date TEXT NOT NULL,
 			total_apps INTEGER NOT NULL DEFAULT 0,
 			total_hosts INTEGER NOT NULL DEFAULT 0,
 			total_processes INTEGER NOT NULL DEFAULT 0,
@@ -224,10 +332,12 @@ func schemaStatements(dialect dbDialect) []string {
 			expired_certs INTEGER NOT NULL DEFAULT 0,
 			expiring_certs INTEGER NOT NULL DEFAULT 0,
 			high_risk_licenses INTEGER NOT NULL DEFAULT 0,
-			avg_hygiene_score INTEGER NOT NULL DEFAULT 100
+			avg_hygiene_score INTEGER NOT NULL DEFAULT 100,
+			PRIMARY KEY (tenant_id, metric_date)
 		)`,
 		`CREATE TABLE IF NOT EXISTS service_edges (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			source_app_id TEXT NOT NULL,
 			source_host_id TEXT NOT NULL,
 			target_app_id TEXT NOT NULL DEFAULT '',
@@ -239,6 +349,7 @@ func schemaStatements(dialect dbDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS security_findings (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			app_id TEXT NOT NULL,
 			host_id TEXT NOT NULL,
 			check_id TEXT NOT NULL,
@@ -253,6 +364,7 @@ func schemaStatements(dialect dbDialect) []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS vex_statements (
 			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			cve_id TEXT NOT NULL,
 			app_id TEXT NOT NULL,
 			status TEXT NOT NULL,
@@ -262,7 +374,7 @@ func schemaStatements(dialect dbDialect) []string {
 			expires_at TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
-			UNIQUE(cve_id, app_id)
+			UNIQUE(tenant_id, cve_id, app_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (
 			version INTEGER PRIMARY KEY,
@@ -270,7 +382,8 @@ func schemaStatements(dialect dbDialect) []string {
 			applied_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS agents (
-			agent_id TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			agent_id TEXT NOT NULL,
 			host_id TEXT NOT NULL DEFAULT '',
 			hostname TEXT NOT NULL DEFAULT '',
 			app_id TEXT NOT NULL DEFAULT '',
@@ -284,10 +397,12 @@ func schemaStatements(dialect dbDialect) []string {
 			mtls_cert_not_after TEXT NOT NULL DEFAULT '',
 			snapshot_count ` + bigInt + ` NOT NULL DEFAULT 1,
 			first_seen_at TEXT NOT NULL,
-			last_seen_at TEXT NOT NULL
+			last_seen_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, agent_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS enrollment_tokens (
 			token_hash TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			label TEXT NOT NULL DEFAULT '',
 			app_name TEXT NOT NULL DEFAULT '',
 			environment TEXT NOT NULL DEFAULT 'prod',
@@ -300,7 +415,8 @@ func schemaStatements(dialect dbDialect) []string {
 			created_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS federation_enclaves (
-			enclave_id TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			enclave_id TEXT NOT NULL,
 			region TEXT NOT NULL DEFAULT '',
 			description TEXT NOT NULL DEFAULT '',
 			apps_count INTEGER NOT NULL DEFAULT 0,
@@ -310,48 +426,56 @@ func schemaStatements(dialect dbDialect) []string {
 			critical_cves INTEGER NOT NULL DEFAULT 0,
 			eol_processes INTEGER NOT NULL DEFAULT 0,
 			payload_sha256 TEXT NOT NULL DEFAULT '',
-			last_rollup_at TEXT NOT NULL
+			last_rollup_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, enclave_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS scim_users (
-			id TEXT PRIMARY KEY,
-			user_name TEXT NOT NULL UNIQUE,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			id TEXT NOT NULL,
+			user_name TEXT NOT NULL,
 			email TEXT NOT NULL DEFAULT '',
 			display_name TEXT NOT NULL DEFAULT '',
 			active INTEGER NOT NULL DEFAULT 1,
 			external_id TEXT NOT NULL DEFAULT '',
-			updated_at TEXT NOT NULL
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, id),
+			UNIQUE (tenant_id, user_name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS scim_groups (
-			id TEXT PRIMARY KEY,
-			display_name TEXT NOT NULL UNIQUE,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			id TEXT NOT NULL,
+			display_name TEXT NOT NULL,
 			karon_role TEXT NOT NULL DEFAULT 'security_auditor',
 			karon_team TEXT NOT NULL DEFAULT '',
-			updated_at TEXT NOT NULL
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, id),
+			UNIQUE (tenant_id, display_name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS scim_group_members (
+			tenant_id TEXT NOT NULL DEFAULT 'default',
 			group_id TEXT NOT NULL,
 			user_id TEXT NOT NULL,
-			PRIMARY KEY(group_id, user_id)
+			PRIMARY KEY(tenant_id, group_id, user_id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(app_id, host_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(runtime, runtime_version)`,
-		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(host_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_components_app_host ON components(app_id, host_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_components_host ON components(host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(tenant_id, app_id, host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(tenant_id, runtime, runtime_version)`,
+		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(tenant_id, host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_components_app_host ON components(tenant_id, app_id, host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_components_host ON components(tenant_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_purl ON components(purl)`,
-		`CREATE INDEX IF NOT EXISTS idx_components_name ON components(name)`,
-		`CREATE INDEX IF NOT EXISTS idx_components_license_risk ON components(license_risk)`,
+		`CREATE INDEX IF NOT EXISTS idx_components_name ON components(tenant_id, name)`,
+		`CREATE INDEX IF NOT EXISTS idx_components_license_risk ON components(tenant_id, license_risk)`,
 		`CREATE INDEX IF NOT EXISTS idx_comp_vulns_vuln ON component_vulnerabilities(vuln_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_snapshots_app_host ON snapshots(app_id, host_id, id DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_snapshots_collected ON snapshots(collected_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_hosts_platform_seen ON hosts(platform, last_seen_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_tls_certs_host ON tls_certs(host_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_tls_certs_app ON tls_certs(app_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_change_events_time ON change_events(occurred_at DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_change_events_app ON change_events(app_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_service_edges_source ON service_edges(source_app_id, source_host_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_security_findings_app ON security_findings(app_id, host_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_vex_cve_app ON vex_statements(cve_id, app_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_agents_last_seen ON agents(last_seen_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_snapshots_app_host ON snapshots(tenant_id, app_id, host_id, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_snapshots_collected ON snapshots(tenant_id, collected_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_hosts_platform_seen ON hosts(tenant_id, platform, last_seen_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_tls_certs_host ON tls_certs(tenant_id, host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_tls_certs_app ON tls_certs(tenant_id, app_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_change_events_time ON change_events(tenant_id, occurred_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_change_events_app ON change_events(tenant_id, app_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_service_edges_source ON service_edges(tenant_id, source_app_id, source_host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_security_findings_app ON security_findings(tenant_id, app_id, host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_vex_cve_app ON vex_statements(tenant_id, cve_id, app_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_agents_last_seen ON agents(tenant_id, last_seen_at DESC)`,
 	}
 }

@@ -39,6 +39,9 @@ func (a AccessContext) IsTeamScoped() bool {
 
 // CanAccessTeam reports whether the caller may inspect resources owned by team.
 func (a AccessContext) CanAccessTeam(team string) bool {
+	if strings.EqualFold(strings.TrimSpace(a.Role), "anonymous") {
+		return false
+	}
 	if len(a.AllowedTeams) == 0 {
 		return true
 	}
@@ -102,12 +105,12 @@ func (e *RBACEngine) Resolve(r *http.Request, user *SessionUser, ssoEnabled bool
 		email := strings.ToLower(strings.TrimSpace(user.Email))
 		dom := strings.ToLower(strings.TrimSpace(user.Domain))
 		for _, rule := range e.cfg.Rules {
-			if rule.Email != "" && strings.EqualFold(rule.Email, email) {
+			if re := strings.TrimSpace(rule.Email); re != "" && strings.EqualFold(re, email) {
 				return buildAccessContext(rule.Role, rule.Teams, true, false)
 			}
 		}
 		for _, rule := range e.cfg.Rules {
-			if rule.Domain != "" && strings.EqualFold(rule.Domain, dom) {
+			if rd := strings.TrimSpace(rule.Domain); rd != "" && strings.EqualFold(rd, dom) {
 				return buildAccessContext(rule.Role, rule.Teams, true, false)
 			}
 		}
@@ -119,7 +122,7 @@ func (e *RBACEngine) Resolve(r *http.Request, user *SessionUser, ssoEnabled bool
 	if rawPreview == "" {
 		rawPreview = strings.TrimSpace(r.URL.Query().Get("demo_role"))
 	}
-	if rawPreview != "" && !strings.EqualFold(rawPreview, "admin") {
+	if rawPreview != "" {
 		if strings.EqualFold(rawPreview, "security_auditor") {
 			return buildAccessContext("security_auditor", nil, true, true)
 		}

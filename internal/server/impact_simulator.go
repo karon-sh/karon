@@ -110,17 +110,17 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 	}
 
 	type pkgBucket struct {
-		name           string
-		ecosystem      string
-		versions       map[string]bool
-		fixedVersions  []string
-		cves           map[string]bool
-		kevs           map[string]bool
-		crits          map[string]bool
-		highs          map[string]bool
-		loadedCVEs     map[string]bool
-		attackPaths    map[string]bool
-		apps           map[string]ImpactAppRef
+		name          string
+		ecosystem     string
+		versions      map[string]bool
+		fixedVersions []string
+		cves          map[string]bool
+		kevs          map[string]bool
+		crits         map[string]bool
+		highs         map[string]bool
+		loadedCVEs    map[string]bool
+		attackPaths   map[string]bool
+		apps          map[string]ImpactAppRef
 	}
 
 	buckets := map[string]*pkgBucket{}
@@ -138,7 +138,7 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 		sev := strings.ToUpper(strings.TrimSpace(v.Severity))
 
 		for _, br := range v.BlastRadius {
-			if br.VEXStatus == "not_affected" || br.VEXStatus == "fixed_pending_deploy" {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
 				continue
 			}
 			pkgName := strings.TrimSpace(br.PackageName)
@@ -218,7 +218,12 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 		for _, ar := range b.apps {
 			apps = append(apps, ar)
 		}
-		sort.Slice(apps, func(i, j int) bool { return apps[i].AppName < apps[j].AppName })
+		sort.Slice(apps, func(i, j int) bool {
+			if apps[i].AppName != apps[j].AppName {
+				return apps[i].AppName < apps[j].AppName
+			}
+			return apps[i].AppID < apps[j].AppID
+		})
 
 		recVer := pickRecommendedFixVersion(b.fixedVersions)
 		score := len(b.kevs)*100 +
@@ -261,7 +266,10 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 		if ranked[i].item.CVEsEliminated != ranked[j].item.CVEsEliminated {
 			return ranked[i].item.CVEsEliminated > ranked[j].item.CVEsEliminated
 		}
-		return ranked[i].item.PackageName < ranked[j].item.PackageName
+		if ranked[i].item.PackageName != ranked[j].item.PackageName {
+			return ranked[i].item.PackageName < ranked[j].item.PackageName
+		}
+		return ranked[i].item.Ecosystem < ranked[j].item.Ecosystem
 	})
 
 	// Compute cumulative non-double-counted impact for the Top 3 packages
@@ -329,21 +337,36 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 }
 
 func pickRecommendedFixVersion(candidates []string) string {
-	if len(candidates) == 0 {
-		return ""
-	}
-	best := candidates[0]
-	for _, c := range candidates[1:] {
-		if compareSemverStrings(c, best) > 0 {
+	best := ""
+	for _, raw := range candidates {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			continue
+		}
+		if best == "" || compareSemverStrings(c, best) > 0 {
 			best = c
 		}
 	}
 	return best
 }
 
-func compareSemverStrings(a, b string) int {
-	pa := strings.Split(strings.TrimPrefix(a, "v"), ".")
-	pb := strings.Split(strings.TrimPrefix(b, "v"), ".")
+func splitSemverCorePre(v string) (core, pre string) {
+	s := strings.TrimSpace(v)
+	if len(s) > 0 && (s[0] == 'v' || s[0] == 'V') {
+		s = s[1:]
+	}
+	if plus := strings.IndexByte(s, '+'); plus >= 0 {
+		s = s[:plus]
+	}
+	if dash := strings.IndexByte(s, '-'); dash >= 0 {
+		return s[:dash], s[dash+1:]
+	}
+	return s, ""
+}
+
+func compareDotSegments(a, b string) int {
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
 	n := len(pa)
 	if len(pb) > n {
 		n = len(pb)
@@ -375,7 +398,27 @@ func compareSemverStrings(a, b string) int {
 	return 0
 }
 
+func compareSemverStrings(a, b string) int {
+	coreA, preA := splitSemverCorePre(a)
+	coreB, preB := splitSemverCorePre(b)
+	if cmp := compareDotSegments(coreA, coreB); cmp != 0 {
+		return cmp
+	}
+	if preA == preB {
+		return 0
+	}
+	if preA == "" {
+		return 1
+	}
+	if preB == "" {
+		return -1
+	}
+	return compareDotSegments(preA, preB)
+}
+
 func formatUpgradeCommand(ecosystem, pkg, targetVer string) string {
+	pkg = strings.TrimSpace(pkg)
+	targetVer = strings.TrimSpace(targetVer)
 	ver := targetVer
 	if ver == "" {
 		ver = "latest"
@@ -389,7 +432,7 @@ func formatUpgradeCommand(ecosystem, pkg, targetVer string) string {
 		}
 		return fmt.Sprintf("pip install --upgrade %s", pkg)
 	case "go", "golang":
-		if targetVer != "" && !strings.HasPrefix(ver, "v") {
+		if targetVer != "" && !strings.HasPrefix(strings.ToLower(ver), "v") {
 			ver = "v" + ver
 		}
 		return fmt.Sprintf("go get %s@%s && go mod tidy", pkg, ver)
@@ -403,7 +446,10 @@ func formatUpgradeCommand(ecosystem, pkg, targetVer string) string {
 	case "rubygems", "ruby":
 		return fmt.Sprintf("bundle update %s", pkg)
 	case "composer", "php":
-		return fmt.Sprintf("composer require %s:^%s", pkg, ver)
+		if targetVer != "" {
+			return fmt.Sprintf("composer require %s:^%s", pkg, ver)
+		}
+		return fmt.Sprintf("composer update %s", pkg)
 	case "nuget", "dotnet":
 		if targetVer != "" {
 			return fmt.Sprintf("dotnet add package %s --version %s", pkg, ver)

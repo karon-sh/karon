@@ -46,63 +46,113 @@ func ClassifyLicenseRisk(raw string) LicenseClassification {
 	if lic == "" {
 		return LicenseClassification{License: "", Risk: "unknown", Reason: "No SPDX license metadata detected"}
 	}
-	u := strings.ToUpper(lic)
-
-	// Dual-licensed OR expressions (e.g. "MIT OR Apache-2.0", "MIT OR GPL-2.0") take the most permissive branch
-	if strings.Contains(u, " OR ") {
-		parts := strings.Split(u, " OR ")
-		best := LicenseClassification{License: lic, Risk: "high", Reason: "Strong copyleft or commercial-restriction license"}
-		rank := func(r string) int {
-			switch r {
-			case "low":
-				return 1
-			case "medium":
-				return 2
-			case "unknown":
-				return 3
-			default:
-				return 4
-			}
-		}
-		for _, p := range parts {
-			c := classifySingleLicense(strings.Trim(strings.TrimSpace(p), "()"))
-			if rank(c.Risk) < rank(best.Risk) {
-				best = c
-			}
-		}
-		best.License = lic
-		return best
-	}
-
-	// Compound AND expressions take the strictest branch
-	if strings.Contains(u, " AND ") {
-		parts := strings.Split(u, " AND ")
-		worst := LicenseClassification{License: lic, Risk: "low", Reason: "Permissive open-source license"}
-		rank := func(r string) int {
-			switch r {
-			case "high":
-				return 4
-			case "medium":
-				return 3
-			case "unknown":
-				return 2
-			default:
-				return 1
-			}
-		}
-		for _, p := range parts {
-			c := classifySingleLicense(strings.Trim(strings.TrimSpace(p), "()"))
-			if rank(c.Risk) > rank(worst.Risk) {
-				worst = c
-			}
-		}
-		worst.License = lic
-		return worst
-	}
-
-	c := classifySingleLicense(strings.Trim(u, "()"))
+	tokens := tokenizeSPDX(strings.ToUpper(lic))
+	p := spdxParser{tokens: tokens}
+	c := p.parseOr()
 	c.License = lic
 	return c
+}
+
+type spdxParser struct {
+	tokens []string
+	pos    int
+}
+
+func tokenizeSPDX(u string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(u); i++ {
+		ch := u[i]
+		switch ch {
+		case '(', ')':
+			flush()
+			out = append(out, string(ch))
+		case ' ', '\t', '\r', '\n':
+			flush()
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+	flush()
+	return out
+}
+
+func (p *spdxParser) parseOr() LicenseClassification {
+	best := p.parseAnd()
+	orRank := func(r string) int {
+		switch r {
+		case "low":
+			return 1
+		case "medium":
+			return 2
+		case "unknown":
+			return 3
+		default:
+			return 4
+		}
+	}
+	for p.pos < len(p.tokens) && p.tokens[p.pos] == "OR" {
+		p.pos++
+		rhs := p.parseAnd()
+		if orRank(rhs.Risk) < orRank(best.Risk) {
+			best = rhs
+		}
+	}
+	return best
+}
+
+func (p *spdxParser) parseAnd() LicenseClassification {
+	worst := p.parseAtom()
+	andRank := func(r string) int {
+		switch r {
+		case "high":
+			return 4
+		case "medium":
+			return 3
+		case "unknown":
+			return 2
+		default:
+			return 1
+		}
+	}
+	for p.pos < len(p.tokens) && p.tokens[p.pos] == "AND" {
+		p.pos++
+		rhs := p.parseAtom()
+		if andRank(rhs.Risk) > andRank(worst.Risk) {
+			worst = rhs
+		}
+	}
+	return worst
+}
+
+func (p *spdxParser) parseAtom() LicenseClassification {
+	if p.pos < len(p.tokens) && p.tokens[p.pos] == "(" {
+		p.pos++
+		inner := p.parseOr()
+		if p.pos < len(p.tokens) && p.tokens[p.pos] == ")" {
+			p.pos++
+		}
+		return inner
+	}
+	var parts []string
+	for p.pos < len(p.tokens) {
+		tok := p.tokens[p.pos]
+		if tok == "AND" || tok == "OR" || tok == ")" {
+			break
+		}
+		if tok == "(" {
+			break
+		}
+		parts = append(parts, tok)
+		p.pos++
+	}
+	return classifySingleLicense(strings.Join(parts, " "))
 }
 
 func classifySingleLicense(u string) LicenseClassification {
@@ -134,7 +184,7 @@ func classifySingleLicense(u string) LicenseClassification {
 		u == "ISC" || u == "0BSD" || u == "UNLICENSE" || u == "ZLIB" ||
 		strings.HasPrefix(u, "PSF") || strings.HasPrefix(u, "ARTISTIC") ||
 		strings.HasPrefix(u, "CC0") || u == "WTFPL" || u == "BLUEOAK-1.0.0" ||
-		strings.Contains(u, "CLASSPATH-EXCEPTION"):
+		strings.Contains(u, "CLASSPATH"):
 		return LicenseClassification{Risk: "low", Reason: "Permissive open-source license"}
 
 	default:
@@ -144,21 +194,22 @@ func classifySingleLicense(u string) LicenseClassification {
 
 // GetLicenseSummary returns org-wide open-source license risk metrics and actionable findings.
 func (s *Store) GetLicenseSummary(ctx context.Context, riskFilter string) (*LicenseSummaryResponse, error) {
+	tenantID := TenantFromContext(ctx)
 	resp := &LicenseSummaryResponse{
 		RiskCounts:  map[string]int{"high": 0, "medium": 0, "low": 0, "unknown": 0},
 		TopLicenses: []CountItem{},
 		Findings:    []LicenseFinding{},
 	}
 
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE type != 'operating-system'`).Scan(&resp.TotalComponents)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE type != 'operating-system' AND license_id != ''`).Scan(&resp.LicensedComponents)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ? AND type != 'operating-system'`, tenantID).Scan(&resp.TotalComponents)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ? AND type != 'operating-system' AND license_id != ''`, tenantID).Scan(&resp.LicensedComponents)
 
 	if rows, err := s.query(ctx, `
 		SELECT license_risk, COUNT(*)
 		FROM components
-		WHERE type != 'operating-system'
+		WHERE tenant_id = ? AND type != 'operating-system'
 		GROUP BY license_risk
-	`); err == nil {
+	`, tenantID); err == nil {
 		for rows.Next() {
 			var risk string
 			var cnt int
@@ -175,11 +226,11 @@ func (s *Store) GetLicenseSummary(ctx context.Context, riskFilter string) (*Lice
 	if rows, err := s.query(ctx, `
 		SELECT license_id, COUNT(*) AS cnt
 		FROM components
-		WHERE license_id != ''
+		WHERE tenant_id = ? AND license_id != ''
 		GROUP BY license_id
 		ORDER BY cnt DESC, license_id ASC
 		LIMIT 12
-	`); err == nil {
+	`, tenantID); err == nil {
 		for rows.Next() {
 			var lic string
 			var cnt int
@@ -190,8 +241,8 @@ func (s *Store) GetLicenseSummary(ctx context.Context, riskFilter string) (*Lice
 		rows.Close()
 	}
 
-	where := `WHERE c.license_id != ''`
-	var args []any
+	where := `WHERE c.tenant_id = ? AND c.license_id != ''`
+	args := []any{tenantID}
 	rf := strings.ToLower(strings.TrimSpace(riskFilter))
 	if rf != "" && rf != "all" {
 		where += ` AND c.license_risk = ?`
@@ -202,8 +253,8 @@ func (s *Store) GetLicenseSummary(ctx context.Context, riskFilter string) (*Lice
 		SELECT c.app_id, a.name, a.environment, a.team, a.criticality, h.hostname,
 		       c.name, c.version, c.ecosystem, c.source_dir, c.license_id, c.license_risk
 		FROM components c
-		JOIN apps a ON c.app_id = a.id
-		JOIN hosts h ON c.host_id = h.id
+		JOIN apps a ON c.app_id = a.id AND a.tenant_id = c.tenant_id
+		JOIN hosts h ON c.host_id = h.id AND h.tenant_id = c.tenant_id
 		`+where+`
 		ORDER BY CASE c.license_risk WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
 		         a.criticality ASC, a.name ASC, c.name ASC

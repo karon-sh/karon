@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,6 +40,9 @@ func (l *ipRateLimiter) Allow(ip string) bool {
 	if l == nil {
 		return true
 	}
+	if l.burst < 1.0 {
+		return false
+	}
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -62,7 +66,9 @@ func (l *ipRateLimiter) Allow(ip string) bool {
 	}
 	elapsed := now.Sub(b.lastSeen).Seconds()
 	b.lastSeen = now
-	b.tokens += elapsed * l.rate
+	if elapsed > 0 && l.rate > 0 {
+		b.tokens += elapsed * l.rate
+	}
 	if b.tokens > l.burst {
 		b.tokens = l.burst
 	}
@@ -89,33 +95,41 @@ func verifyMutationCSRF(r *http.Request, corsOrigin string) error {
 	if _, err := r.Cookie(sessionCookieName); err != nil {
 		return nil
 	}
-	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
 		return nil
 	}
 
-	// 1. Modern Fetch Metadata header check (Chrome/Firefox/Safari/Edge)
 	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+
+	// 1. Explicitly configured non-wildcard CORSOrigin permits matching cross-origin SPA requests
+	// even when modern browsers send Sec-Fetch-Site: cross-site or same-site.
+	if origin != "" && originMatchesExplicitCORS(origin, corsOrigin) {
+		return nil
+	}
+
+	// 2. Modern Fetch Metadata header check (Chrome/Firefox/Safari/Edge)
 	if sfs != "" && sfs != "same-origin" && sfs != "none" {
 		return fmt.Errorf("cross-site browser mutation blocked (Sec-Fetch-Site=%s)", sfs)
 	}
 
-	// 2. Origin header check against request Host (or explicitly configured non-wildcard CORSOrigin)
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	// 3. Origin header check against request Host (normalizing default :80 / :443 ports and rejecting userinfo/paths)
 	if origin != "" {
-		if corsOrigin != "" && corsOrigin != "*" && strings.EqualFold(origin, corsOrigin) {
-			return nil
-		}
-		u, err := url.Parse(origin)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
+		u, ok := parseStrictOrigin(origin, false)
+		if !ok || !hostsMatchForScheme(u.Host, r.Host, strings.ToLower(u.Scheme)) {
 			return fmt.Errorf("cross-origin browser mutation blocked (origin=%s host=%s)", origin, r.Host)
 		}
 		return nil
 	}
 
-	// 3. Fallback when both Sec-Fetch-Site and Origin are absent: validate Referer if present, else reject unless same-origin Fetch Metadata was supplied
+	// 4. Fallback when both Sec-Fetch-Site and Origin are absent: validate Referer if present, else reject unless same-origin Fetch Metadata was supplied
 	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
 		u, err := url.Parse(ref)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
+		scheme := ""
+		if u != nil {
+			scheme = strings.ToLower(u.Scheme)
+		}
+		if err != nil || (scheme != "http" && scheme != "https") || u.User != nil || u.Hostname() == "" || !hostsMatchForScheme(u.Host, r.Host, scheme) {
 			return fmt.Errorf("cross-origin browser mutation blocked (referer=%s host=%s)", ref, r.Host)
 		}
 		return nil
@@ -124,4 +138,56 @@ func verifyMutationCSRF(r *http.Request, corsOrigin string) error {
 		return fmt.Errorf("missing Origin/Sec-Fetch-Site/Referer header on cookie-authenticated mutation")
 	}
 	return nil
+}
+
+func parseStrictOrigin(raw string, allowTrailingSlash bool) (*url.URL, bool) {
+	s := strings.TrimSpace(raw)
+	if allowTrailingSlash {
+		s = strings.TrimRight(s, "/")
+	}
+	u, err := url.Parse(s)
+	if err != nil || u == nil {
+		return nil, false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.User != nil || u.Hostname() == "" {
+		return nil, false
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, false
+	}
+	return u, true
+}
+
+func originMatchesExplicitCORS(originHeader, corsOrigin string) bool {
+	cfg := strings.TrimSpace(corsOrigin)
+	if cfg == "" || cfg == "*" {
+		return false
+	}
+	ou, ok1 := parseStrictOrigin(originHeader, false)
+	cu, ok2 := parseStrictOrigin(cfg, true)
+	if !ok1 || !ok2 {
+		return false
+	}
+	scheme := strings.ToLower(ou.Scheme)
+	return strings.EqualFold(ou.Scheme, cu.Scheme) && hostsMatchForScheme(ou.Host, cu.Host, scheme)
+}
+
+func hostsMatchForScheme(a, b, scheme string) bool {
+	return strings.EqualFold(normalizeHostPort(a, scheme), normalizeHostPort(b, scheme))
+}
+
+func normalizeHostPort(hostport, scheme string) string {
+	hp := strings.TrimSpace(hostport)
+	host, port, err := net.SplitHostPort(hp)
+	if err != nil {
+		return strings.ToLower(hp)
+	}
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		if strings.Contains(host, ":") {
+			return "[" + strings.ToLower(host) + "]"
+		}
+		return strings.ToLower(host)
+	}
+	return strings.ToLower(hp)
 }

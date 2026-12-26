@@ -42,13 +42,13 @@ func TestMultiTenantScopingAndPostgresRLSDDL(t *testing.T) {
 		t.Fatalf("invalid tenant must fall back to default, got %q", got)
 	}
 
-	// Verify PostgreSQL RLS DDL covers all tenant-scoped tables
+	// Verify PostgreSQL RLS DDL covers all tenant-scoped tables (ENABLE + FORCE + DROP + CREATE)
 	ddl := GeneratePostgresRLSDDL()
-	if len(ddl) != len(TenantScopedTables)*3 {
-		t.Fatalf("expected %d RLS statements, got %d", len(TenantScopedTables)*3, len(ddl))
+	if len(ddl) != len(TenantScopedTables)*4 {
+		t.Fatalf("expected %d RLS statements, got %d", len(TenantScopedTables)*4, len(ddl))
 	}
 	joined := strings.Join(ddl, "\n")
-	if !strings.Contains(joined, "ENABLE ROW LEVEL SECURITY") || !strings.Contains(joined, "app.current_tenant") {
+	if !strings.Contains(joined, "ENABLE ROW LEVEL SECURITY") || !strings.Contains(joined, "FORCE ROW LEVEL SECURITY") || !strings.Contains(joined, "app.current_tenant") {
 		t.Fatalf("missing Postgres RLS clauses: %s", joined)
 	}
 

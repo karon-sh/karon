@@ -50,6 +50,9 @@ func buildExecutiveBriefingFromData(
 	pci *ComplianceReport,
 	pol *PolicyEvaluationReport,
 ) *ExecutiveBriefing {
+	if ov == nil {
+		ov = &OverviewResponse{}
+	}
 	orgScore, orgGrade := 100, "A"
 	if sc != nil {
 		orgScore, orgGrade = sc.OrgScore, sc.OrgGrade
@@ -93,6 +96,9 @@ func buildExecutiveBriefingFromData(
 
 // RenderExecutiveBriefingHTML generates a clean, self-contained print-to-PDF CTO/CISO executive briefing.
 func RenderExecutiveBriefingHTML(b *ExecutiveBriefing) string {
+	if b == nil {
+		b = &ExecutiveBriefing{OrgScore: 100, OrgGrade: "A", Overview: &OverviewResponse{}}
+	}
 	var sb strings.Builder
 	sb.WriteString(`<!doctype html>
 <html lang="en">
@@ -140,6 +146,9 @@ func RenderExecutiveBriefingHTML(b *ExecutiveBriefing) string {
 `)
 
 	ov := b.Overview
+	if ov == nil {
+		ov = &OverviewResponse{}
+	}
 	doraPct := 0
 	if b.DORACompliance != nil {
 		doraPct = b.DORACompliance.ScorePercent

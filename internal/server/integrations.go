@@ -14,7 +14,7 @@ import (
 
 func validateHTTPURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
+	if err != nil || u.Hostname() == "" {
 		return fmt.Errorf("invalid URL")
 	}
 	scheme := strings.ToLower(u.Scheme)
@@ -101,6 +101,9 @@ func buildSlackDigestFromData(
 	topo *ServiceTopologyResponse,
 	posture *PostureSummaryResponse,
 ) *SlackDigestResponse {
+	if ov == nil {
+		ov = &OverviewResponse{}
+	}
 	orgScore, orgGrade := 100, "A"
 	scoreDeltaStr := "0"
 	if sc != nil {
@@ -277,6 +280,9 @@ func (s *Store) BuildServiceNowPreview(ctx context.Context, cfg ServiceNowConfig
 			continue
 		}
 		for _, br := range v.BlastRadius {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
+			}
 			key := "kev:" + v.ID + ":" + br.AppID
 			if seenInc[key] {
 				continue
@@ -428,8 +434,9 @@ func (s *Store) PushServiceNowWithClient(ctx context.Context, cfg ServiceNowConf
 						snBU := extractServiceNowField(rec["business_unit"])
 						snCrit := extractServiceNowField(rec["busines_criticality"])
 
+						tenantID := TenantFromContext(ctx)
 						var curTeam, curOwner, curBU, curCrit string
-						if err := s.queryRow(ctx, `SELECT team, owner, business_unit, criticality FROM apps WHERE id = ?`, appID).Scan(&curTeam, &curOwner, &curBU, &curCrit); err != nil {
+						if err := s.queryRow(ctx, `SELECT team, owner, business_unit, criticality FROM apps WHERE tenant_id = ? AND id = ?`, tenantID, appID).Scan(&curTeam, &curOwner, &curBU, &curCrit); err != nil {
 							continue
 						}
 						nextTeam := firstNonEmpty(snTeam, curTeam)
@@ -441,8 +448,8 @@ func (s *Store) PushServiceNowWithClient(ctx context.Context, cfg ServiceNowConf
 						}
 						if _, err := s.exec(ctx, `
 							UPDATE apps SET team = ?, owner = ?, business_unit = ?, criticality = ?
-							WHERE id = ?
-						`, nextTeam, nextOwner, nextBU, nextCrit, appID); err == nil {
+							WHERE tenant_id = ? AND id = ?
+						`, nextTeam, nextOwner, nextBU, nextCrit, tenantID, appID); err == nil {
 							pulledCMDB++
 						}
 					}
@@ -504,7 +511,7 @@ func (s *Store) PushServiceNowWithClient(ctx context.Context, cfg ServiceNowConf
 		raw, _ := json.Marshal(payload)
 		req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(raw))
 		if err != nil {
-			return false, false, nil
+			return false, false, err
 		}
 		req.SetBasicAuth(cfg.Username, cfg.Password)
 		req.Header.Set("Content-Type", "application/json")

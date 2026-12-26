@@ -68,6 +68,10 @@ func (s *Store) EvaluateCompliance(ctx context.Context, framework string) (*Comp
 }
 
 func evaluateComplianceFromData(fw string, ov *OverviewResponse, apps []AppSummary, hosts []HostSummary, vulns []VulnerabilitySummary, certs []TLSCertView) *ComplianceReport {
+	fw = strings.ToLower(strings.TrimSpace(fw))
+	if ov == nil {
+		ov = &OverviewResponse{}
+	}
 	now := time.Now().UTC()
 
 	// Pre-compute live audit metrics
@@ -111,15 +115,33 @@ func evaluateComplianceFromData(fw string, ov *OverviewResponse, apps []AppSumma
 		}
 	}
 	kevAppSet := map[string]bool{}
+	sawAnyKEV := false
+	activeKEVCount := 0
 	for _, v := range vulns {
-		if v.IsKEV {
-			for _, br := range v.BlastRadius {
-				if !kevAppSet[br.AppName] {
-					kevAppSet[br.AppName] = true
-					kevApps = append(kevApps, br.AppName)
-				}
+		if !v.IsKEV {
+			continue
+		}
+		sawAnyKEV = true
+		if v.IsSuppressed {
+			continue
+		}
+		hasActiveTarget := len(v.BlastRadius) == 0
+		for _, br := range v.BlastRadius {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
+			}
+			hasActiveTarget = true
+			if br.AppName != "" && !kevAppSet[br.AppName] {
+				kevAppSet[br.AppName] = true
+				kevApps = append(kevApps, br.AppName)
 			}
 		}
+		if hasActiveTarget {
+			activeKEVCount++
+		}
+	}
+	if !sawAnyKEV {
+		activeKEVCount = ov.KEVCount
 	}
 	for _, c := range certs {
 		lbl := fmt.Sprintf("%s (%s:%d)", c.SubjectCN, c.Hostname, c.Port)
@@ -170,11 +192,11 @@ func evaluateComplianceFromData(fw string, ov *OverviewResponse, apps []AppSumma
 
 	kevZeroCtrl := func(id, art, title string) ComplianceControl {
 		status := "PASS"
-		if ov.KEVCount > 0 {
+		if activeKEVCount > 0 {
 			status = "FAIL"
 		}
 		return mkCtrl(id, art, title, status,
-			fmt.Sprintf("%d active CISA KEVs", ov.KEVCount),
+			fmt.Sprintf("%d active CISA KEVs", activeKEVCount),
 			"Actively exploited vulnerabilities (CISA KEV) require immediate emergency remediation.",
 			kevApps)
 	}

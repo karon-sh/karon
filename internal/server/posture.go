@@ -42,8 +42,9 @@ func (s *Store) GetPostureSummary(ctx context.Context, severityFilter, appFilter
 		Findings:       []SecurityFindingView{},
 	}
 
-	where := `WHERE 1=1`
-	var args []any
+	tenantID := TenantFromContext(ctx)
+	where := `WHERE f.tenant_id = ?`
+	args := []any{tenantID}
 	if aid := strings.TrimSpace(appFilter); aid != "" {
 		where += ` AND f.app_id = ?`
 		args = append(args, aid)
@@ -57,8 +58,8 @@ func (s *Store) GetPostureSummary(ctx context.Context, severityFilter, appFilter
 		SELECT f.id, f.app_id, a.name, a.environment, a.team, f.host_id, h.hostname, h.platform,
 		       f.check_id, f.severity, f.title, f.detail, f.remediation, f.pid, f.process_name, f.served_dir, f.last_seen_at
 		FROM security_findings f
-		JOIN apps a ON f.app_id = a.id
-		JOIN hosts h ON f.host_id = h.id
+		JOIN apps a ON f.app_id = a.id AND a.tenant_id = f.tenant_id
+		JOIN hosts h ON f.host_id = h.id AND h.tenant_id = f.tenant_id
 		`+where+`
 		ORDER BY CASE UPPER(f.severity) WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END,
 		         a.name ASC, f.check_id ASC

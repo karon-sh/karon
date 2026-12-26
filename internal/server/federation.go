@@ -225,12 +225,15 @@ func (s *Store) IngestEnclaveRollup(ctx context.Context, bundle *EnclaveRollupBu
 	if bundle == nil || strings.TrimSpace(bundle.EnclaveID) == "" {
 		return fmt.Errorf("enclave_id is required")
 	}
-	// Replay window check when GeneratedAt is provided (±15 minutes skew allowance)
+	bundle.EnclaveID = strings.TrimSpace(bundle.EnclaveID)
+	// Replay window check when GeneratedAt is provided (±15 minutes skew allowance; malformed timestamps rejected)
 	if ts := strings.TrimSpace(bundle.GeneratedAt); ts != "" {
-		if gen, err := time.Parse(time.RFC3339, ts); err == nil {
-			if diff := time.Since(gen); diff > 15*time.Minute || diff < -15*time.Minute {
-				return fmt.Errorf("rollup timestamp outside ±15m replay window")
-			}
+		gen, err := time.Parse(time.RFC3339, ts)
+		if err != nil {
+			return fmt.Errorf("invalid rollup generated_at timestamp: %w", err)
+		}
+		if diff := time.Since(gen); diff > 15*time.Minute || diff < -15*time.Minute {
+			return fmt.Errorf("rollup timestamp outside ±15m replay window")
 		}
 	}
 	for i := range bundle.Snapshots {
@@ -245,18 +248,19 @@ func (s *Store) IngestEnclaveRollup(ctx context.Context, bundle *EnclaveRollupBu
 	}
 	sum := sha256.Sum256(rawPayload)
 	nowStr := time.Now().UTC().Format(time.RFC3339)
+	tenantID := TenantFromContext(ctx)
 	_, err := s.exec(ctx, `
 		INSERT INTO federation_enclaves (
-			enclave_id, region, description, apps_count, hosts_count, processes_count,
+			tenant_id, enclave_id, region, description, apps_count, hosts_count, processes_count,
 			kev_count, critical_cves, eol_processes, payload_sha256, last_rollup_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(enclave_id) DO UPDATE SET
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, enclave_id) DO UPDATE SET
 			region=excluded.region, description=excluded.description, apps_count=excluded.apps_count,
 			hosts_count=excluded.hosts_count, processes_count=excluded.processes_count,
 			kev_count=excluded.kev_count, critical_cves=excluded.critical_cves,
 			eol_processes=excluded.eol_processes, payload_sha256=excluded.payload_sha256,
 			last_rollup_at=excluded.last_rollup_at
-	`, bundle.EnclaveID, bundle.Region, bundle.Description, bundle.AppsCount, bundle.HostsCount,
+	`, tenantID, bundle.EnclaveID, bundle.Region, bundle.Description, bundle.AppsCount, bundle.HostsCount,
 		bundle.ProcessesCount, bundle.KEVCount, bundle.CriticalCVEs, bundle.EOLProcesses,
 		hex.EncodeToString(sum[:]), nowStr)
 	return err
@@ -264,12 +268,14 @@ func (s *Store) IngestEnclaveRollup(ctx context.Context, bundle *EnclaveRollupBu
 
 // ListFederationEnclaves returns all segmented enclaves reporting into this central Karon hub.
 func (s *Store) ListFederationEnclaves(ctx context.Context) ([]EnclaveStatusView, error) {
+	tenantID := TenantFromContext(ctx)
 	rows, err := s.query(ctx, `
 		SELECT enclave_id, region, description, apps_count, hosts_count, processes_count,
 		       kev_count, critical_cves, eol_processes, payload_sha256, last_rollup_at
 		FROM federation_enclaves
+		WHERE tenant_id = ?
 		ORDER BY last_rollup_at DESC, enclave_id ASC
-	`)
+	`, tenantID)
 	if err != nil {
 		return nil, err
 	}

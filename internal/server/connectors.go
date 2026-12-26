@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // TeamsConfig configures optional Microsoft Teams Incoming Webhook / Power Automate Adaptive Card delivery.
@@ -20,7 +21,15 @@ type TeamsConfig struct {
 }
 
 func (c TeamsConfig) Enabled() bool {
-	return strings.TrimSpace(c.WebhookURL) != "" || len(c.TeamWebhooks) > 0
+	if strings.TrimSpace(c.WebhookURL) != "" {
+		return true
+	}
+	for _, v := range c.TeamWebhooks {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // TeamsCardResponse wraps an Adaptive Card 1.4 executive digest payload and optional live delivery status.
@@ -79,7 +88,15 @@ type PagerDutyConfig struct {
 }
 
 func (c PagerDutyConfig) Enabled() bool {
-	return strings.TrimSpace(c.RoutingKey) != "" || len(c.TeamRoutingKeys) > 0
+	if strings.TrimSpace(c.RoutingKey) != "" {
+		return true
+	}
+	for _, v := range c.TeamRoutingKeys {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c PagerDutyConfig) routingKeyForTeam(team string) string {
@@ -343,7 +360,7 @@ func (s *Store) PushJiraIssuesWithClient(ctx context.Context, cfg JiraConfig, ap
 
 	findExistingKey := func(label string) string {
 		q := url.Values{}
-		q.Set("jql", fmt.Sprintf(`project = "%s" AND labels = "%s" AND statusCategory != Done`, preview.ProjectKey, label))
+		q.Set("jql", fmt.Sprintf(`project = "%s" AND labels = "%s" AND statusCategory != Done`, escapeJQLString(preview.ProjectKey), escapeJQLString(label)))
 		q.Set("maxResults", "1")
 		q.Set("fields", "key")
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/rest/api/2/search?"+q.Encode(), nil)
@@ -431,6 +448,9 @@ func (s *Store) BuildPagerDutyPreview(ctx context.Context, cfg PagerDutyConfig) 
 			continue
 		}
 		for _, br := range v.BlastRadius {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
+			}
 			dedupKey := fmt.Sprintf("karon-kev::%s::%s", br.AppID, v.ID)
 			if seen[dedupKey] {
 				continue
@@ -532,9 +552,25 @@ func (s *Store) TriggerPagerDutyWithClient(ctx context.Context, cfg PagerDutyCon
 	return preview, nil
 }
 
+func escapeJQLString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return s
+}
+
 func truncateForTicket(s string, maxLen int) string {
+	if maxLen <= 0 {
+		if len(s) == 0 {
+			return ""
+		}
+		return "\n... (truncated; fetch full payload via Karon API)"
+	}
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "\n... (truncated; fetch full payload via Karon API)"
+	cut := maxLen
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n... (truncated; fetch full payload via Karon API)"
 }

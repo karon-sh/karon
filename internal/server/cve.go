@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"sort"
@@ -18,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/karon-sh/karon/internal/model"
 )
@@ -416,10 +419,7 @@ func parseGrypeJSON(out []byte) ([]model.VulnerabilityRecord, error) {
 				score = cv.Metrics.BaseScore
 			}
 		}
-		fixed := ""
-		if len(m.Vulnerability.Fix.Versions) > 0 {
-			fixed = m.Vulnerability.Fix.Versions[0]
-		}
+		fixed := pickRecommendedFixVersion(m.Vulnerability.Fix.Versions)
 		records = append(records, model.VulnerabilityRecord{
 			ID:               m.Vulnerability.ID,
 			Severity:         normalizeSeverity(m.Vulnerability.Severity, score),
@@ -480,7 +480,8 @@ type osvVulnDetail struct {
 		Severity string `json:"severity"`
 	} `json:"database_specific"`
 	Affected []struct {
-		Ranges []struct {
+		Package *osvPackage `json:"package,omitempty"`
+		Ranges  []struct {
 			Events []struct {
 				Fixed string `json:"fixed"`
 			} `json:"events"`
@@ -648,7 +649,7 @@ func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComp
 }
 
 func (e *CVEEnricher) fetchOSVVuln(ctx context.Context, id string) (*osvVulnDetail, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.osvBaseURL+"/v1/vulns/"+id, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.osvBaseURL+"/v1/vulns/"+url.PathEscape(id), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -681,7 +682,7 @@ func osvDetailToRecord(d *osvVulnDetail, comp DistinctQueryComponent) model.Vuln
 
 	var score float64
 	for _, s := range d.Severity {
-		if v, err := strconv.ParseFloat(s.Score, 64); err == nil && v > score {
+		if v, ok := parseOSVScore(s.Score); ok && v > score {
 			score = v
 		}
 	}
@@ -700,31 +701,17 @@ func osvDetailToRecord(d *osvVulnDetail, comp DistinctQueryComponent) model.Vuln
 		}
 	}
 
-	fixed := ""
-	for _, aff := range d.Affected {
-		for _, rng := range aff.Ranges {
-			for _, ev := range rng.Events {
-				if ev.Fixed != "" {
-					fixed = ev.Fixed
-					break
-				}
-			}
-			if fixed != "" {
-				break
-			}
-		}
-		if fixed != "" {
-			break
-		}
-	}
+	fixed := extractOSVFixedVersion(d, comp)
 
 	var refs []string
-	for i, r := range d.References {
-		if i >= 5 {
-			break
+	for _, r := range d.References {
+		u := strings.TrimSpace(r.URL)
+		if u == "" {
+			continue
 		}
-		if r.URL != "" {
-			refs = append(refs, r.URL)
+		refs = append(refs, u)
+		if len(refs) >= 5 {
+			break
 		}
 	}
 
@@ -748,6 +735,185 @@ func osvDetailToRecord(d *osvVulnDetail, comp DistinctQueryComponent) model.Vuln
 		Source:           "osv.dev",
 		References:       refs,
 		PublishedAt:      d.Published,
+	}
+}
+
+// parseOSVScore parses either a plain numeric CVSS score ("9.8") or a CVSS v3.0/v3.1
+// vector string ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H") into a base score in [0, 10].
+func parseOSVScore(raw string) (float64, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	if v, err := strconv.ParseFloat(s, 64); err == nil {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 10.0 {
+			return 0, false
+		}
+		return v, true
+	}
+	return parseCVSSv3BaseScore(s)
+}
+
+// parseCVSSv3BaseScore computes the FIRST.org CVSS v3.0 / v3.1 Base Score from a vector string.
+func parseCVSSv3BaseScore(vector string) (float64, bool) {
+	v := strings.TrimSpace(vector)
+	if !strings.HasPrefix(v, "CVSS:3.1/") && !strings.HasPrefix(v, "CVSS:3.0/") {
+		return 0, false
+	}
+	metrics := map[string]string{}
+	for _, part := range strings.Split(v[len("CVSS:3.1/"):], "/") {
+		k, val, ok := strings.Cut(part, ":")
+		if !ok {
+			continue
+		}
+		metrics[k] = val
+	}
+
+	avWeights := map[string]float64{"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
+	acWeights := map[string]float64{"L": 0.77, "H": 0.44}
+	uiWeights := map[string]float64{"N": 0.85, "R": 0.62}
+	ciaWeights := map[string]float64{"H": 0.56, "L": 0.22, "N": 0.0}
+
+	av, okAV := avWeights[metrics["AV"]]
+	ac, okAC := acWeights[metrics["AC"]]
+	ui, okUI := uiWeights[metrics["UI"]]
+	c, okC := ciaWeights[metrics["C"]]
+	i, okI := ciaWeights[metrics["I"]]
+	a, okA := ciaWeights[metrics["A"]]
+	scope := metrics["S"]
+	if !okAV || !okAC || !okUI || !okC || !okI || !okA || (scope != "U" && scope != "C") {
+		return 0, false
+	}
+
+	var pr float64
+	switch metrics["PR"] {
+	case "N":
+		pr = 0.85
+	case "L":
+		if scope == "C" {
+			pr = 0.68
+		} else {
+			pr = 0.62
+		}
+	case "H":
+		if scope == "C" {
+			pr = 0.50
+		} else {
+			pr = 0.27
+		}
+	default:
+		return 0, false
+	}
+
+	iss := 1.0 - (1.0-c)*(1.0-i)*(1.0-a)
+	var impact float64
+	if scope == "U" {
+		impact = 6.42 * iss
+	} else {
+		impact = 7.52*(iss-0.029) - 3.25*math.Pow(iss-0.02, 15)
+	}
+	if impact <= 0 {
+		return 0, true
+	}
+	exploitability := 8.22 * av * ac * pr * ui
+	var raw float64
+	if scope == "U" {
+		raw = math.Min(impact+exploitability, 10.0)
+	} else {
+		raw = math.Min(1.08*(impact+exploitability), 10.0)
+	}
+	return cvssRoundup(raw), true
+}
+
+// cvssRoundup implements the FIRST.org CVSS v3.1 Appendix A Roundup function.
+func cvssRoundup(x float64) float64 {
+	intInput := math.Round(x * 100000)
+	if int(intInput)%10000 == 0 {
+		return intInput / 100000.0
+	}
+	return (math.Floor(intInput/10000.0) + 1) / 10.0
+}
+
+func extractOSVFixedVersion(d *osvVulnDetail, comp DistinctQueryComponent) string {
+	var matched, unscoped []string
+	for _, aff := range d.Affected {
+		isUnscoped := aff.Package == nil || (strings.TrimSpace(aff.Package.PURL) == "" && strings.TrimSpace(aff.Package.Name) == "")
+		isMatch := !isUnscoped && osvPackageMatchesComponent(aff.Package, comp)
+		if !isMatch && !isUnscoped {
+			continue
+		}
+		for _, rng := range aff.Ranges {
+			for _, ev := range rng.Events {
+				if fix := strings.TrimSpace(ev.Fixed); fix != "" {
+					if isMatch {
+						matched = append(matched, fix)
+					} else {
+						unscoped = append(unscoped, fix)
+					}
+				}
+			}
+		}
+	}
+	if len(matched) > 0 {
+		return pickRecommendedFixVersion(matched)
+	}
+	if len(unscoped) > 0 {
+		return pickRecommendedFixVersion(unscoped)
+	}
+	return ""
+}
+
+func osvPackageMatchesComponent(pkg *osvPackage, comp DistinctQueryComponent) bool {
+	if pkg == nil {
+		return false
+	}
+	if pkg.PURL != "" && comp.PURL != "" && strings.EqualFold(stripPURLVersion(pkg.PURL), stripPURLVersion(comp.PURL)) {
+		return true
+	}
+	if pkg.Name != "" && comp.Name != "" && strings.EqualFold(strings.TrimSpace(pkg.Name), strings.TrimSpace(comp.Name)) {
+		pe := normalizeOSVEcosystem(pkg.Ecosystem)
+		ce := normalizeOSVEcosystem(comp.Ecosystem)
+		if pe == "" || ce == "" || pe == ce {
+			return true
+		}
+	}
+	return false
+}
+
+func stripPURLVersion(purl string) string {
+	s := strings.TrimSpace(purl)
+	if idx := strings.IndexAny(s, "?#"); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.LastIndex(s, "@"); idx >= 0 {
+		// Ensure '@' is after the package name (not part of an npm @scope before '/').
+		if slash := strings.LastIndex(s, "/"); idx > slash {
+			s = s[:idx]
+		}
+	}
+	return s
+}
+
+func normalizeOSVEcosystem(eco string) string {
+	switch strings.ToLower(strings.TrimSpace(eco)) {
+	case "go", "golang":
+		return "golang"
+	case "pypi", "python":
+		return "pypi"
+	case "npm", "nodejs":
+		return "npm"
+	case "maven", "java":
+		return "maven"
+	case "nuget", "dotnet":
+		return "nuget"
+	case "crates.io", "cargo", "rust":
+		return "cargo"
+	case "rubygems", "gem", "ruby":
+		return "rubygems"
+	case "packagist", "composer", "php":
+		return "composer"
+	default:
+		return strings.ToLower(strings.TrimSpace(eco))
 	}
 }
 
@@ -789,8 +955,18 @@ func dedupeStrings(in []string, exclude string) []string {
 }
 
 func truncateStr(s string, max int) string {
+	if max <= 0 {
+		if len(s) == 0 {
+			return ""
+		}
+		return "..."
+	}
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + "..."
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }

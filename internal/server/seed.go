@@ -1463,14 +1463,15 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		if score < 42 {
 			score = 42
 		}
+		tenantID := TenantFromContext(ctx)
 		_, _ = store.exec(ctx, `
 			INSERT INTO daily_metrics (
-				metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
+				tenant_id, metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
 				shadow_processes, unique_cves, kev_count, exploitable_cves, expired_certs,
 				expiring_certs, high_risk_licenses, avg_hygiene_score
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(metric_date) DO NOTHING
-		`, dt, ovNow.TotalApps, ovNow.TotalHosts, ovNow.TotalProcesses,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(tenant_id, metric_date) DO NOTHING
+		`, tenantID, dt, ovNow.TotalApps, ovNow.TotalHosts, ovNow.TotalProcesses,
 			ovNow.EOLProcesses+eolDelta, ovNow.EOLHosts+(offset/6),
 			ovNow.ShadowProcesses+(offset/10), ovNow.UniqueCVEs+cveDelta,
 			ovNow.KEVCount+kevDelta, ovNow.ExploitableCVEs+(offset/4),

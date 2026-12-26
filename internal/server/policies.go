@@ -170,10 +170,10 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 	if len(rules) == 0 {
 		rules = DefaultPolicyRules()
 	}
+	failOn = strings.ToLower(strings.TrimSpace(failOn))
 	if failOn == "" {
 		failOn = "high"
 	}
-	failOn = strings.ToLower(strings.TrimSpace(failOn))
 
 	apps, err := s.ListApps(ctx, "", "", "")
 	if err != nil {
@@ -245,7 +245,8 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 					if st, ok := activeVEX[v.ID+"|"+br.AppID]; ok && st.IsSuppressing() {
 						continue
 					}
-					if br.Exposure == "local-only" || br.Exposure == "loopback" || br.Exposure == "none" {
+					expNorm := strings.ToLower(strings.TrimSpace(br.Exposure))
+					if expNorm == "local-only" || expNorm == "loopback" || expNorm == "none" {
 						continue
 					}
 					k := br.AppID + "|" + v.ID
@@ -482,13 +483,16 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 // EvaluateCandidateSnapshot runs Karon's runtime governance rules against a pre-deploy CI candidate
 // snapshot (e.g. from `karon-agent --scan-image`) without persisting it into production inventory.
 func (s *Store) EvaluateCandidateSnapshot(ctx context.Context, rules []PolicyRule, source string, snap *model.Snapshot, failOn string) (*PolicyEvaluationReport, error) {
+	if snap == nil {
+		return nil, fmt.Errorf("snapshot is required")
+	}
 	if len(rules) == 0 {
 		rules = DefaultPolicyRules()
 	}
+	failOn = strings.ToLower(strings.TrimSpace(failOn))
 	if failOn == "" {
 		failOn = "high"
 	}
-	failOn = strings.ToLower(strings.TrimSpace(failOn))
 	appName := firstNonEmpty(snap.App.Name, snap.Host.Hostname, "candidate-image")
 	env := firstNonEmpty(snap.App.Environment, "prod")
 	appID := makeAppID(appName, env)
@@ -553,76 +557,78 @@ func (s *Store) EvaluateCandidateSnapshot(ctx context.Context, rules []PolicyRul
 		report.TotalRules++
 		res := PolicyRuleResult{Rule: rule, Status: "PASS", Violations: []PolicyViolation{}}
 
-		switch rule.Type {
-		case "no_kev_exposed":
-			for _, hit := range kevHits {
-				res.Violations = append(res.Violations, PolicyViolation{
-					RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
-					AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
-					Target:      fmt.Sprintf("%s@%s", hit.pkg, hit.ver),
-					Message:     fmt.Sprintf("Candidate artifact contains actively exploited CISA KEV %s", hit.cve),
-					Remediation: fmt.Sprintf("Upgrade %s to %s before deploying", hit.pkg, firstNonEmpty(hit.fix, "latest patched release")),
-				})
-			}
-		case "no_prod_eol":
-			for _, p := range snap.Processes {
-				if eol := EvaluateRuntimeEOL(p.Runtime, p.RuntimeVersion, now); eol.Status == "eol" {
+		if rule.Environment == "" || strings.EqualFold(env, rule.Environment) {
+			switch rule.Type {
+			case "no_kev_exposed":
+				for _, hit := range kevHits {
 					res.Violations = append(res.Violations, PolicyViolation{
 						RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
 						AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
-						Target:      fmt.Sprintf("%s %s", p.Runtime, p.RuntimeVersion),
-						Message:     fmt.Sprintf("Candidate image uses End-of-Life runtime %s %s (EOL %s)", p.Runtime, p.RuntimeVersion, eol.EOLDate),
-						Remediation: fmt.Sprintf("Rebase container onto supported %s %s", p.Runtime, firstNonEmpty(eol.LatestCycle, "LTS")),
+						Target:      fmt.Sprintf("%s@%s", hit.pkg, hit.ver),
+						Message:     fmt.Sprintf("Candidate artifact contains actively exploited CISA KEV %s", hit.cve),
+						Remediation: fmt.Sprintf("Upgrade %s to %s before deploying", hit.pkg, firstNonEmpty(hit.fix, "latest patched release")),
 					})
 				}
-			}
-		case "no_high_risk_license":
-			for _, c := range snap.SBOM.Components {
-				lic := c.PrimaryLicense()
-				cls := ClassifyLicenseRisk(lic)
-				if cls.Risk == "high" {
+			case "no_prod_eol":
+				for _, p := range snap.Processes {
+					if eol := EvaluateRuntimeEOL(p.Runtime, p.RuntimeVersion, now); eol.Status == "eol" {
+						res.Violations = append(res.Violations, PolicyViolation{
+							RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+							AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+							Target:      fmt.Sprintf("%s %s", p.Runtime, p.RuntimeVersion),
+							Message:     fmt.Sprintf("Candidate image uses End-of-Life runtime %s %s (EOL %s)", p.Runtime, p.RuntimeVersion, eol.EOLDate),
+							Remediation: fmt.Sprintf("Rebase container onto supported %s %s", p.Runtime, firstNonEmpty(eol.LatestCycle, "LTS")),
+						})
+					}
+				}
+			case "no_high_risk_license":
+				for _, c := range snap.SBOM.Components {
+					lic := c.PrimaryLicense()
+					cls := ClassifyLicenseRisk(lic)
+					if cls.Risk == "high" {
+						res.Violations = append(res.Violations, PolicyViolation{
+							RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+							AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+							Target:      fmt.Sprintf("%s@%s", c.Name, c.Version),
+							Message:     fmt.Sprintf("Candidate artifact introduces high-risk license %s (%s)", lic, cls.Reason),
+							Remediation: "Replace with MIT/Apache-2.0 dependency or obtain legal sign-off",
+						})
+					}
+				}
+			case "no_critical_posture":
+				for _, sf := range snap.SecurityFindings {
+					if strings.EqualFold(sf.Severity, "CRITICAL") {
+						res.Violations = append(res.Violations, PolicyViolation{
+							RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+							AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+							Target:      sf.CheckID,
+							Message:     sf.Title,
+							Remediation: sf.Remediation,
+						})
+					}
+				}
+			case "no_mutable_container_tags":
+				for _, p := range snap.Processes {
+					ref := firstNonEmpty(p.ImageSpec, p.ImageRef)
+					if ref == "" {
+						continue
+					}
+					isLatest, unpinned := classifyContainerImageSpec(p.ImageSpec, p.ImageRef)
+					if !isLatest && !unpinned {
+						continue
+					}
+					msg := fmt.Sprintf("Candidate image %q is not pinned to an immutable @sha256 digest", ref)
+					if isLatest {
+						msg = fmt.Sprintf("Candidate image %q uses a mutable :latest / untagged tag", ref)
+					}
 					res.Violations = append(res.Violations, PolicyViolation{
 						RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
 						AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
-						Target:      fmt.Sprintf("%s@%s", c.Name, c.Version),
-						Message:     fmt.Sprintf("Candidate artifact introduces high-risk license %s (%s)", lic, cls.Reason),
-						Remediation: "Replace with MIT/Apache-2.0 dependency or obtain legal sign-off",
+						Target:      ref,
+						Message:     msg,
+						Remediation: "Pin image reference to @sha256 digest and sign with Cosign before deploying",
 					})
 				}
-			}
-		case "no_critical_posture":
-			for _, sf := range snap.SecurityFindings {
-				if strings.EqualFold(sf.Severity, "CRITICAL") {
-					res.Violations = append(res.Violations, PolicyViolation{
-						RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
-						AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
-						Target:      sf.CheckID,
-						Message:     sf.Title,
-						Remediation: sf.Remediation,
-					})
-				}
-			}
-		case "no_mutable_container_tags":
-			for _, p := range snap.Processes {
-				ref := firstNonEmpty(p.ImageSpec, p.ImageRef)
-				if ref == "" {
-					continue
-				}
-				isLatest, unpinned := classifyContainerImageSpec(p.ImageSpec, p.ImageRef)
-				if !isLatest && !unpinned {
-					continue
-				}
-				msg := fmt.Sprintf("Candidate image %q is not pinned to an immutable @sha256 digest", ref)
-				if isLatest {
-					msg = fmt.Sprintf("Candidate image %q uses a mutable :latest / untagged tag", ref)
-				}
-				res.Violations = append(res.Violations, PolicyViolation{
-					RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
-					AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
-					Target:      ref,
-					Message:     msg,
-					Remediation: "Pin image reference to @sha256 digest and sign with Cosign before deploying",
-				})
 			}
 		}
 
@@ -643,18 +649,36 @@ func (s *Store) EvaluateCandidateSnapshot(ctx context.Context, rules []PolicyRul
 	return report, nil
 }
 
+func isHexDigest(s string) bool {
+	if len(s) < 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func classifyContainerImageSpec(specRef, resolvedRef string) (isLatest bool, unpinned bool) {
 	ref := strings.TrimSpace(specRef)
 	if ref == "" {
 		ref = strings.TrimSpace(resolvedRef)
 	}
+	low := strings.ToLower(ref)
+	for _, pref := range []string{"docker-pullable://", "docker://", "containerd://", "cri-o://"} {
+		if strings.HasPrefix(low, pref) {
+			ref = strings.TrimSpace(ref[len(pref):])
+			break
+		}
+	}
 	if ref == "" {
 		return false, false
 	}
-	for _, pref := range []string{"docker-pullable://", "docker://", "containerd://", "cri-o://"} {
-		ref = strings.TrimPrefix(ref, pref)
-	}
-	if idx := strings.Index(ref, "@sha256:"); idx > 0 && len(strings.TrimSpace(ref[idx+len("@sha256:"):])) >= 32 {
+	lowRef := strings.ToLower(ref)
+	if idx := strings.Index(lowRef, "@sha256:"); idx > 0 && isHexDigest(strings.TrimSpace(ref[idx+len("@sha256:"):])) {
 		return false, false
 	}
 	tail := ref

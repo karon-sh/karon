@@ -290,6 +290,7 @@ export interface AuthStatus {
   rbac_enabled?: boolean;
   is_demo_override?: boolean;
   available_teams?: string[];
+  tenant_id?: string;
 }
 
 export interface SyncStatus {

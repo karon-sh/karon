@@ -66,11 +66,12 @@ func (s *Store) detectAndRecordHostDrift(
 	hostID, hostname, defaultAppID, defaultAppName, nowStr string,
 	snap *model.Snapshot,
 ) {
+	tenantID := TenantFromContext(ctx)
 	// Load previous processes on this host
 	rows, err := tx.QueryContext(ctx, rebindSQL(s.dialect, `
 		SELECT app_id, runtime, runtime_version, served_dir, name, is_unmapped
-		FROM processes WHERE host_id = ?
-	`), hostID)
+		FROM processes WHERE tenant_id = ? AND host_id = ?
+	`), tenantID, hostID)
 	if err != nil {
 		return
 	}
@@ -87,8 +88,8 @@ func (s *Store) detectAndRecordHostDrift(
 
 	// Load previous distinct component PURLs on this host
 	cRows, err := tx.QueryContext(ctx, rebindSQL(s.dialect, `
-		SELECT DISTINCT purl FROM components WHERE host_id = ? AND purl != ''
-	`), hostID)
+		SELECT DISTINCT purl FROM components WHERE tenant_id = ? AND host_id = ? AND purl != ''
+	`), tenantID, hostID)
 	prevPURLs := map[string]bool{}
 	if err == nil {
 		for cRows.Next() {
@@ -107,9 +108,9 @@ func (s *Store) detectAndRecordHostDrift(
 
 	insertEvent := func(appID, appName, evType, sev, summary, details string) {
 		_, _ = s.txExec(ctx, tx, `
-			INSERT INTO change_events (occurred_at, app_id, app_name, host_id, hostname, event_type, severity, summary, details)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, nowStr, appID, appName, hostID, hostname, evType, sev, summary, details)
+			INSERT INTO change_events (tenant_id, occurred_at, app_id, app_name, host_id, hostname, event_type, severity, summary, details)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, tenantID, nowStr, appID, appName, hostID, hostname, evType, sev, summary, details)
 	}
 
 	// Build previous signature map by (served_dir + runtime) to detect runtime upgrades/downgrades cleanly
@@ -192,10 +193,11 @@ func (s *Store) RecordChangeEvent(ctx context.Context, ev ChangeEvent) error {
 	if ev.OccurredAt == "" {
 		ev.OccurredAt = time.Now().UTC().Format(time.RFC3339)
 	}
+	tenantID := TenantFromContext(ctx)
 	_, err := s.exec(ctx, `
-		INSERT INTO change_events (occurred_at, app_id, app_name, host_id, hostname, event_type, severity, summary, details)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, ev.OccurredAt, ev.AppID, ev.AppName, ev.HostID, ev.Hostname, ev.EventType, ev.Severity, ev.Summary, ev.Details)
+		INSERT INTO change_events (tenant_id, occurred_at, app_id, app_name, host_id, hostname, event_type, severity, summary, details)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, tenantID, ev.OccurredAt, ev.AppID, ev.AppName, ev.HostID, ev.Hostname, ev.EventType, ev.Severity, ev.Summary, ev.Details)
 	return err
 }
 
@@ -204,9 +206,10 @@ func (s *Store) ListChangeEvents(ctx context.Context, eventType, appID string, l
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	tenantID := TenantFromContext(ctx)
 	q := `SELECT id, occurred_at, app_id, app_name, host_id, hostname, event_type, severity, summary, details
-	      FROM change_events WHERE 1=1`
-	var args []any
+	      FROM change_events WHERE tenant_id = ?`
+	args := []any{tenantID}
 	if eventType != "" {
 		q += ` AND LOWER(event_type) = LOWER(?)`
 		args = append(args, eventType)
@@ -238,17 +241,18 @@ func (s *Store) ListChangeEvents(ctx context.Context, eventType, appID string, l
 
 // ListTLSCerts returns discovered TLS/X.509 certificates ordered by soonest expiry first.
 func (s *Store) ListTLSCerts(ctx context.Context, appID string) ([]TLSCertView, error) {
+	tenantID := TenantFromContext(ctx)
 	q := `
 		SELECT t.id, t.app_id, a.name, a.environment, t.host_id, h.hostname,
 		       t.port, t.source, t.subject_cn, t.issuer, t.not_before, t.not_after,
 		       t.days_until_expiry, t.is_expired, t.is_self_signed, t.signature_algo,
 		       t.weak_algo, t.status, t.process_name, t.served_dir, t.last_seen_at
 		FROM tls_certs t
-		JOIN apps a ON t.app_id = a.id
-		JOIN hosts h ON t.host_id = h.id
-		WHERE 1=1
+		JOIN apps a ON t.app_id = a.id AND a.tenant_id = t.tenant_id
+		JOIN hosts h ON t.host_id = h.id AND h.tenant_id = t.tenant_id
+		WHERE t.tenant_id = ?
 	`
-	var args []any
+	args := []any{tenantID}
 	if appID != "" {
 		q += ` AND t.app_id = ?`
 		args = append(args, appID)

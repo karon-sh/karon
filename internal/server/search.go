@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -218,7 +219,13 @@ func (s *Store) GlobalSearch(ctx context.Context, rawQuery string) (*GlobalSearc
 
 	if len(affectedApps) > 0 {
 		sb.WriteString("### Affected Production Workloads & Owning Teams\n")
-		for _, a := range affectedApps {
+		ids := make([]string, 0, len(affectedApps))
+		for id := range affectedApps {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			a := affectedApps[id]
 			expTag := ""
 			if a.exposure == "internet" || a.exposure == "internet-exposed" {
 				expTag = " **[INTERNET-EXPOSED]**"

@@ -99,6 +99,9 @@ type otlpAnyValue struct {
 
 // BuildOTLPPayload converts current Karon landscape, topology, and agent fleet state into an OTLP/HTTP JSON payload.
 func BuildOTLPPayload(ctx context.Context, store *Store, now time.Time) ([]byte, error) {
+	if store == nil {
+		return nil, fmt.Errorf("store is required")
+	}
 	ov, err := store.GetOverview(ctx)
 	if err != nil {
 		return nil, err
@@ -189,7 +192,7 @@ func (e *OTLPExporter) PushOnce(ctx context.Context, store *Store) error {
 	}
 	client := e.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = newSafeOutboundHTTPClient(15 * time.Second)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

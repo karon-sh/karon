@@ -356,7 +356,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if appID == "" {
 			return "app_id parameter is required", true
 		}
-		resolvedID, detail, err := s.resolveAppForMCP(ctx, appID)
+		resolvedID, detail, err := s.resolveAppForMCP(ctx, appID, acc)
 		if err != nil {
 			return err.Error(), true
 		}
@@ -395,7 +395,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if appID == "" {
 			return "app_id parameter is required", true
 		}
-		resolvedID, detail, err := s.resolveAppForMCP(ctx, appID)
+		resolvedID, detail, err := s.resolveAppForMCP(ctx, appID, acc)
 		if err != nil {
 			return err.Error(), true
 		}
@@ -455,6 +455,10 @@ func (s *Server) readMCPResource(ctx context.Context, uri string, acc AccessCont
 		}
 		return marshalCleanJSON(ov), nil
 	case "karon://renovate-preset.json":
+		role := strings.ToLower(strings.TrimSpace(acc.Role))
+		if role == "anonymous" || (role == "team_member" && len(acc.AllowedTeams) == 0) {
+			return "", fmt.Errorf("access denied: insufficient permissions")
+		}
 		_, raw, err := s.store.GenerateOrgRenovatePreset(ctx, "", acc.AllowedTeams)
 		return raw, err
 	case "karon://scorecards":
@@ -469,15 +473,22 @@ func (s *Server) readMCPResource(ctx context.Context, uri string, acc AccessCont
 	}
 }
 
-func (s *Server) resolveAppForMCP(ctx context.Context, query string) (string, *AppDetailResponse, error) {
+func (s *Server) resolveAppForMCP(ctx context.Context, query string, acc AccessContext) (string, *AppDetailResponse, error) {
 	if detail, err := s.store.GetAppDetail(ctx, query); err == nil {
-		return detail.App.ID, detail, nil
+		if acc.CanAccessTeam(detail.App.Team) {
+			return detail.App.ID, detail, nil
+		}
+		return "", nil, fmt.Errorf("application not found or access denied")
 	}
 	apps, err := s.store.ListApps(ctx, "", "", query)
 	if err == nil && len(apps) > 0 {
-		detail, err := s.store.GetAppDetail(ctx, apps[0].ID)
-		if err == nil {
-			return detail.App.ID, detail, nil
+		for _, a := range apps {
+			if !acc.CanAccessTeam(a.Team) {
+				continue
+			}
+			if detail, derr := s.store.GetAppDetail(ctx, a.ID); derr == nil {
+				return detail.App.ID, detail, nil
+			}
 		}
 	}
 	return "", nil, fmt.Errorf("application %q not found", query)

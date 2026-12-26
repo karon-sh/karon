@@ -110,6 +110,13 @@ func (a *AuditLogger) Record(ev AuditEvent) AuditEvent {
 	if ev.Status == "" {
 		ev.Status = "ok"
 	}
+	if len(ev.Details) > 0 {
+		cloned := make(map[string]any, len(ev.Details))
+		for k, v := range ev.Details {
+			cloned[k] = v
+		}
+		ev.Details = cloned
+	}
 	ev.PrevHash = a.lastHash
 	ev.EntryHash = ""
 	ev.EntryHash = computeAuditHash(ev)
@@ -138,8 +145,11 @@ func (a *AuditLogger) List(actionFilter string, limit int, chronological bool) [
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if limit <= 0 || limit > a.capacity {
+	if limit <= 0 {
 		limit = 100
+	}
+	if limit > a.capacity {
+		limit = a.capacity
 	}
 	af := strings.ToLower(strings.TrimSpace(actionFilter))
 	matched := make([]AuditEvent, 0, len(a.ring))

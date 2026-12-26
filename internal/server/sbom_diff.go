@@ -49,8 +49,9 @@ type storedSBOMRow struct {
 
 // GetAppSBOMDiff compares the latest two distinct SBOM snapshots stored for appID.
 func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResponse, error) {
+	tenantID := TenantFromContext(ctx)
 	var appName, env string
-	if err := s.queryRow(ctx, `SELECT name, environment FROM apps WHERE id = ?`, appID).Scan(&appName, &env); err != nil {
+	if err := s.queryRow(ctx, `SELECT name, environment FROM apps WHERE tenant_id = ? AND id = ?`, tenantID, appID).Scan(&appName, &env); err != nil {
 		return nil, err
 	}
 
@@ -66,10 +67,10 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 	snaps := s.loadRecentSBOMRows(ctx, `
 		SELECT id, collected_at, raw_sbom_json
 		FROM snapshots
-		WHERE app_id = ? AND raw_sbom_json != ''
+		WHERE tenant_id = ? AND app_id = ? AND raw_sbom_json != ''
 		ORDER BY id DESC
 		LIMIT 2
-	`, appID)
+	`, tenantID, appID)
 
 	filterByApp := false
 	if len(snaps) < 2 {
@@ -77,10 +78,10 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 		hostSnaps := s.loadRecentSBOMRows(ctx, `
 			SELECT id, collected_at, raw_sbom_json
 			FROM snapshots
-			WHERE host_id IN (SELECT DISTINCT host_id FROM components WHERE app_id = ?) AND raw_sbom_json != ''
+			WHERE tenant_id = ? AND host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?) AND raw_sbom_json != ''
 			ORDER BY id DESC
 			LIMIT 2
-		`, appID)
+		`, tenantID, tenantID, appID)
 		if len(hostSnaps) > len(snaps) {
 			snaps = hostSnaps
 			filterByApp = true
@@ -90,7 +91,7 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 	if len(snaps) == 0 {
 		// Fall back to current live component count when no raw SBOM blobs exist yet
 		var cnt int
-		_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE app_id = ?`, appID).Scan(&cnt)
+		_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ? AND app_id = ?`, tenantID, appID).Scan(&cnt)
 		resp.UnchangedCount = cnt
 		return resp, nil
 	}
@@ -157,7 +158,19 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 			if items[i].Ecosystem != items[j].Ecosystem {
 				return items[i].Ecosystem < items[j].Ecosystem
 			}
-			return items[i].Name < items[j].Name
+			if items[i].Name != items[j].Name {
+				return items[i].Name < items[j].Name
+			}
+			if items[i].PURL != items[j].PURL {
+				return items[i].PURL < items[j].PURL
+			}
+			if items[i].SourceDir != items[j].SourceDir {
+				return items[i].SourceDir < items[j].SourceDir
+			}
+			if items[i].Version != items[j].Version {
+				return items[i].Version < items[j].Version
+			}
+			return items[i].NewVersion < items[j].NewVersion
 		})
 	}
 	sortDiffEntries(resp.Added)
@@ -202,7 +215,8 @@ func parseSBOMComponentMap(rawJSON, appName string, filterByApp bool) map[string
 		return out
 	}
 	for _, c := range bom.Components {
-		if c.Name == "" {
+		name := strings.TrimSpace(c.Name)
+		if name == "" {
 			continue
 		}
 		if filterByApp {
@@ -214,9 +228,9 @@ func parseSBOMComponentMap(rawJSON, appName string, filterByApp bool) map[string
 		if eco == "" {
 			eco = c.Type
 		}
-		key := strings.ToLower(eco) + "|" + strings.ToLower(c.Name)
+		key := strings.ToLower(eco) + "|" + strings.ToLower(strings.TrimSpace(c.Group)) + "|" + strings.ToLower(name)
 		out[key] = parsedDiffComp{
-			Name:      c.Name,
+			Name:      name,
 			Version:   c.Version,
 			Ecosystem: eco,
 			Type:      c.Type,

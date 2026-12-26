@@ -40,8 +40,15 @@ func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusCreated, res)
 }
 
+func (s *Server) resolveEnrollmentCA(r *http.Request, tenantID string) (*EnrollmentCA, error) {
+	if s.enrollCAResolver != nil {
+		return s.enrollCAResolver(r.Context(), tenantID)
+	}
+	return s.enrollCA, nil
+}
+
 func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
-	if s.enrollCA == nil {
+	if s.enrollCA == nil && s.enrollCAResolver == nil {
 		writeError(w, http.StatusServiceUnavailable, "agent enrollment CA not configured (set --enroll-ca-cert/--enroll-ca-key)")
 		return
 	}
@@ -50,7 +57,7 @@ func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
-	appName, env, team, err := s.store.ConsumeEnrollmentToken(r.Context(), req.Token)
+	tenantID, appName, env, team, err := s.store.ConsumeEnrollmentTokenWithTenant(r.Context(), req.Token)
 	if err != nil {
 		s.audit.Record(AuditEvent{
 			Action:   "enrollment.failed",
@@ -63,11 +70,16 @@ func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
+	ca, err := s.resolveEnrollmentCA(r, tenantID)
+	if err != nil || ca == nil {
+		writeError(w, http.StatusServiceUnavailable, "tenant enrollment CA unavailable")
+		return
+	}
 	cn := "agent:" + strings.TrimSpace(req.Hostname)
 	if cn == "agent:" {
 		cn = "agent:enrolled-host"
 	}
-	certPEM, serial, notAfter, err := s.enrollCA.SignAgentCSR([]byte(req.CSRPEM), cn, 0)
+	certPEM, serial, notAfter, err := ca.SignAgentCSRForTenant([]byte(req.CSRPEM), cn, tenantID, 0)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -78,12 +90,12 @@ func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		SourceIP: requestSourceIP(r),
 		Target:   cn,
 		Status:   "ok",
-		Details:  map[string]any{"serial": serial, "not_after": notAfter.Format(time.RFC3339)},
+		Details:  map[string]any{"serial": serial, "not_after": notAfter.Format(time.RFC3339), "tenant_id": tenantID},
 	})
 	rotateAfter := notAfter.Add(-14 * 24 * time.Hour)
 	writeJSON(w, http.StatusOK, AgentEnrollResponse{
 		ClientCertPEM: string(certPEM),
-		CACertPEM:     string(s.enrollCA.CertPEM),
+		CACertPEM:     string(ca.CertPEM),
 		CommonName:    cn,
 		Serial:        serial,
 		NotAfter:      notAfter.Format(time.RFC3339),
@@ -95,14 +107,25 @@ func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAgentCertRotate(w http.ResponseWriter, r *http.Request) {
-	if s.enrollCA == nil {
+	if s.enrollCA == nil && s.enrollCAResolver == nil {
 		writeError(w, http.StatusServiceUnavailable, "agent enrollment CA not configured")
 		return
 	}
-	// Require verified mTLS peer cert OR valid agent APIKey when testing over HTTP
+	// Require verified mTLS peer cert OR valid agent APIKey / SaaS IngestAuthenticator
 	peerCN, hasMTLS := verifiedClientCertIdentity(r)
+	tenantID := TenantFromContext(r.Context())
+	if certTenant, ok := VerifiedClientCertTenant(r); ok {
+		tenantID = certTenant
+	}
 	if !hasMTLS {
-		if s.apiKey == "" || !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
+		if s.ingestAuth != nil {
+			tid, _, ok, errMsg := s.ingestAuth(r)
+			if !ok {
+				writeError(w, http.StatusUnauthorized, firstNonEmpty(errMsg, "valid mTLS client certificate or agent API key required for rotation"))
+				return
+			}
+			tenantID = NormalizeTenantID(tid)
+		} else if s.apiKey == "" || !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
 			writeError(w, http.StatusUnauthorized, "valid mTLS client certificate or agent API key required for rotation")
 			return
 		}
@@ -114,8 +137,13 @@ func (s *Server) handleAgentCertRotate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
-	// When mTLS peer CN is verified, enforce CN pin so a host cannot mint a cert for another host.
-	certPEM, serial, notAfter, err := s.enrollCA.SignAgentCSR([]byte(req.CSRPEM), peerCN, 0)
+	ca, err := s.resolveEnrollmentCA(r, tenantID)
+	if err != nil || ca == nil {
+		writeError(w, http.StatusServiceUnavailable, "tenant enrollment CA unavailable")
+		return
+	}
+	// When mTLS peer CN is verified, enforce CN pin & tenant OU pin so a host cannot mint a cert for another host or tenant.
+	certPEM, serial, notAfter, err := ca.SignAgentCSRForTenant([]byte(req.CSRPEM), peerCN, tenantID, 0)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -127,11 +155,11 @@ func (s *Server) handleAgentCertRotate(w http.ResponseWriter, r *http.Request) {
 		SourceIP: requestSourceIP(r),
 		Target:   actor,
 		Status:   "ok",
-		Details:  map[string]any{"serial": serial, "not_after": notAfter.Format(time.RFC3339)},
+		Details:  map[string]any{"serial": serial, "not_after": notAfter.Format(time.RFC3339), "tenant_id": tenantID},
 	})
 	writeJSON(w, http.StatusOK, AgentEnrollResponse{
 		ClientCertPEM: string(certPEM),
-		CACertPEM:     string(s.enrollCA.CertPEM),
+		CACertPEM:     string(ca.CertPEM),
 		CommonName:    actor,
 		Serial:        serial,
 		NotAfter:      notAfter.Format(time.RFC3339),
@@ -309,13 +337,17 @@ func (s *Server) handleSCIMPatchUser(w http.ResponseWriter, r *http.Request) {
 	for _, op := range patch.Operations {
 		p := strings.ToLower(strings.TrimSpace(op.Path))
 		if p == "active" {
-			if b, ok := op.Value.(bool); ok {
+			if b, ok := parseSCIMBool(op.Value); ok {
 				updated, err = s.store.SetSCIMUserActive(r.Context(), id, b)
 			}
 		} else if p == "" {
 			if m, ok := op.Value.(map[string]any); ok {
-				if b, ok := m["active"].(bool); ok {
-					updated, err = s.store.SetSCIMUserActive(r.Context(), id, b)
+				for k, v := range m {
+					if strings.EqualFold(k, "active") {
+						if b, ok := parseSCIMBool(v); ok {
+							updated, err = s.store.SetSCIMUserActive(r.Context(), id, b)
+						}
+					}
 				}
 			}
 		}
@@ -336,6 +368,21 @@ func (s *Server) handleSCIMPatchUser(w http.ResponseWriter, r *http.Request) {
 		Target: updated.UserName, Status: "ok", Details: map[string]any{"active": updated.Active},
 	})
 	writeSCIMJSON(w, http.StatusOK, updated)
+}
+
+func parseSCIMBool(v any) (bool, bool) {
+	switch x := v.(type) {
+	case bool:
+		return x, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(x)) {
+		case "true":
+			return true, true
+		case "false":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func (s *Server) handleSCIMDeleteUser(w http.ResponseWriter, r *http.Request) {

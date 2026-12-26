@@ -93,13 +93,14 @@ func (s *Store) RecordDailyMetrics(ctx context.Context) error {
 		avgScore = sum / len(sc)
 	}
 	today := time.Now().UTC().Format("2006-01-02")
+	tenantID := TenantFromContext(ctx)
 	_, err = s.exec(ctx, `
 		INSERT INTO daily_metrics (
-			metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
+			tenant_id, metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
 			shadow_processes, unique_cves, kev_count, exploitable_cves, expired_certs,
 			expiring_certs, high_risk_licenses, avg_hygiene_score
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(metric_date) DO UPDATE SET
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, metric_date) DO UPDATE SET
 			total_apps=excluded.total_apps,
 			total_hosts=excluded.total_hosts,
 			total_processes=excluded.total_processes,
@@ -113,7 +114,7 @@ func (s *Store) RecordDailyMetrics(ctx context.Context) error {
 			expiring_certs=excluded.expiring_certs,
 			high_risk_licenses=excluded.high_risk_licenses,
 			avg_hygiene_score=excluded.avg_hygiene_score
-	`, today, ov.TotalApps, ov.TotalHosts, ov.TotalProcesses, ov.EOLProcesses, ov.EOLHosts,
+	`, tenantID, today, ov.TotalApps, ov.TotalHosts, ov.TotalProcesses, ov.EOLProcesses, ov.EOLHosts,
 		ov.ShadowProcesses, ov.UniqueCVEs, ov.KEVCount, ov.ExploitableCVEs,
 		ov.ExpiredCerts, ov.ExpiringCerts, ov.HighRiskLicenses, avgScore)
 	return err
@@ -135,15 +136,17 @@ func (s *Store) GetScorecards(ctx context.Context) (*ScorecardsResponse, error) 
 	}
 
 	// Load historical trends (latest 30 days ascending)
+	tenantID := TenantFromContext(ctx)
 	trends := []DailyMetricPoint{}
 	if rows, err := s.query(ctx, `
 		SELECT metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
 		       shadow_processes, unique_cves, kev_count, exploitable_cves, expired_certs,
 		       expiring_certs, high_risk_licenses, avg_hygiene_score
 		FROM daily_metrics
+		WHERE tenant_id = ?
 		ORDER BY metric_date DESC
 		LIMIT 30
-	`); err == nil {
+	`, tenantID); err == nil {
 		for rows.Next() {
 			var p DailyMetricPoint
 			if rows.Scan(
@@ -293,8 +296,14 @@ func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, err
 	}
 
 	for _, v := range vulns {
+		if v.IsSuppressed {
+			continue
+		}
 		isExploit := v.IsKEV || v.EPSSScore >= 0.1
 		for _, br := range v.BlastRadius {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
+			}
 			acc, ok := byTeam[appToTeam[br.AppID]]
 			if !ok {
 				continue
@@ -345,13 +354,14 @@ func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, err
 }
 
 func (s *Store) countHighRiskLicensesByApp(ctx context.Context) map[string]int {
+	tenantID := TenantFromContext(ctx)
 	out := map[string]int{}
 	if rows, err := s.query(ctx, `
 		SELECT app_id, COUNT(DISTINCT name || '|' || license_id)
 		FROM components
-		WHERE license_risk = 'high'
+		WHERE tenant_id = ? AND license_risk = 'high'
 		GROUP BY app_id
-	`); err == nil {
+	`, tenantID); err == nil {
 		for rows.Next() {
 			var aid string
 			var cnt int
@@ -404,7 +414,11 @@ func (s *Store) RenderBackstageCatalogYAML(ctx context.Context, appID string) (s
 		b.WriteString("  tags:\n")
 		seen := map[string]bool{}
 		for _, rt := range a.Runtimes {
-			tag := strings.ToLower(strings.Fields(rt)[0])
+			fields := strings.Fields(rt)
+			if len(fields) == 0 {
+				continue
+			}
+			tag := strings.ToLower(fields[0])
 			if tag != "" && !seen[tag] {
 				seen[tag] = true
 				fmt.Fprintf(&b, "    - %s\n", yamlSafe(tag))
