@@ -2,8 +2,11 @@ bin/
 *.db
 *.db-wal
 *.db-shm
+coverage.out
+*.coverprofile
 web/node_modules/
 web/dist/
+web/coverage/
 *.tsbuildinfo
 .DS_Store
 .archify/

@@ -112,6 +112,21 @@ func mcpToolCatalog() []mcpToolDef {
 			Description: "Get engineering team hygiene scores (0-100, Grade A-F), 30-day burn-down history, and DX / Backstage metrics.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
+		{
+			Name:        "karon_get_cbom_summary",
+			Description: "Get CycloneDX 1.6 Cryptography Bill of Materials (CBOM) summary: post-quantum readiness score (0-100), weak classical crypto count, algorithm breakdown, crypto libraries, and top priority PQC migrations.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "karon_get_ai_radar",
+			Description: "Get Shadow AI, SaaS LLM SDK, live MCP Server security posture, ML-BOM models, and Tier-1 datastore-to-external-AI exfiltration paths (sanitized — zero IPs or secrets).",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "karon_list_campaigns",
+			Description: "List active and completed closed-loop remediation campaigns, elimination progress percentages, linked PRs, and stale-deploy targets (merged in Git but not yet deployed to production).",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
 	}
 }
 
@@ -440,6 +455,63 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		}
 		sc = FilterScorecardsForAccess(sc, acc)
 		return marshalCleanJSON(sc), false
+
+	case "karon_get_cbom_summary":
+		rep, err := s.store.GetCBOMReport(ctx, acc)
+		if err != nil {
+			return "cbom error: " + err.Error(), true
+		}
+		topMigrations := rep.PriorityMigrations
+		if len(topMigrations) > 15 {
+			topMigrations = topMigrations[:15]
+		}
+		return marshalCleanJSON(map[string]any{
+			"spec_version":        rep.SpecVersion,
+			"generated_at":        rep.GeneratedAt,
+			"summary":             rep.Summary,
+			"algorithms":          rep.Algorithms,
+			"priority_migrations": topMigrations,
+			"crypto_libraries":    len(rep.CryptoLibraries),
+		}), false
+
+	case "karon_get_ai_radar":
+		rep, err := s.store.GetAIRadar(ctx, acc)
+		if err != nil {
+			return "ai radar error: " + err.Error(), true
+		}
+		// Strip raw target IPs from external egress before returning to AI coding agent context
+		egress := make([]map[string]any, 0, len(rep.ExternalLLMEgress))
+		for _, e := range rep.ExternalLLMEgress {
+			egress = append(egress, map[string]any{
+				"source_app_id":   e.SourceAppID,
+				"source_app_name": e.SourceAppName,
+				"environment":     e.Environment,
+				"team":            e.Team,
+				"provider":        e.Provider,
+				"target_host":     e.TargetHost,
+				"target_port":     e.TargetPort,
+				"protocol":        e.Protocol,
+			})
+		}
+		return marshalCleanJSON(map[string]any{
+			"generated_at":        rep.GeneratedAt,
+			"summary":             rep.Summary,
+			"local_models":        rep.LocalModels,
+			"saas_llm_workloads":  rep.SaaSLLMWorkloads,
+			"mcp_servers":         rep.MCPServers,
+			"external_llm_egress": egress,
+			"ai_data_flow_paths":  rep.AIDataFlowPaths,
+		}), false
+
+	case "karon_list_campaigns":
+		camps, err := s.store.ListCampaigns(ctx, acc)
+		if err != nil {
+			return "campaigns error: " + err.Error(), true
+		}
+		return marshalCleanJSON(map[string]any{
+			"total_campaigns": len(camps),
+			"campaigns":       camps,
+		}), false
 
 	default:
 		return "unknown MCP tool: " + name, true

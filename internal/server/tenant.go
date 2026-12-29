@@ -44,6 +44,9 @@ var TenantScopedTables = []string{
 	"scim_users",
 	"scim_groups",
 	"scim_group_members",
+	"intel_bundle_imports",
+	"remediation_campaigns",
+	"campaign_targets",
 }
 
 // TenantUsageSummary reports live billable/quota resource counts for a single tenant workspace.
@@ -153,12 +156,20 @@ func (s *Store) HostExistsForTenant(ctx context.Context, hostID string) (bool, e
 func (s *Store) GetTenantUsage(ctx context.Context) (*TenantUsageSummary, error) {
 	tid := TenantFromContext(ctx)
 	u := &TenantUsageSummary{TenantID: tid}
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM hosts WHERE tenant_id = ?`, tid).Scan(&u.TotalHosts)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM apps WHERE tenant_id = ?`, tid).Scan(&u.TotalApps)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM processes WHERE tenant_id = ?`, tid).Scan(&u.TotalProcesses)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ?`, tid).Scan(&u.TotalComponents)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM agents WHERE tenant_id = ?`, tid).Scan(&u.TotalAgents)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM snapshots WHERE tenant_id = ?`, tid).Scan(&u.TotalSnapshots)
+	err := s.queryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM hosts WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM apps WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM processes WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM components WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM agents WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM snapshots WHERE tenant_id = ?)
+	`, tid, tid, tid, tid, tid, tid).Scan(
+		&u.TotalHosts, &u.TotalApps, &u.TotalProcesses, &u.TotalComponents, &u.TotalAgents, &u.TotalSnapshots,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("tenant usage query: %w", err)
+	}
 	return u, nil
 }
 
@@ -180,8 +191,8 @@ func (s *Store) GetTenantMeteringSnapshot(ctx context.Context, ephemeralPodCutof
 
 	for rows.Next() {
 		var platform, lastSeenRaw string
-		if rows.Scan(&platform, &lastSeenRaw) != nil {
-			continue
+		if err := rows.Scan(&platform, &lastSeenRaw); err != nil {
+			return nil, fmt.Errorf("scan tenant host metering row: %w", err)
 		}
 		p := strings.ToLower(strings.TrimSpace(platform))
 		switch p {
@@ -199,9 +210,17 @@ func (s *Store) GetTenantMeteringSnapshot(ctx context.Context, ephemeralPodCutof
 			snap.ActiveHosts++
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	snap.TotalBillableUnits = snap.ActiveHosts + snap.ServerlessWorkloads + snap.ManagedPaaSTargets
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM apps WHERE tenant_id = ?`, tid).Scan(&snap.TotalApps)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ?`, tid).Scan(&snap.TotalComponents)
+	if err := s.queryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM apps WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM components WHERE tenant_id = ?)
+	`, tid, tid).Scan(&snap.TotalApps, &snap.TotalComponents); err != nil {
+		return nil, fmt.Errorf("count tenant apps/components: %w", err)
+	}
 	return snap, nil
 }
 
@@ -307,7 +326,9 @@ func (s *Store) PruneStaleDataForTenant(ctx context.Context, tenantID string, ho
 				evRetention = 7 * 24 * time.Hour
 			}
 			evCutoff := now.Add(-evRetention).Format(time.RFC3339)
-			_, _ = s.txExec(ctx, tx, `DELETE FROM change_events WHERE tenant_id = ? AND occurred_at < ?`, tid, evCutoff)
+			if _, err := s.txExec(ctx, tx, `DELETE FROM change_events WHERE tenant_id = ? AND occurred_at < ?`, tid, evCutoff); err != nil {
+				return err
+			}
 		}
 		if res.PrunedHosts > 0 {
 			r, err := s.txExec(ctx, tx, `
@@ -354,10 +375,16 @@ type SharedIntelCacheSummary struct {
 // GetSharedIntelCacheSummary inspects the global shared intelligence cache tables.
 func (s *Store) GetSharedIntelCacheSummary(ctx context.Context) (*SharedIntelCacheSummary, error) {
 	out := &SharedIntelCacheSummary{}
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM vulnerabilities`).Scan(&out.CachedVulnerabilities)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM component_vulnerabilities`).Scan(&out.CachedPURLLinks)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM vulnerabilities WHERE is_kev = 1`).Scan(&out.CachedKEVCount)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM vulnerabilities WHERE epss_score > 0`).Scan(&out.CachedEPSSCount)
+	err := s.queryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM vulnerabilities),
+			(SELECT COUNT(*) FROM component_vulnerabilities),
+			(SELECT COUNT(*) FROM vulnerabilities WHERE is_kev = 1),
+			(SELECT COUNT(*) FROM vulnerabilities WHERE epss_score > 0)
+	`).Scan(&out.CachedVulnerabilities, &out.CachedPURLLinks, &out.CachedKEVCount, &out.CachedEPSSCount)
+	if err != nil {
+		return nil, fmt.Errorf("shared intel cache summary query: %w", err)
+	}
 	return out, nil
 }
 
@@ -412,9 +439,15 @@ func (s *Store) ListTenants(ctx context.Context) ([]string, error) {
 	var out []string
 	for rows.Next() {
 		var tid string
-		if rows.Scan(&tid) == nil && tid != "" {
+		if err := rows.Scan(&tid); err != nil {
+			return nil, err
+		}
+		if tid != "" {
 			out = append(out, tid)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	if len(out) == 0 {
 		return []string{DefaultTenantID}, nil

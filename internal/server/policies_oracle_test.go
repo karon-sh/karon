@@ -45,6 +45,7 @@ Laws:
 */
 
 func TestOraclePolicies_ContainerImageSpec(t *testing.T) {
+	t.Parallel()
 	validHex32 := "0123456789abcdef0123456789ABCDEF"
 	validHex64 := "0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789ABCDEF"
 	shortHex31 := "0123456789abcdef0123456789abcde"
@@ -116,6 +117,7 @@ func TestOraclePolicies_ContainerImageSpec(t *testing.T) {
 }
 
 func TestOraclePolicies_CandidateSnapshotAndThresholds(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)

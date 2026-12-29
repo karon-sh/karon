@@ -21,6 +21,7 @@ import (
 // 3. Same-origin requests with explicit default ports (:443 on https, :80 on http) succeed.
 // 4. Spoofed Origins/Referers with userinfo (https://evil@host), paths, or non-http schemes fail.
 func TestCSRFOracle_OriginFetchMetadataAndNormalization(t *testing.T) {
+	t.Parallel()
 	methods := []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 
 	// Property 1: Explicitly configured corsOrigin allows matching Origin even with Sec-Fetch-Site cross-site/same-site.
@@ -188,6 +189,7 @@ func TestCSRFOracle_OriginFetchMetadataAndNormalization(t *testing.T) {
 // 2. For integer burst >= 1 with rate == 0, an IP gets AT MOST floor(burst) permits and then denies.
 // 3. Bucket map size stays bounded by maxTrackedRateLimitIPs even under IP flooding.
 func TestRateLimiterOracle_BurstAndBounds(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		burst := rapid.IntRange(-2, 10).Draw(rt, "burst")
 		calls := rapid.IntRange(1, 15).Draw(rt, "calls")
@@ -250,6 +252,7 @@ func TestRateLimiterOracle_BurstAndBounds(t *testing.T) {
 // 3. nil OverviewResponse never panics; framework names with whitespace/uppercase normalize cleanly.
 // 4. ScorePercent, Passed/Warn/Failed/TotalControls, and SHA256Digest satisfy exact invariants.
 func TestComplianceOracle_VEXSuppressionAndDeterminism(t *testing.T) {
+	t.Parallel()
 	// Direct nil OverviewResponse must not panic.
 	repNil := evaluateComplianceFromData("  PCI-DSS ", nil, nil, nil, nil, nil)
 	if repNil.Framework != "pci-dss" || repNil.TotalControls != 6 {

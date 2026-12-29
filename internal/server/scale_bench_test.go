@@ -126,15 +126,21 @@ func TestEnterpriseScale500HostsLatencyBudget(t *testing.T) {
 		{"GetScorecards", func() error { _, err := store.GetScorecards(ctx); return err }},
 		{"GlobalSearch", func() error { _, err := store.GlobalSearch(ctx, "log4j"); return err }},
 	}
+	ceiling := 2 * time.Second
+	if raceDetectorEnabled {
+		// Race detector + coverage instrumentation adds ~5-10x overhead in pure-Go SQLite,
+		// especially during parallel multi-package CI runs on 2-vCPU runners.
+		ceiling = 6 * time.Second
+	}
 	for _, c := range checks {
 		start := time.Now()
 		if err := c.fn(); err != nil {
 			t.Fatalf("%s at 500-host scale failed: %v", c.name, err)
 		}
 		dur := time.Since(start)
-		t.Logf("[500-host scale] %s completed in %s", c.name, dur)
-		if dur > 2*time.Second {
-			t.Fatalf("%s exceeded 2s latency ceiling at 500 hosts: %s", c.name, dur)
+		t.Logf("[500-host scale] %s completed in %s (ceiling=%s)", c.name, dur, ceiling)
+		if dur > ceiling {
+			t.Fatalf("%s exceeded %s latency ceiling at 500 hosts: %s", c.name, ceiling, dur)
 		}
 	}
 }
@@ -177,6 +183,7 @@ func BenchmarkEnterprise2500HostsGlobalSearch(b *testing.B) {
 
 // TestEnterpriseScale10000HostsOptional validates 10,000-host enterprise fleet scale (used by nightly CI benchmarks).
 func TestEnterpriseScale10000HostsOptional(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("KARON_RUN_10K_SCALE") != "1" {
 		t.Skip("set KARON_RUN_10K_SCALE=1 to run the 10,000-host scale benchmark test")
 	}

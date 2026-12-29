@@ -183,13 +183,13 @@ assert(Array.isArray(certs), "expected array from /api/v1/certificates");
 assert(dora.framework === "dora" && dora.sha256_digest && dora.controls.length >= 4, "invalid DORA compliance pack");
 assert(scorecards.org_grade && Array.isArray(scorecards.teams) && scorecards.teams.length >= 1, "invalid /api/v1/scorecards response");
 assert(licenses.risk_counts && typeof licenses.total_components === "number", "invalid /api/v1/licenses response");
-assert(policies.total_rules === 8 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
+assert(policies.total_rules === 10 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
 assert(search.total_hits >= 1 && search.incident_brief_markdown.includes("lodash"), "invalid /api/v1/search?q=lodash response");
 assert(backstage.includes("apiVersion: backstage.io/v1alpha1") && backstage.includes("name: demo-node-api"), "invalid Backstage YAML export");
 assert(renovate["$schema"] && Array.isArray(renovate.packageRules), "invalid renovate.json export");
 assert(aiPrompts.claude_code_prompt && aiPrompts.copilot_prompt && aiPrompts.renovate_json, "invalid ai-prompts export");
 assert(orgPreset["$schema"] && Array.isArray(orgPreset.packageRules), "invalid org renovate-preset.json export");
-assert(mcpTools.result && Array.isArray(mcpTools.result.tools) && mcpTools.result.tools.length === 7, "invalid MCP tools/list response");
+assert(mcpTools.result && Array.isArray(mcpTools.result.tools) && mcpTools.result.tools.length === 10, "invalid MCP tools/list response");
 assert(auditJsonl.includes("snapshot.ingested") && auditJsonl.includes("entry_hash"), "invalid SHA-256 SIEM audit JSONL export");
 assert(Array.isArray(topology.nodes) && Array.isArray(topology.attack_paths), "invalid /api/v1/topology response");
 assert(typeof posture.total_findings === "number", "invalid /api/v1/posture response");
@@ -228,9 +228,9 @@ if (hasPython) {
   assert(pyCompNames.has("cryptography@41.0.4"), "cryptography@41.0.4 missing from demo-python-svc SBOM components");
 }
 
-assert(sbom.bomFormat === "CycloneDX" && sbom.specVersion === "1.5", "invalid CycloneDX SBOM export");
+assert(sbom.bomFormat === "CycloneDX" && sbom.specVersion === "1.6", "invalid CycloneDX SBOM export");
 
-console.log("PASS: Verified live discovery of Node.js (" + nodeProc.runtime_version + "), Go (" + goProc.runtime_version + ")" + (hasPython ? ", Python" : "") + ", served folders, SBOM libraries, CycloneDX 1.5 export, and Web UI!");
+console.log("PASS: Verified live discovery of Node.js (" + nodeProc.runtime_version + "), Go (" + goProc.runtime_version + ")" + (hasPython ? ", Python" : "") + ", served folders, SBOM libraries, CycloneDX 1.6 export, and Web UI!");
 ' "$TMP_DIR" "$HAS_PYTHON"
 
 if [ "$KEEP_RUNNING" = true ]; then

@@ -44,6 +44,12 @@ export interface OverviewResponse {
   high_risk_licenses?: number;
   posture_findings?: number;
   active_vex_count?: number;
+  quantum_vulnerable_assets?: number;
+  weak_crypto_assets?: number;
+  ai_apps_count?: number;
+  mcp_servers_count?: number;
+  active_campaigns?: number;
+  stale_deploy_targets?: number;
   severity_counts: Record<string, number>;
   runtime_breakdown: CountItem[];
   os_breakdown: CountItem[];
@@ -215,6 +221,7 @@ export interface TLSCertView {
   app_id: string;
   app_name: string;
   environment: string;
+  team?: string;
   host_id: string;
   hostname: string;
   port: number;
@@ -231,6 +238,11 @@ export interface TLSCertView {
   status: string;
   process_name: string;
   served_dir: string;
+  public_key_algo?: string;
+  key_size_bits?: number;
+  tls_version?: string;
+  cipher_suite?: string;
+  quantum_status?: 'quantum_safe' | 'quantum_vulnerable' | 'weak_classic' | string;
   last_seen_at: string;
 }
 
@@ -260,6 +272,7 @@ export interface ComplianceControl {
 export interface ComplianceReport {
   framework: string;
   title: string;
+  source?: 'builtin' | 'custom' | string;
   generated_at: string;
   score_percent: number;
   passed_controls: number;
@@ -269,6 +282,19 @@ export interface ComplianceReport {
   sha256_digest: string;
   controls: ComplianceControl[];
   markdown_report: string;
+}
+
+export interface ComplianceFrameworkInfo {
+  id: string;
+  title: string;
+  source: 'builtin' | 'custom' | string;
+  description: string;
+  control_count: number;
+}
+
+export interface ComplianceFrameworksResponse {
+  frameworks: ComplianceFrameworkInfo[];
+  starter_yaml?: string;
 }
 
 export interface AuthStatus {
@@ -295,6 +321,7 @@ export interface AuthStatus {
 
 export interface SyncStatus {
   syncing: boolean;
+  offline_mode?: boolean;
   grype_available: boolean;
   osv_enabled: boolean;
   last_sync_at?: string;
@@ -423,6 +450,28 @@ export interface ScorecardsResponse {
   dx_catalog_preview: DXCatalogEntity[];
 }
 
+export interface PolicyMatch {
+  environment?: string;
+  criticality?: string;
+  business_unit?: string;
+  team?: string;
+  platform?: string;
+  runtime?: string;
+  runtime_version_lt?: string;
+  component_match?: string;
+  license_in?: string[];
+  exposure_in?: string[];
+  posture_check_in?: string[];
+  max_tls_days?: number;
+  weak_crypto?: boolean;
+  quantum_vulnerable?: boolean;
+  ai_sdk_detected?: boolean;
+  mcp_server_detected?: boolean;
+  min_cvss?: number;
+  require_loaded?: boolean;
+  require_signed_image?: boolean;
+}
+
 export interface PolicyRule {
   id: string;
   name: string;
@@ -433,6 +482,21 @@ export interface PolicyRule {
   environment?: string;
   criticality?: string;
   description: string;
+  remediation?: string;
+  match?: PolicyMatch | null;
+}
+
+export interface PolicyPredicateField {
+  yaml_key: string;
+  type: string;
+  description: string;
+  example: string;
+}
+
+export interface PolicySchemaResponse {
+  supported_types: string[];
+  predicates: PolicyPredicateField[];
+  starter_yaml: string;
 }
 
 export interface PolicyViolation {
@@ -813,4 +877,308 @@ export interface RemediationImpactResponse {
   limit: number;
   summary: RemediationImpactSummary;
   top_fixes: RemediationImpactItem[];
+}
+
+export interface CBOMSummary {
+  total_crypto_assets: number;
+  quantum_safe_count: number;
+  quantum_vulnerable_count: number;
+  weak_classic_count: number;
+  expiring_certs_count: number;
+  weak_tls_count: number;
+  crypto_libraries_count: number;
+  quantum_readiness_score: number;
+}
+
+export interface CBOMAlgorithmBreakdown {
+  algorithm: string;
+  public_key_algo: string;
+  key_size_bits: number;
+  quantum_status: 'quantum_safe' | 'quantum_vulnerable' | 'weak_classic' | string;
+  count: number;
+}
+
+export interface CBOMCryptoLibrary {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  host_id: string;
+  hostname: string;
+  family: string;
+  name: string;
+  version: string;
+  purl?: string;
+  ecosystem?: string;
+  loaded_in_memory: boolean;
+  quantum_status: 'quantum_safe' | 'quantum_vulnerable' | 'weak_classic' | string;
+}
+
+export interface CBOMPriorityMigration {
+  priority: number;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | string;
+  asset_type: 'certificate' | 'library' | string;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  criticality: string;
+  exposure: string;
+  target: string;
+  current_crypto: string;
+  quantum_status: 'quantum_safe' | 'quantum_vulnerable' | 'weak_classic' | string;
+  reason: string;
+  recommendation: string;
+}
+
+export interface CBOMReport {
+  generated_at: string;
+  spec_version: string;
+  summary: CBOMSummary;
+  algorithms: CBOMAlgorithmBreakdown[];
+  certificates: TLSCertView[];
+  crypto_libraries: CBOMCryptoLibrary[];
+  priority_migrations: CBOMPriorityMigration[];
+}
+
+export interface AIRadarSummary {
+  total_ai_apps: number;
+  local_inference_servers: number;
+  saas_llm_sdk_apps: number;
+  live_mcp_servers: number;
+  exposed_mcp_servers: number;
+  ai_data_flow_risks: number;
+  ml_bom_models: number;
+  shadow_ai_findings: number;
+}
+
+export interface AILocalModelView {
+  kind: 'inference_server' | 'vector_db' | 'ml_bom_model' | string;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  host_id: string;
+  hostname: string;
+  platform?: string;
+  runtime?: string;
+  runtime_version?: string;
+  framework?: string;
+  model_name?: string;
+  model_format?: string;
+  exposure?: string;
+  user?: string;
+  listening_ports?: number[];
+  unsafe_format?: boolean;
+  risk_level: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | string;
+  detail?: string;
+}
+
+export interface AISDKRef {
+  name: string;
+  version: string;
+  ecosystem?: string;
+  provider: string;
+  purl?: string;
+  loaded_in_memory?: boolean;
+}
+
+export interface AISaaSLLMWorkload {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  criticality: string;
+  exposure: string;
+  primary_provider: string;
+  providers: string[];
+  sdks: AISDKRef[];
+  has_external_egress: boolean;
+  connected_datastores?: string[];
+  is_shadow: boolean;
+}
+
+export interface AIMCPServerView {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  host_id?: string;
+  hostname?: string;
+  detection_source: 'live_process' | 'sbom_sdk' | 'both' | string;
+  process_name?: string;
+  runtime?: string;
+  framework?: string;
+  user?: string;
+  exposure: string;
+  listening_ports?: number[];
+  sdk_packages?: string[];
+  hardening_status: 'CRITICAL' | 'HIGH' | 'HARDENED' | string;
+  issues?: string[];
+}
+
+export interface AIExternalEgressView {
+  source_app_id: string;
+  source_app_name: string;
+  environment: string;
+  team: string;
+  source_host_id: string;
+  source_hostname: string;
+  provider: string;
+  target_host: string;
+  target_ip?: string;
+  target_port: number;
+  protocol: string;
+}
+
+export interface AIDataFlowRisk {
+  id: string;
+  severity: 'CRITICAL' | 'HIGH' | string;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  criticality: string;
+  datastores: string[];
+  ai_providers: string[];
+  egress_hosts?: string[];
+  path_summary: string;
+  reason: string;
+}
+
+export interface AIRadarReport {
+  generated_at: string;
+  summary: AIRadarSummary;
+  local_models: AILocalModelView[];
+  saas_llm_workloads: AISaaSLLMWorkload[];
+  mcp_servers: AIMCPServerView[];
+  external_llm_egress: AIExternalEgressView[];
+  ai_data_flow_paths: AIDataFlowRisk[];
+}
+
+export interface IntelBundleCounts {
+  osv_advisories: number;
+  kev_entries: number;
+  epss_scores: number;
+  eol_products: number;
+}
+
+export interface IntelBundleImportRecord {
+  id: number;
+  imported_at: string;
+  created_at: string;
+  source_version: string;
+  payload_sha256: string;
+  signature_verified: boolean;
+  counts: IntelBundleCounts;
+  actor: string;
+}
+
+export interface IntelBundleStatusResponse {
+  offline_mode: boolean;
+  verify_key_configured: boolean;
+  signing_key_configured: boolean;
+  latest_import?: IntelBundleImportRecord | null;
+  import_history: IntelBundleImportRecord[];
+  intel_counts: IntelBundleCounts;
+}
+
+export type IntelBundleImportResponse = IntelBundleImportRecord;
+
+export type CampaignTargetType = 'cve' | 'package' | 'eol_runtime' | 'tls_crypto' | 'ai_posture' | string;
+export type CampaignTargetState =
+  | 'detected'
+  | 'assigned'
+  | 'pr_opened'
+  | 'pr_merged'
+  | 'stale_deploy'
+  | 'verified_eliminated'
+  | string;
+
+export interface CampaignTarget {
+  id: number;
+  campaign_id: string;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  owner: string;
+  git_repo?: string;
+  current_version?: string;
+  target_version?: string;
+  state: CampaignTargetState;
+  pr_url?: string;
+  pr_number?: number;
+  ticket_key?: string;
+  detected_at: string;
+  pr_merged_at?: string;
+  verified_at?: string;
+  last_seen_in_prod_at?: string;
+  notes?: string;
+}
+
+export interface RemediationCampaign {
+  id: string;
+  title: string;
+  description: string;
+  target_type: CampaignTargetType;
+  target_query: string;
+  fixed_version?: string;
+  status: 'active' | 'completed' | 'archived' | string;
+  due_date?: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  total_targets: number;
+  verified_count: number;
+  stale_deploy_count: number;
+  pr_opened_count: number;
+  progress_percent: number;
+  targets: CampaignTarget[];
+}
+
+export type CampaignsListResponse = RemediationCampaign[];
+
+export interface CampaignCreateRequest {
+  title: string;
+  description?: string;
+  target_type: CampaignTargetType;
+  target_query: string;
+  fixed_version?: string;
+  due_date?: string;
+}
+
+export interface CampaignPatchRequest {
+  title?: string;
+  description?: string;
+  status?: string;
+  due_date?: string;
+  fixed_version?: string;
+  target_id?: number;
+  app_id?: string;
+  state?: CampaignTargetState;
+  pr_url?: string;
+  pr_number?: number;
+  ticket_key?: string;
+  notes?: string;
+}
+
+export interface VerifyCampaignResult {
+  campaign: RemediationCampaign;
+  verified_now: number;
+  stale_deploy_flagged_now: number;
+  reopened_now: number;
+  git_prs_checked: number;
+}
+
+export interface CampaignPRResponse {
+  provider: 'github' | 'gitlab' | 'generic' | string;
+  mode: 'live' | 'preview' | string;
+  repo_url: string;
+  pr_url?: string;
+  pr_number?: number;
+  title: string;
+  body: string;
+  branch: string;
+  note: string;
 }

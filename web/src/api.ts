@@ -1,11 +1,18 @@
 import type {
   AIFixKit,
+  AIRadarReport,
   AgentFleetSummary,
   AppDetailResponse,
   AppSummary,
   AuditLogResponse,
   AuthStatus,
+  CBOMReport,
+  CampaignCreateRequest,
+  CampaignPRResponse,
+  CampaignPatchRequest,
+  CampaignsListResponse,
   ChangeEvent,
+  ComplianceFrameworksResponse,
   ComplianceReport,
   ComponentView,
   DXSyncResponse,
@@ -13,15 +20,19 @@ import type {
   FederationEnclavesResponse,
   GlobalSearchResponse,
   HostSummary,
+  IntelBundleImportResponse,
+  IntelBundleStatusResponse,
   JiraPreviewResponse,
   LicenseSummaryResponse,
   MCPResponse,
   OverviewResponse,
   PagerDutyPreviewResponse,
   PolicyEvaluationReport,
+  PolicySchemaResponse,
   PostureSummaryResponse,
   ProcessView,
   RemediationBrief,
+  RemediationCampaign,
   RemediationImpactResponse,
   RuntimeMatrixRow,
   SBOMDiffResponse,
@@ -33,6 +44,7 @@ import type {
   TeamsCardResponse,
   TLSCertView,
   VEXStatement,
+  VerifyCampaignResult,
   VulnerabilitySummary,
 } from './types';
 
@@ -55,6 +67,19 @@ function authHeaders(extra?: Record<string, string>): HeadersInit | undefined {
   return h;
 }
 
+/**
+ * Encodes a single URL path segment safely against WHATWG URL / browser dot-segment
+ * normalization. Per the WHATWG URL Standard (§4.3), both "."/".." and their
+ * single-percent-encoded forms ("%2E"/"%2E%2E") are collapsed as dot-segments by
+ * browsers, `fetch()`, and `new URL()`, so exact "." and ".." segments are
+ * double-encoded to prevent path traversal/collapse.
+ */
+export function encodePathSegment(value: string): string {
+  if (value === '.') return '%252E';
+  if (value === '..') return '%252E%252E';
+  return encodeURIComponent(value);
+}
+
 function withDemoRoleParam(url: string): string {
   if (!activeDemoRole) return url;
   const sep = url.includes('?') ? '&' : '?';
@@ -70,7 +95,7 @@ async function getJSON<T>(url: string): Promise<T> {
   return res.json();
 }
 
-async function sendJSON<T>(url: string, method: 'POST' | 'DELETE', body?: unknown): Promise<T> {
+async function sendJSON<T>(url: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
   const headers = authHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : undefined);
   const res = await fetch(url, {
     method,
@@ -105,10 +130,10 @@ export const api = {
   },
 
   getAppDetail: (id: string) =>
-    getJSON<AppDetailResponse>(`/api/v1/apps/${encodeURIComponent(id)}`),
+    getJSON<AppDetailResponse>(`/api/v1/apps/${encodePathSegment(id)}`),
 
   getAppRemediation: (id: string) =>
-    getJSON<RemediationBrief>(`/api/v1/apps/${encodeURIComponent(id)}/remediation`),
+    getJSON<RemediationBrief>(`/api/v1/apps/${encodePathSegment(id)}/remediation`),
 
   getAuthMe: () => getJSON<AuthStatus>('/api/v1/auth/me'),
 
@@ -131,20 +156,79 @@ export const api = {
   getCompliance: (framework = 'dora') =>
     getJSON<ComplianceReport>(`/api/v1/compliance?framework=${encodeURIComponent(framework)}`),
 
+  listComplianceFrameworks: () =>
+    getJSON<ComplianceFrameworksResponse>('/api/v1/compliance/frameworks'),
+
+  getCBOM: () => getJSON<CBOMReport>('/api/v1/cbom'),
+
+  getCBOMExportUrl: () => withDemoRoleParam('/api/v1/cbom/export'),
+
+  getAIRadar: () => getJSON<AIRadarReport>('/api/v1/ai-radar'),
+
+  getIntelBundleStatus: () =>
+    getJSON<IntelBundleStatusResponse>('/api/v1/admin/intel-bundle/status'),
+
+  getIntelBundleExportUrl: () => withDemoRoleParam('/api/v1/admin/intel-bundle/export'),
+
+  importIntelBundle: async (file: File): Promise<IntelBundleImportResponse> => {
+    const form = new FormData();
+    form.append('bundle', file);
+    const headers = authHeaders();
+    const res = headers
+      ? await fetch('/api/v1/admin/intel-bundle/import', { method: 'POST', headers, body: form })
+      : await fetch('/api/v1/admin/intel-bundle/import', { method: 'POST', body: form });
+    if (!res.ok) {
+      let msg = `Import failed (${res.status})`;
+      try {
+        const body = await res.json();
+        if (body?.error) msg = body.error;
+      } catch {
+        // keep status fallback
+      }
+      throw new Error(msg);
+    }
+    return res.json();
+  },
+
+  listCampaigns: () => getJSON<CampaignsListResponse>('/api/v1/campaigns'),
+
+  createCampaign: (req: CampaignCreateRequest) =>
+    sendJSON<RemediationCampaign>('/api/v1/campaigns', 'POST', req),
+
+  getCampaign: (id: string) =>
+    getJSON<RemediationCampaign>(`/api/v1/campaigns/${encodePathSegment(id)}`),
+
+  patchCampaign: (id: string, req: CampaignPatchRequest) =>
+    sendJSON<RemediationCampaign>(`/api/v1/campaigns/${encodePathSegment(id)}`, 'PATCH', req),
+
+  deleteCampaign: (id: string) =>
+    sendJSON<{ status: string }>(`/api/v1/campaigns/${encodePathSegment(id)}`, 'DELETE'),
+
+  verifyCampaign: (id: string) =>
+    sendJSON<VerifyCampaignResult>(`/api/v1/campaigns/${encodePathSegment(id)}/verify`, 'POST'),
+
+  openCampaignTargetPR: (campaignId: string, targetId: number, dryRun = false) =>
+    sendJSON<CampaignPRResponse>(
+      `/api/v1/campaigns/${encodePathSegment(campaignId)}/targets/${encodePathSegment(String(targetId))}/pr${
+        dryRun ? '?dry_run=1' : ''
+      }`,
+      'POST'
+    ),
+
   getAppSBOMUrl: (id: string) =>
-    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/sbom`),
+    withDemoRoleParam(`/api/v1/apps/${encodePathSegment(id)}/sbom`),
 
   getBackstageUrl: (id: string) =>
-    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/backstage`),
+    withDemoRoleParam(`/api/v1/apps/${encodePathSegment(id)}/backstage`),
 
   getAppRenovateUrl: (id: string, download = true) =>
-    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/renovate${download ? '?download=1' : ''}`),
+    withDemoRoleParam(`/api/v1/apps/${encodePathSegment(id)}/renovate${download ? '?download=1' : ''}`),
 
   getAppAIPrompts: (id: string) =>
-    getJSON<AIFixKit>(`/api/v1/apps/${encodeURIComponent(id)}/ai-prompts`),
+    getJSON<AIFixKit>(`/api/v1/apps/${encodePathSegment(id)}/ai-prompts`),
 
   getAppSBOMDiff: (id: string) =>
-    getJSON<SBOMDiffResponse>(`/api/v1/apps/${encodeURIComponent(id)}/sbom-diff`),
+    getJSON<SBOMDiffResponse>(`/api/v1/apps/${encodePathSegment(id)}/sbom-diff`),
 
   getRemediationImpact: (limit = 5) =>
     getJSON<RemediationImpactResponse>(`/api/v1/remediation/impact?limit=${limit}`),
@@ -184,6 +268,8 @@ export const api = {
     const qs = sp.toString();
     return getJSON<PolicyEvaluationReport>(`/api/v1/policies/evaluate${qs ? '?' + qs : ''}`);
   },
+
+  getPolicySchema: () => getJSON<PolicySchemaResponse>('/api/v1/policies/schema'),
 
   getTopology: () => getJSON<ServiceTopologyResponse>('/api/v1/topology'),
 

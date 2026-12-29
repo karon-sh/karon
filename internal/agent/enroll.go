@@ -73,11 +73,14 @@ func EnrollAgent(ctx context.Context, serverURL, token, hostname, enrollDir stri
 	if err != nil {
 		return nil, err
 	}
-	payload, _ := json.Marshal(map[string]string{
+	payload, err := json.Marshal(map[string]string{
 		"token":    strings.TrimSpace(token),
 		"hostname": strings.TrimSpace(hostname),
 		"csr_pem":  string(csrPEM),
 	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal enroll payload: %w", err)
+	}
 	endpoint := strings.TrimRight(strings.TrimSpace(serverURL), "/") + "/api/v1/enrollment/enroll"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -92,7 +95,10 @@ func EnrollAgent(ctx context.Context, serverURL, token, hostname, enrollDir stri
 		return nil, fmt.Errorf("enroll POST: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read enroll response: %w", err)
+	}
 	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("enrollment failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -160,9 +166,12 @@ func RotateAgentCertIfNeeded(ctx context.Context, client *Client, enrollDir stri
 	if err != nil {
 		return false, err
 	}
-	payload, _ := json.Marshal(map[string]string{
+	payload, err := json.Marshal(map[string]string{
 		"csr_pem": string(csrPEM),
 	})
+	if err != nil {
+		return false, fmt.Errorf("marshal rotate payload: %w", err)
+	}
 	endpoint := strings.TrimRight(client.serverURL, "/") + "/api/v1/enrollment/rotate"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -177,7 +186,10 @@ func RotateAgentCertIfNeeded(ctx context.Context, client *Client, enrollDir stri
 		return false, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return false, fmt.Errorf("read rotate response: %w", err)
+	}
 	if resp.StatusCode >= 300 {
 		return false, fmt.Errorf("cert rotation failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -196,6 +208,12 @@ func RotateAgentCertIfNeeded(ctx context.Context, client *Client, enrollDir stri
 	if _, err := writeEnrolledPKI(enrollDir, keyPEM, []byte(out.ClientCertPEM), []byte(out.CACertPEM), out.CommonName, out.NotAfter, "", "", ""); err != nil {
 		return false, err
 	}
+	// Drop pooled idle keep-alive connections so subsequent requests immediately present the rotated mTLS keypair via GetClientCertificate.
+	if client.httpClient != nil {
+		if tr, ok := client.httpClient.Transport.(*http.Transport); ok && tr != nil {
+			tr.CloseIdleConnections()
+		}
+	}
 	return true, nil
 }
 
@@ -207,13 +225,35 @@ func writeEnrolledPKI(enrollDir string, keyPEM, certPEM, caPEM []byte, cn, notAf
 	certPath := filepath.Join(enrollDir, "client.crt")
 	caPath := filepath.Join(enrollDir, "ca.crt")
 
-	// Atomic write via temp files so hot-reloading TLS handshakes never observe partial PEM files.
+	// Atomic write via unique temp files + explicit chmod so hot-reloading TLS handshakes never observe partial PEM files or loose key perms.
 	writeAtomic := func(dst string, data []byte, perm os.FileMode) error {
-		tmp := dst + ".tmp"
-		if err := os.WriteFile(tmp, data, perm); err != nil {
+		tmpFile, err := os.CreateTemp(enrollDir, filepath.Base(dst)+".tmp-*")
+		if err != nil {
 			return err
 		}
-		return os.Rename(tmp, dst)
+		tmpName := tmpFile.Name()
+		cleanup := func() {
+			_ = os.Remove(tmpName)
+		}
+		if err := tmpFile.Chmod(perm); err != nil {
+			_ = tmpFile.Close()
+			cleanup()
+			return err
+		}
+		if _, err := tmpFile.Write(data); err != nil {
+			_ = tmpFile.Close()
+			cleanup()
+			return err
+		}
+		if err := tmpFile.Close(); err != nil {
+			cleanup()
+			return err
+		}
+		if err := os.Rename(tmpName, dst); err != nil {
+			cleanup()
+			return err
+		}
+		return nil
 	}
 	if err := writeAtomic(keyPath, keyPEM, 0o600); err != nil {
 		return nil, err
@@ -221,16 +261,18 @@ func writeEnrolledPKI(enrollDir string, keyPEM, certPEM, caPEM []byte, cn, notAf
 	if err := writeAtomic(certPath, certPEM, 0o644); err != nil {
 		return nil, err
 	}
+	writtenCAPath := ""
 	if len(bytes.TrimSpace(caPEM)) > 0 {
 		if err := writeAtomic(caPath, caPEM, 0o644); err != nil {
 			return nil, err
 		}
+		writtenCAPath = caPath
 	}
 	exp, _ := time.Parse(time.RFC3339, notAfterStr)
 	return &EnrollResult{
 		ClientCertPath: certPath,
 		ClientKeyPath:  keyPath,
-		CACertPath:     caPath,
+		CACertPath:     writtenCAPath,
 		CommonName:     cn,
 		NotAfter:       exp,
 		AppName:        appName,

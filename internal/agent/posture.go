@@ -289,8 +289,115 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 				})
 			}
 		}
+
+		// 15. Live MCP (Model Context Protocol) server exposed on non-loopback network/internet interface
+		if IsMCPProcess(p) {
+			mcpPort, mcpExp := findMostExposedAnyPort(p.ListeningPorts, p.ListeningBindings, p.Exposure)
+			if mcpPort > 0 && mcpExp != "" && mcpExp != "loopback" && mcpExp != "none" {
+				if p.Exposure == "internet" {
+					mcpExp = "internet"
+				}
+				sev := "HIGH"
+				if mcpExp == "internet" {
+					sev = "CRITICAL"
+				}
+				add(model.SecurityFinding{
+					CheckID:     "mcp-server-exposed",
+					Severity:    sev,
+					Title:       fmt.Sprintf("MCP server (%s :%d) exposed on %s interface", firstStr(p.AppName, p.Name), mcpPort, mcpExp),
+					Detail:      fmt.Sprintf("PID %d (%s) exposes a Model Context Protocol (MCP) tool server on port %d (%s reachability) — unauthenticated network access enables arbitrary tool invocation and prompt/data exfiltration.", p.PID, p.Name, mcpPort, mcpExp),
+					Remediation: "Prefer stdio transport or bind MCP HTTP/SSE listeners strictly to 127.0.0.1 behind an authenticated TLS/OAuth2 gateway.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			}
+		}
+
+		// 16. AI inference or MCP server process running as root / UID 0 / SYSTEM
+		if (userLower == "root" || userLower == "0" || strings.Contains(userLower, `nt authority\system`)) &&
+			IsAIOrMCPProcess(p) {
+			add(model.SecurityFinding{
+				CheckID:     "ai-agent-root",
+				Severity:    "HIGH",
+				Title:       fmt.Sprintf("AI/MCP workload (%s) running as privileged user %q", firstStr(p.Framework, p.Runtime), p.User),
+				Detail:      fmt.Sprintf("PID %d (%s) runs an AI inference or MCP tool server as %s — prompt injection or tool abuse grants full host/container root privileges.", p.PID, p.Name, p.User),
+				Remediation: "Run AI inference engines and MCP servers under a dedicated least-privilege non-root user with read-only filesystem mounts.",
+				PID:         p.PID,
+				ProcessName: p.Name,
+				AppName:     p.AppName,
+				ServedDir:   p.ServedDir,
+			})
+		}
 	}
 
+	return findings
+}
+
+// AuditTLSPosture performs strictly read-only cryptographic hygiene checks on observed TLS certificates
+// and protocol configurations (weak RSA/DSA keys, MD5/SHA1 signatures, and deprecated TLS 1.0/1.1).
+func AuditTLSPosture(certs []model.TLSCertInfo) []model.SecurityFinding {
+	var findings []model.SecurityFinding
+	seen := map[string]bool{}
+	add := func(key string, f model.SecurityFinding) {
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		findings = append(findings, f)
+	}
+
+	for _, c := range certs {
+		cn := firstStr(c.SubjectCN, "unknown-cert")
+		pubUpper := strings.ToUpper(strings.TrimSpace(c.PublicKeyAlgo))
+		sigUpper := strings.ToUpper(strings.TrimSpace(c.SignatureAlgo))
+
+		var weakReasons []string
+		if pubUpper == "RSA" && c.KeySizeBits > 0 && c.KeySizeBits < 2048 {
+			weakReasons = append(weakReasons, fmt.Sprintf("RSA-%d (< 2048 bits)", c.KeySizeBits))
+		}
+		if pubUpper == "DSA" {
+			weakReasons = append(weakReasons, "deprecated DSA public key")
+		}
+		if c.WeakAlgo || isWeakSigAlgo(sigUpper) {
+			weakReasons = append(weakReasons, fmt.Sprintf("weak signature algorithm %s", firstStr(c.SignatureAlgo, "MD5/SHA1")))
+		}
+		if len(weakReasons) > 0 {
+			reasonStr := strings.Join(weakReasons, "; ")
+			title := fmt.Sprintf("Weak cryptographic key or signature on TLS cert %q (%s)", cn, weakReasons[0])
+			add(fmt.Sprintf("weak-crypto-key|%s|%d|%s|%s", cn, c.Port, c.ServedDir, reasonStr), model.SecurityFinding{
+				CheckID:     "weak-crypto-key",
+				Severity:    "HIGH",
+				Title:       title,
+				Detail:      fmt.Sprintf("Certificate %q (source=%s, port=%d) uses weak cryptography: %s.", cn, c.Source, c.Port, reasonStr),
+				Remediation: "Re-issue certificate with ECDSA P-256/P-384 or RSA >= 2048 bits and SHA-256/SHA-384 signatures, and plan PQC migration (ML-DSA).",
+				ProcessName: c.ProcessName,
+				ServedDir:   c.ServedDir,
+			})
+		}
+
+		if isWeakTLSVersion(c.TLSVersion) {
+			title := fmt.Sprintf("Deprecated TLS protocol (%s) enabled for %q", c.TLSVersion, cn)
+			add(fmt.Sprintf("weak-tls-protocol|%s|%d|%s|%s", cn, c.Port, c.ServedDir, c.TLSVersion), model.SecurityFinding{
+				CheckID:     "weak-tls-protocol",
+				Severity:    "HIGH",
+				Title:       title,
+				Detail:      fmt.Sprintf("Observed deprecated protocol %s on %q (source=%s, port=%d) — TLS 1.0/1.1 are prohibited by PCI-DSS 4.0 and NIST SP 800-52r2.", c.TLSVersion, cn, c.Source, c.Port),
+				Remediation: "Disable TLS 1.0 and TLS 1.1 in web server/proxy configuration (e.g. ssl_protocols TLSv1.2 TLSv1.3;) and enforce AEAD cipher suites.",
+				ProcessName: c.ProcessName,
+				ServedDir:   c.ServedDir,
+			})
+		}
+	}
+
+	return findings
+}
+
+// AuditHostPosture combines process runtime hardening checks and TLS/cryptographic posture checks.
+func AuditHostPosture(host model.HostInfo, procs []model.ProcessInfo, certs []model.TLSCertInfo) []model.SecurityFinding {
+	findings := AuditProcessPosture(host, procs)
+	findings = append(findings, AuditTLSPosture(certs)...)
 	return findings
 }
 
@@ -358,6 +465,44 @@ func isHexSHA256Digest(s string) bool {
 		}
 	}
 	return true
+}
+
+func findMostExposedAnyPort(ports []uint32, bindings []string, fallback string) (uint32, string) {
+	var bestPort uint32
+	bestExp := ""
+	bestRank := -1
+	for _, p := range ports {
+		if p == 0 {
+			continue
+		}
+		exp := portSpecificExposure(bindings, p, fallback)
+		rank := exposureRank(exp)
+		if bestPort == 0 || rank > bestRank {
+			bestPort = p
+			bestExp = exp
+			bestRank = rank
+		}
+	}
+	if bestPort == 0 {
+		for _, b := range bindings {
+			host, bPort, err := net.SplitHostPort(strings.TrimSpace(b))
+			if err != nil {
+				continue
+			}
+			pn, err := strconv.ParseUint(bPort, 10, 32)
+			if err != nil || pn == 0 {
+				continue
+			}
+			exp := classifyBindExposure(host)
+			rank := exposureRank(exp)
+			if bestPort == 0 || rank > bestRank {
+				bestPort = uint32(pn)
+				bestExp = exp
+				bestRank = rank
+			}
+		}
+	}
+	return bestPort, bestExp
 }
 
 func findMostExposedPort(ports, candidates []uint32, bindings []string, fallback string) (uint32, string) {

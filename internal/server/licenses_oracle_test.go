@@ -132,6 +132,7 @@ func genSPDXNode(t *rapid.T, depth int) *spdxNode {
 }
 
 func TestOracleLicenses_SPDXExpressions(t *testing.T) {
+	t.Parallel()
 	// Constructed regression cases for critical legal precedence bugs
 	for _, tc := range []struct {
 		expr, want string

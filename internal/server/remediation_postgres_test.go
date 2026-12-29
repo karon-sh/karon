@@ -13,6 +13,7 @@ import (
 )
 
 func TestPostgresDialectDetectionRebindAndDDL(t *testing.T) {
+	t.Parallel()
 	if !isPostgresDSN("postgres://karon:secret@db.internal:5432/karon?sslmode=require") {
 		t.Fatal("expected postgres:// detected as Postgres DSN")
 	}
@@ -47,6 +48,7 @@ func TestPostgresDialectDetectionRebindAndDDL(t *testing.T) {
 }
 
 func TestLivePostgresBackendOptional(t *testing.T) {
+	t.Parallel()
 	dsn := os.Getenv("KARON_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("KARON_TEST_POSTGRES_DSN not set; skipping live Postgres integration test")
@@ -115,7 +117,7 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 	if scRep, err := store.GetScorecards(ctx); err != nil || len(scRep.Teams) < 5 || len(scRep.Trends) < 15 {
 		t.Fatalf("postgres GetScorecards: teams=%d trends=%d err=%v", len(scRep.Teams), len(scRep.Trends), err)
 	}
-	if polRep, err := store.EvaluatePolicies(ctx, DefaultPolicyRules(), "defaults", "", "high"); err != nil || polRep.TotalRules != 8 || polRep.OverallStatus != "FAIL" {
+	if polRep, err := store.EvaluatePolicies(ctx, DefaultPolicyRules(), "defaults", "", "high"); err != nil || polRep.TotalRules != len(DefaultPolicyRules()) || polRep.OverallStatus != "FAIL" {
 		t.Fatalf("postgres EvaluatePolicies: %+v (err=%v)", polRep, err)
 	}
 	if srchRep, err := store.GlobalSearch(ctx, "log4j"); err != nil || srchRep.TotalHits < 2 {
@@ -158,6 +160,7 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 }
 
 func TestWindowsServerAndDotnetFrameworkEOL(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 
 	if eol := EvaluateOSEOL("windows-server", "2012 R2", now); eol.Status != "eol" {
@@ -178,6 +181,7 @@ func TestWindowsServerAndDotnetFrameworkEOL(t *testing.T) {
 }
 
 func TestRemediationPlaybookAndOptionalLLMEnhancement(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)

@@ -7,7 +7,7 @@ tags:
   - gtm
 status: active
 release: v2.0.0
-updated: 2026-12-17
+updated: 2026-12-29
 ---
 
 # Karon — Dual Backlog (Obsidian Edition)
@@ -69,11 +69,14 @@ updated: 2026-12-17
 - [ ] **Refresh Demo Seed Data (`internal/server/demo.go`) for `v2.0.0` Public Showcase** — enrich `--seed-demo` (`https://demo.karon.sh/`) with realistic Kafka & Elasticsearch brokers, an Ollama/vLLM AI inference app emitting CycloneDX 1.5 ML-BOM components, `karon:loaded_in_memory=true` on Log4Shell, and 2 historical snapshots on `order-fulfilment-api` so public visitors immediately see **CONFIRMED LOADED**, **SBOM Drift Diff**, **AI ML-BOM**, and **Top-3 Fixes Impact Simulator** populated out of the box ⏫ #agent #v2-0-1 #ui
 - [ ] **Verify `demo.karon.sh` Live Render Deployment & Clean-Box Guide CI** — confirm Render auto-deployed `v2.0.0` cleanly and extend `scripts/verify-guides.sh` to validate the new `v2.0.0` endpoints (`/api/v1/remediation/impact`, `/api/v1/apps/{id}/sbom-diff`, `?severity=LOADED`) 🔼 #agent #v2-0-1 #qa
 
-### Milestone `v2.1.0` — Air-Gapped Enclaves, Custom Compliance, One-Click PRs & Deep Hardening `#v2-1` `#agent`
+### Milestone `v2.1.0` — Air-Gapped Enclaves, Custom Compliance, Guardrailed AI Bots & Deep Hardening `#v2-1` `#agent`
 
 - [ ] **Air-Gapped Offline Vulnerability & EOL Bundle Export/Import** — add `karon-server --export-intel-bundle` / `--import-intel-bundle` (signed tar/JSON snapshot containing OSV advisories, CISA KEV, EPSS baselines, and `endoflife.date` lifecycles) for zero-internet defense, banking CDE, and mainframe enclaves ⏫ #agent #v2-1 #security
 - [ ] **Custom Regulatory Compliance Frameworks via YAML (`--compliance-file`)** — allow CISOs/auditors to define custom compliance control packs (e.g., **UK FCA / PRA Operational Resilience**, **SOC 2 Type II**, **FedRAMP Moderate**) in YAML alongside built-in EU DORA, PCI-DSS 4.0, ISO 27001, and NIS2 ⏫ #agent #v2-1 #compliance
-- [ ] **Optional 1-Click GitHub / GitLab Remediation PR Generator** — allow teams without Mend Renovate to open scoped dependency/Dockerfile upgrade PRs directly from the **Top-3 Fixes Blast-Radius Impact Simulator** or App Detail Fix Kit using least-privilege GitHub App / GitLab tokens 🔼 #agent #v2-1 #integrations
+- [ ] **MCP Server `v2.0.0` Runtime-Truth Tool Expansion (`internal/server/mcp.go`)** — add read-only RBAC-scoped `karon_get_top_fixes`, `karon_get_loaded_cves`, `karon_get_sbom_diff`, and `karon_get_ai_mlbom` tools so Claude Code, GitHub Copilot, Cursor, and SOC agents query Karon runtime truth with zero secret/IP leakage (see [PRD](./specs/ai-remediation-bots.md)) ⏫ #agent #v2-1 #ai #mcp
+- [ ] **Guardrailed Autonomous Remediation PR Bot (GitHub / GitLab)** — upgrade 1-click & opt-in event-triggered (`CONFIRMED LOADED` CISA KEV / Attack-Path CVE) remediation PRs directly from the **Top-3 Fixes Blast-Radius Impact Simulator** or App Detail Fix Kit (`internal/server/autofix.go`); deterministic manifest/Dockerfile patching first (air-gap compatible) + optional BYO-LLM / local Ollama (`KARON_LLM_*`), embedded `karon-agent --scan-image` CI verification, least-privilege GitHub App / GitLab tokens, human-in-the-loop merge only, zero host mutation (see [PRD](./specs/ai-remediation-bots.md)) ⏫ #agent #v2-1 #integrations #ai
+- [ ] **Interactive Zero-Day SOC Responder Bot (Slack / MS Teams)** — extend `internal/server/mcp.go` + `internal/server/connectors.go` for read-only `@karon` queries and auto-triggered `CONFIRMED LOADED` KEV alerts that separate on-disk noise from live internet-exposed Tier-1 Attack Paths and draft deduplicated Jira/ServiceNow incidents; signed webhook auth, channel-to-team RBAC scoping, zero secrets/IPs, deterministic offline-first with optional BYO-LLM narrative summary (see [PRD](./specs/ai-remediation-bots.md)) 🔼 #agent #v2-1 #integrations #ai
+- [ ] **Draft-Only OpenVEX & Compliance Triage Assistant** — extend `internal/server/vex.go` + `internal/server/compliance.go` to propose runtime-evidenced draft OpenVEX `not_affected` statements for unloaded CVEs and EU DORA / PCI-DSS 4.0 / ISO 27001 / NIS2 gap remediation notes; strictly fail-closed draft-only (never auto-activates VEX suppressions without explicit human sign-off & SHA-256 SIEM audit logging; see [PRD](./specs/ai-remediation-bots.md)) 🔼 #agent #v2-1 #compliance #ai
 - [ ] **Windows IIS & Linux Service Deep Hardening Checks** — expand passive posture auditing with Windows IIS security checks (`customErrors=Off`, weak TLS 1.0/1.1 Schannel bindings, elevated `w3wp` AppPool identities) and Linux SSH/systemd exposure checks 🔼 #agent #v2-1 #security
 - [ ] **Historical Fleet Snapshot Time-Travel & CSV/PDF Executive Diff** — allow security leads to compare org-wide hygiene, KEVs, and EOL counts between two dates (`Last 7d` / `Last 30d` / custom range) inside Scorecards & Boardroom Briefings 🔽 #agent #v2-1 #ui
 
@@ -82,6 +85,7 @@ updated: 2026-12-17
 - [ ] **10,000-Host Live PostgreSQL 16 Stress & Materialized Rollups** — optimize `GetOverview`, `ListApps`, and `GetServiceTopology` with optional indexed summary views / PgBouncer guidance and verify `< 150 ms` p99 at 10,000 live hosts & 250,000 SBOM components in nightly CI ⏫ #agent #v2-2 #perf
 - [ ] **OpenTelemetry Service & Request-Rate Correlation (Optional)** — ingest lightweight OTel service names & RPS/error metrics alongside TCP/conntrack topology so Attack Paths rank internet-exposed high-traffic services ahead of idle endpoints 🔼 #agent #v2-2 #topology
 - [ ] **Karon Cloud Private SaaS Control Plane (`karon-sh/karon-cloud`)** — once 3–5 external design partners sign up via Discussions, bootstrap the thin commercial SaaS wrapper importing `github.com/karon-sh/karon/internal/server` with PostgreSQL 16 RLS tenant isolation, org signup, and Stripe metering (zero OSS forks) 🔽 #agent #v2-2 #cloud
+- [ ] **Managed Autonomous Remediation & Continuous Triage Workers (Karon Cloud — Founder Gate Required)** — multi-repo PR orchestration with automated CI/test verification loops, org-wide bot budgets & approval policies, and scheduled continuous OpenVEX/compliance drafting backed by WORM evidence vaults in `karon-sh/karon-cloud`; final OSS vs. Cloud feature gating requires explicit Founder sign-off before implementation (see [PRD](./specs/ai-remediation-bots.md)) 🔽 #agent #v2-2 #cloud #ai
 
 ---
 

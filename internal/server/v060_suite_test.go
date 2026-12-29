@@ -15,6 +15,7 @@ import (
 )
 
 func TestLicenseRiskClassificationAndEndpoint(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		lic  string
 		want string
@@ -77,6 +78,7 @@ func TestLicenseRiskClassificationAndEndpoint(t *testing.T) {
 }
 
 func TestScorecardsTrendsDXPreviewAndBackstageYAML(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +150,7 @@ func TestScorecardsTrendsDXPreviewAndBackstageYAML(t *testing.T) {
 }
 
 func TestRuntimePolicyEngineAndCustomYAML(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -168,26 +171,27 @@ func TestRuntimePolicyEngineAndCustomYAML(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.OverallStatus != "FAIL" || rep.TotalRules != 8 || rep.TotalViolations == 0 {
+	wantDefaultRules := len(DefaultPolicyRules())
+	if rep.OverallStatus != "FAIL" || rep.TotalRules != wantDefaultRules || rep.TotalViolations == 0 {
 		t.Fatalf("unexpected org policy report: %+v", rep)
 	}
 
-	// 2. Clean staging app (Node 22, MIT licenses, zero KEVs, Git provenance) should PASS all 8 rules
+	// 2. Clean staging app (Node 22, MIT licenses, zero KEVs, Git provenance) should PASS all default rules
 	recClean := httptest.NewRecorder()
 	srv.ServeHTTP(recClean, httptest.NewRequest(http.MethodGet, "/api/v1/policies/evaluate?app_id=loyalty-bff-api::staging&fail_on=high", nil))
 	var cleanRep PolicyEvaluationReport
 	_ = json.Unmarshal(recClean.Body.Bytes(), &cleanRep)
-	if cleanRep.OverallStatus != "PASS" || cleanRep.PassedRules != 8 {
-		t.Fatalf("expected loyalty-bff-api::staging to PASS all 8 rules, got %+v", cleanRep)
+	if cleanRep.OverallStatus != "PASS" || cleanRep.PassedRules != wantDefaultRules {
+		t.Fatalf("expected loyalty-bff-api::staging to PASS all %d rules, got %+v", wantDefaultRules, cleanRep)
 	}
 	// order-fulfilment-api::prod has HTTP/2 Rapid Reset KEV (CVE-2023-44487) and an unpinned container tag (:3.4.1),
-	// so it passes 6/8 rules and fails no-kev-exposed (critical) + no-mutable-container-tags (high).
+	// so it fails no-kev-exposed (critical) + no-mutable-container-tags (high) and passes the remaining rules.
 	recOrder := httptest.NewRecorder()
 	srv.ServeHTTP(recOrder, httptest.NewRequest(http.MethodGet, "/api/v1/policies/evaluate?app_id=order-fulfilment-api::prod&fail_on=critical", nil))
 	var orderRep PolicyEvaluationReport
 	_ = json.Unmarshal(recOrder.Body.Bytes(), &orderRep)
-	if orderRep.OverallStatus != "FAIL" || orderRep.PassedRules != 6 || orderRep.FailedRules != 2 {
-		t.Fatalf("expected order-fulfilment-api to pass 6/8 and catch KEV + unpinned tag, got %+v", orderRep)
+	if orderRep.OverallStatus != "FAIL" || orderRep.PassedRules != wantDefaultRules-2 || orderRep.FailedRules != 2 {
+		t.Fatalf("expected order-fulfilment-api to pass %d/%d and catch KEV + unpinned tag, got %+v", wantDefaultRules-2, wantDefaultRules, orderRep)
 	}
 
 	// 3. Custom YAML policy file
@@ -216,6 +220,7 @@ func TestRuntimePolicyEngineAndCustomYAML(t *testing.T) {
 }
 
 func TestGlobalZeroDaySearchAndIncidentBrief(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +268,7 @@ func TestGlobalZeroDaySearchAndIncidentBrief(t *testing.T) {
 }
 
 func TestPrometheusV060MetricsAndGitProvenanceRoundTrip(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)

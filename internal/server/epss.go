@@ -58,6 +58,42 @@ func (c *EPSSClient) Baseline(cveID string) (EPSSScore, bool) {
 	return sc, ok
 }
 
+// ExportBaselines returns a copy of all EPSS scores currently held in the offline baseline map.
+func (c *EPSSClient) ExportBaselines() map[string]EPSSScore {
+	out := make(map[string]EPSSScore)
+	if c == nil {
+		return out
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for k, v := range c.baseline {
+		out[k] = v
+	}
+	return out
+}
+
+// ImportBaselines merges EPSS scores from an offline intel bundle into the in-memory baseline map.
+func (c *EPSSClient) ImportBaselines(scores map[string]EPSSScore) int {
+	if c == nil || len(scores) == 0 {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	count := 0
+	for rawID, sc := range scores {
+		id := strings.ToUpper(strings.TrimSpace(rawID))
+		if id == "" || math.IsNaN(sc.Score) || math.IsInf(sc.Score, 0) || sc.Score < 0 || sc.Score > 1.0 {
+			continue
+		}
+		if math.IsNaN(sc.Percentile) || math.IsInf(sc.Percentile, 0) || sc.Percentile < 0 || sc.Percentile > 1.0 {
+			sc.Percentile = 0
+		}
+		c.baseline[id] = sc
+		count++
+	}
+	return count
+}
+
 // FetchBatch queries FIRST.org EPSS API for up to hundreds of CVE-* IDs in batches of 80.
 func (c *EPSSClient) FetchBatch(ctx context.Context, client *http.Client, cveIDs []string) (map[string]EPSSScore, error) {
 	out := make(map[string]EPSSScore)

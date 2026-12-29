@@ -14,6 +14,7 @@ import (
 )
 
 func TestGoogleSSOAuthFlowAndDemoMode(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +151,7 @@ func TestGoogleSSOAuthFlowAndDemoMode(t *testing.T) {
 }
 
 func TestDriftTimelineDetectionBetweenSweeps(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +215,7 @@ func TestDriftTimelineDetectionBetweenSweeps(t *testing.T) {
 }
 
 func TestEPSSReachabilityAndComplianceEvidencePacks(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)

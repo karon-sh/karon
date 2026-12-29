@@ -15,6 +15,7 @@ import (
 )
 
 func TestSchemaMigrationVersionBackupAndAdvisoryLock(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "karon.db")
 	store, err := OpenStore(dbPath)
@@ -57,6 +58,7 @@ func TestSchemaMigrationVersionBackupAndAdvisoryLock(t *testing.T) {
 }
 
 func TestGenericOIDCDiscoveryEntraAndOktaFlow(t *testing.T) {
+	t.Parallel()
 	issuer := "https://login.microsoftonline.com/tenant-123/v2.0"
 	idpHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -141,6 +143,7 @@ func TestGenericOIDCDiscoveryEntraAndOktaFlow(t *testing.T) {
 }
 
 func TestAgentFleetHealthMTLSExpiryAndOTLPExporter(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)

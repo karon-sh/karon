@@ -15,6 +15,7 @@ import (
 )
 
 func TestRenovateConfigAndClaudeCopilotFixPrompts(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +90,7 @@ func TestRenovateConfigAndClaudeCopilotFixPrompts(t *testing.T) {
 }
 
 func TestProductionSecurityHardeningRBACBoundsAndPrune(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)

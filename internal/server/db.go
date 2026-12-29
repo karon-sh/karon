@@ -240,14 +240,12 @@ func (s *Store) migrate() error {
 				defer func() { _, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(74616761726967)`) }()
 			}
 		}
-	}
-	for _, stmt := range schemaStatements(s.dialect) {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return fmt.Errorf("migrate (%s): %w", s.dialect, err)
+		for _, stmt := range schemaStatements(s.dialect) {
+			if _, err := s.db.Exec(stmt); err != nil {
+				return fmt.Errorf("migrate (%s): %w", s.dialect, err)
+			}
 		}
-	}
-	// Idempotent column migrations for pre-existing databases
-	if s.dialect == dialectPostgres {
+		// Idempotent column migrations for pre-existing databases
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS artifact_modified_at TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS is_unmapped INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS listening_bindings_json TEXT NOT NULL DEFAULT '[]'`)
@@ -264,34 +262,75 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS is_kev INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS epss_score DOUBLE PRECISION NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS epss_percentile DOUBLE PRECISION NOT NULL DEFAULT 0`)
-	} else {
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN artifact_modified_at TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN is_unmapped INTEGER NOT NULL DEFAULT 0`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN listening_bindings_json TEXT NOT NULL DEFAULT '[]'`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN exposure TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN git_repo TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN git_commit TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_ref TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_spec TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_signed INTEGER NOT NULL DEFAULT -1`)
-		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_id TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_risk TEXT NOT NULL DEFAULT 'unknown'`)
-		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN loaded_in_memory INTEGER NOT NULL DEFAULT 0`)
-		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN sbom_sha256 TEXT NOT NULL DEFAULT ''`)
-		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN is_kev INTEGER NOT NULL DEFAULT 0`)
-		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_score REAL NOT NULL DEFAULT 0`)
-		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_percentile REAL NOT NULL DEFAULT 0`)
-	}
-	// Idempotent multi-tenant tenant_id column migrations (defaults to 'default' for single-tenant OSS)
-	for _, tbl := range TenantScopedTables {
-		if s.dialect == dialectPostgres {
+		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS public_key_algo TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS key_size_bits INTEGER NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS tls_version TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS cipher_suite TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS quantum_status TEXT NOT NULL DEFAULT ''`)
+		for _, tbl := range TenantScopedTables {
 			_, _ = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`, tbl))
-		} else {
-			_, _ = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'`, tbl))
+			_, _ = s.db.Exec(fmt.Sprintf(`CREATE INDEX IF NOT EXISTS idx_%s_tenant ON %s(tenant_id)`, tbl, tbl))
 		}
-		_, _ = s.db.Exec(fmt.Sprintf(`CREATE INDEX IF NOT EXISTS idx_%s_tenant ON %s(tenant_id)`, tbl, tbl))
+		s.recordSchemaMigration(context.Background())
+		return nil
 	}
-	s.recordSchemaMigration(context.Background())
+
+	// SQLite: detect whether this is a brand-new database so we can commit all DDL in a single
+	// transaction and skip redundant ALTER TABLE probes for columns already in schemaStatements.
+	var existingTables int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='apps'`).Scan(&existingTables)
+	isFreshDB := existingTables == 0
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("migrate begin (%s): %w", s.dialect, err)
+	}
+	defer tx.Rollback()
+
+	for _, stmt := range schemaStatements(s.dialect) {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate (%s): %w", s.dialect, err)
+		}
+	}
+	if !isFreshDB {
+		// Idempotent column migrations for pre-existing SQLite databases
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN artifact_modified_at TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN is_unmapped INTEGER NOT NULL DEFAULT 0`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN listening_bindings_json TEXT NOT NULL DEFAULT '[]'`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN exposure TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN git_repo TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN git_commit TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN image_ref TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN image_spec TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE processes ADD COLUMN image_signed INTEGER NOT NULL DEFAULT -1`)
+		_, _ = tx.Exec(`ALTER TABLE components ADD COLUMN license_id TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE components ADD COLUMN license_risk TEXT NOT NULL DEFAULT 'unknown'`)
+		_, _ = tx.Exec(`ALTER TABLE components ADD COLUMN loaded_in_memory INTEGER NOT NULL DEFAULT 0`)
+		_, _ = tx.Exec(`ALTER TABLE snapshots ADD COLUMN sbom_sha256 TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE vulnerabilities ADD COLUMN is_kev INTEGER NOT NULL DEFAULT 0`)
+		_, _ = tx.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_score REAL NOT NULL DEFAULT 0`)
+		_, _ = tx.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_percentile REAL NOT NULL DEFAULT 0`)
+		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN public_key_algo TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN key_size_bits INTEGER NOT NULL DEFAULT 0`)
+		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN tls_version TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN cipher_suite TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN quantum_status TEXT NOT NULL DEFAULT ''`)
+	}
+	for _, tbl := range TenantScopedTables {
+		if !isFreshDB {
+			_, _ = tx.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'`, tbl))
+		}
+		_, _ = tx.Exec(fmt.Sprintf(`CREATE INDEX IF NOT EXISTS idx_%s_tenant ON %s(tenant_id)`, tbl, tbl))
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	_, _ = tx.Exec(`
+		INSERT INTO schema_migrations (version, name, applied_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(version) DO NOTHING
+	`, CurrentSchemaVersion, "v2.1.0_intel_bundles_remediation_campaigns", nowStr)
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrate commit (%s): %w", s.dialect, err)
+	}
 	return nil
 }
 
@@ -307,21 +346,14 @@ func makeAppID(name, env string) string {
 	return strings.ToLower(n + "::" + e)
 }
 
-// IngestSnapshot persists a full agent snapshot (app, host, processes, SBOM components).
+// IngestSnapshot persists a full agent snapshot (app, host, processes, SBOM components)
+// atomically inside a single database transaction.
 func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (string, error) {
 	if snap.CollectedAt.IsZero() {
 		snap.CollectedAt = time.Now().UTC()
 	}
 	nowStr := snap.CollectedAt.UTC().Format(time.RFC3339)
-
-	hostID := snap.Host.MachineID
-	if hostID == "" {
-		hostID = snap.Host.Hostname
-	}
-	if hostID == "" {
-		hostID = snap.AgentID
-	}
-
+	hostID := SnapshotHostID(snap)
 	defaultAppID := makeAppID(snap.App.Name, snap.App.Environment)
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -335,9 +367,61 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		return "", fmt.Errorf("apply postgres tenant session: %w", err)
 	}
 
-	// 1. Upsert Host
+	if err := s.upsertHostTx(ctx, tx, tenantID, hostID, snap, nowStr); err != nil {
+		return "", err
+	}
+
+	appsToUpsert, dirToAppID, snapshotAppID := resolveSnapshotApps(snap, defaultAppID)
+
+	// Detect drift against previous sweep BEFORE replacing current host state
+	s.detectAndRecordHostDrift(ctx, tx, hostID, snap.Host.Hostname, defaultAppID, snap.App.Name, nowStr, snap)
+
+	if err := s.clearHostStateTx(ctx, tx, tenantID, hostID); err != nil {
+		return "", err
+	}
+	if err := s.upsertAppsTx(ctx, tx, tenantID, appsToUpsert, snap.App.Tags, nowStr); err != nil {
+		return "", err
+	}
+	if err := s.insertProcessesTx(ctx, tx, tenantID, hostID, snap, nowStr); err != nil {
+		return "", err
+	}
+	if err := s.insertComponentsTx(ctx, tx, tenantID, hostID, defaultAppID, appsToUpsert, dirToAppID, snap, nowStr); err != nil {
+		return "", err
+	}
+	if err := s.insertTLSCertsTx(ctx, tx, tenantID, hostID, defaultAppID, dirToAppID, snap, nowStr); err != nil {
+		return "", err
+	}
+	if err := s.insertServiceEdgesTx(ctx, tx, tenantID, hostID, snap, nowStr); err != nil {
+		return "", err
+	}
+	if err := s.insertSecurityFindingsTx(ctx, tx, tenantID, hostID, defaultAppID, dirToAppID, snap, nowStr); err != nil {
+		return "", err
+	}
+	if err := s.insertSnapshotHistoryTx(ctx, tx, tenantID, hostID, snapshotAppID, snap, nowStr); err != nil {
+		return "", err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	// Automatically verify any active/completed remediation campaigns targeting the ingested app(s)
+	for aid := range appsToUpsert {
+		s.VerifyCampaignsForApp(ctx, aid)
+	}
+	// Throttle automatic daily_metrics aggregation to at most once every 5 minutes under high fleet ingest load
+	nowUnix := time.Now().UTC().Unix()
+	prevUnix := s.lastMetricsAt.Load()
+	if prevUnix == 0 || nowUnix-prevUnix >= 300 {
+		if s.lastMetricsAt.CompareAndSwap(prevUnix, nowUnix) {
+			_ = s.RecordDailyMetrics(ctx)
+		}
+	}
+	return snapshotAppID, nil
+}
+
+func (s *Store) upsertHostTx(ctx context.Context, tx *sql.Tx, tenantID, hostID string, snap *model.Snapshot, nowStr string) error {
 	ipsJSON, _ := json.Marshal(snap.Host.IPAddresses)
-	_, err = s.txExec(ctx, tx, `
+	_, err := s.txExec(ctx, tx, `
 		INSERT INTO hosts (id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
 		                   container_id, k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -352,10 +436,14 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		snap.Host.K8sNamespace, snap.Host.K8sPod, snap.Host.K8sNode, string(ipsJSON),
 		snap.Host.CPUs, snap.Host.MemoryMB, nowStr, tenantID)
 	if err != nil {
-		return "", fmt.Errorf("upsert host: %w", err)
+		return fmt.Errorf("upsert host: %w", err)
 	}
+	return nil
+}
 
-	// Collect all logical apps represented in this snapshot (default app + any per-process app overrides)
+// resolveSnapshotApps collects all logical applications represented in snap (default app plus any per-process overrides)
+// and computes the directory-to-app map and deterministic snapshot history attribution app ID.
+func resolveSnapshotApps(snap *model.Snapshot, defaultAppID string) (map[string]model.AppMeta, map[string]string, string) {
 	appsToUpsert := map[string]model.AppMeta{}
 	dirToAppID := map[string]string{}
 	for _, p := range snap.Processes {
@@ -373,7 +461,6 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			dirToAppID[p.ServedDir] = aid
 		}
 	}
-	// Include defaultAppID if any component, TLS cert, or finding falls back to it, or if the snapshot has zero child apps
 	if len(appsToUpsert) == 0 {
 		appsToUpsert[defaultAppID] = snap.App
 	} else {
@@ -406,30 +493,29 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		sort.Strings(childIDs)
 		snapshotAppID = childIDs[0]
 	}
+	return appsToUpsert, dirToAppID, snapshotAppID
+}
 
-	// 2. Detect drift against previous sweep BEFORE replacing current host state
-	s.detectAndRecordHostDrift(ctx, tx, hostID, snap.Host.Hostname, defaultAppID, snap.App.Name, nowStr, snap)
+// clearHostStateTx clears prior processes, components, certs, edges, and findings for (tenant_id, host_id)
+// so stopped workloads on shared VMs never linger as ghosts.
+func (s *Store) clearHostStateTx(ctx context.Context, tx *sql.Tx, tenantID, hostID string) error {
+	for _, stmt := range []string{
+		`DELETE FROM processes WHERE tenant_id = ? AND host_id = ?`,
+		`DELETE FROM components WHERE tenant_id = ? AND host_id = ?`,
+		`DELETE FROM tls_certs WHERE tenant_id = ? AND host_id = ?`,
+		`DELETE FROM service_edges WHERE tenant_id = ? AND source_host_id = ?`,
+		`DELETE FROM security_findings WHERE tenant_id = ? AND host_id = ?`,
+	} {
+		if _, err := s.txExec(ctx, tx, stmt, tenantID, hostID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	// Upsert Apps & clear stale processes/components/certs atomically
-	// Full host sweeps clear all prior processes/components for (tenant_id, host_id) so stopped apps on shared VMs never linger as ghosts.
-	if _, err = s.txExec(ctx, tx, `DELETE FROM processes WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
-		return "", err
-	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM components WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
-		return "", err
-	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM tls_certs WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
-		return "", err
-	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM service_edges WHERE tenant_id = ? AND source_host_id = ?`, tenantID, hostID); err != nil {
-		return "", err
-	}
-	if _, err = s.txExec(ctx, tx, `DELETE FROM security_findings WHERE tenant_id = ? AND host_id = ?`, tenantID, hostID); err != nil {
-		return "", err
-	}
-
-	tagsJSON, _ := json.Marshal(snap.App.Tags)
-	if snap.App.Tags == nil {
+func (s *Store) upsertAppsTx(ctx context.Context, tx *sql.Tx, tenantID string, appsToUpsert map[string]model.AppMeta, tags map[string]string, nowStr string) error {
+	tagsJSON, _ := json.Marshal(tags)
+	if tags == nil {
 		tagsJSON = []byte("{}")
 	}
 	for aid, meta := range appsToUpsert {
@@ -437,7 +523,7 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		if crit == "" {
 			crit = "tier-2"
 		}
-		_, err = s.txExec(ctx, tx, `
+		_, err := s.txExec(ctx, tx, `
 			INSERT INTO apps (id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(tenant_id, id) DO UPDATE SET
@@ -445,11 +531,33 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 				criticality=excluded.criticality, tags_json=excluded.tags_json, last_seen_at=excluded.last_seen_at
 		`, aid, meta.Name, meta.Environment, meta.Team, meta.Owner, meta.BusinessUnit, crit, string(tagsJSON), nowStr, tenantID)
 		if err != nil {
-			return "", fmt.Errorf("upsert app %s: %w", aid, err)
+			return fmt.Errorf("upsert app %s: %w", aid, err)
 		}
 	}
+	return nil
+}
 
-	// 3. Insert live Processes
+func (s *Store) insertProcessesTx(ctx context.Context, tx *sql.Tx, tenantID, hostID string, snap *model.Snapshot, nowStr string) error {
+	if len(snap.Processes) == 0 {
+		return nil
+	}
+	const insertSQL = `
+		INSERT INTO processes (tenant_id, app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
+		                       entrypoint, runtime, runtime_version, runtime_detail, framework,
+		                       listening_ports_json, listening_bindings_json, exposure, memory_rss_mb, started_at, artifact_modified_at, is_unmapped,
+		                       git_repo, git_commit, image_ref, image_spec, image_signed, last_seen_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`
+	var stmt *sql.Stmt
+	if len(snap.Processes) > 1 {
+		var err error
+		stmt, err = tx.PrepareContext(ctx, rebindSQL(s.dialect, insertSQL))
+		if err != nil {
+			return fmt.Errorf("prepare insert process: %w", err)
+		}
+		defer stmt.Close()
+	}
+
 	for _, p := range snap.Processes {
 		appName := snap.App.Name
 		if p.AppName != "" {
@@ -492,22 +600,41 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 				imgSignedInt = 0
 			}
 		}
-		_, err = s.txExec(ctx, tx, `
-			INSERT INTO processes (tenant_id, app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
-			                       entrypoint, runtime, runtime_version, runtime_detail, framework,
-			                       listening_ports_json, listening_bindings_json, exposure, memory_rss_mb, started_at, artifact_modified_at, is_unmapped,
-			                       git_repo, git_commit, image_ref, image_spec, image_signed, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, tenantID, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
+		args := []any{tenantID, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
 			p.Entrypoint, p.Runtime, p.RuntimeVersion, p.RuntimeDetail, p.Framework,
 			string(portsJSON), string(bindingsJSON), exp, p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt,
-			p.GitRepo, p.GitCommit, p.ImageRef, p.ImageSpec, imgSignedInt, nowStr)
+			p.GitRepo, p.GitCommit, p.ImageRef, p.ImageSpec, imgSignedInt, nowStr}
+		var err error
+		if stmt != nil {
+			_, err = stmt.ExecContext(ctx, args...)
+		} else {
+			_, err = s.txExec(ctx, tx, insertSQL, args...)
+		}
 		if err != nil {
-			return "", fmt.Errorf("insert process: %w", err)
+			return fmt.Errorf("insert process: %w", err)
 		}
 	}
+	return nil
+}
 
-	// 4. Insert SBOM Components
+func (s *Store) insertComponentsTx(ctx context.Context, tx *sql.Tx, tenantID, hostID, defaultAppID string, appsToUpsert map[string]model.AppMeta, dirToAppID map[string]string, snap *model.Snapshot, nowStr string) error {
+	if len(snap.SBOM.Components) == 0 {
+		return nil
+	}
+	const insertSQL = `
+		INSERT INTO components (tenant_id, app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, loaded_in_memory, last_seen_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`
+	var stmt *sql.Stmt
+	if len(snap.SBOM.Components) > 1 {
+		var err error
+		stmt, err = tx.PrepareContext(ctx, rebindSQL(s.dialect, insertSQL))
+		if err != nil {
+			return fmt.Errorf("prepare insert component: %w", err)
+		}
+		defer stmt.Close()
+	}
+
 	for _, c := range snap.SBOM.Components {
 		srcDir := c.GetProperty("karon:source_dir")
 		eco := c.GetProperty("karon:ecosystem")
@@ -526,16 +653,21 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		if strings.EqualFold(c.GetProperty("karon:loaded_in_memory"), "true") {
 			loadedInt = 1
 		}
-		_, err = s.txExec(ctx, tx, `
-			INSERT INTO components (tenant_id, app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, loaded_in_memory, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, tenantID, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, lic, licRisk, loadedInt, nowStr)
+		args := []any{tenantID, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, lic, licRisk, loadedInt, nowStr}
+		var err error
+		if stmt != nil {
+			_, err = stmt.ExecContext(ctx, args...)
+		} else {
+			_, err = s.txExec(ctx, tx, insertSQL, args...)
+		}
 		if err != nil {
-			return "", fmt.Errorf("insert component: %w", err)
+			return fmt.Errorf("insert component: %w", err)
 		}
 	}
+	return nil
+}
 
-	// 4b. Insert discovered TLS Certificates
+func (s *Store) insertTLSCertsTx(ctx context.Context, tx *sql.Tx, tenantID, hostID, defaultAppID string, dirToAppID map[string]string, snap *model.Snapshot, nowStr string) error {
 	for _, tc := range snap.TLSCerts {
 		aid := defaultAppID
 		if mapped, ok := dirToAppID[tc.ServedDir]; ok {
@@ -551,19 +683,27 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		if tc.WeakAlgo {
 			weakInt = 1
 		}
-		_, err = s.txExec(ctx, tx, `
+		qStatus := strings.TrimSpace(tc.QuantumStatus)
+		if qStatus == "" {
+			qStatus = classifyServerQuantumStatus(tc.PublicKeyAlgo, tc.KeySizeBits, tc.SignatureAlgo, tc.WeakAlgo, tc.TLSVersion)
+		}
+		_, err := s.txExec(ctx, tx, `
 			INSERT INTO tls_certs (tenant_id, app_id, host_id, port, source, subject_cn, issuer, not_before, not_after,
 			                       days_until_expiry, is_expired, is_self_signed, signature_algo, weak_algo,
-			                       status, process_name, served_dir, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                       status, process_name, served_dir,
+			                       public_key_algo, key_size_bits, tls_version, cipher_suite, quantum_status, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, tenantID, aid, hostID, tc.Port, tc.Source, tc.SubjectCN, tc.Issuer, tc.NotBefore, tc.NotAfter,
-			tc.DaysUntilExpiry, expInt, selfInt, tc.SignatureAlgo, weakInt, tc.Status, tc.ProcessName, tc.ServedDir, nowStr)
+			tc.DaysUntilExpiry, expInt, selfInt, tc.SignatureAlgo, weakInt, tc.Status, tc.ProcessName, tc.ServedDir,
+			tc.PublicKeyAlgo, tc.KeySizeBits, tc.TLSVersion, tc.CipherSuite, qStatus, nowStr)
 		if err != nil {
-			return "", fmt.Errorf("insert tls cert: %w", err)
+			return fmt.Errorf("insert tls cert: %w", err)
 		}
 	}
+	return nil
+}
 
-	// 4c. Insert live outbound service-to-service / datastore edges
+func (s *Store) insertServiceEdgesTx(ctx context.Context, tx *sql.Tx, tenantID, hostID string, snap *model.Snapshot, nowStr string) error {
 	seenEdge := map[string]bool{}
 	for _, p := range snap.Processes {
 		appName := snap.App.Name
@@ -584,17 +724,19 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 				continue
 			}
 			seenEdge[key] = true
-			_, err = s.txExec(ctx, tx, `
+			_, err := s.txExec(ctx, tx, `
 				INSERT INTO service_edges (tenant_id, source_app_id, source_host_id, target_app_id, target_ip, target_host, target_port, protocol, last_seen_at)
 				VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)
 			`, tenantID, aid, hostID, oc.RemoteIP, oc.RemoteHost, oc.RemotePort, proto, nowStr)
 			if err != nil {
-				return "", fmt.Errorf("insert service edge: %w", err)
+				return fmt.Errorf("insert service edge: %w", err)
 			}
 		}
 	}
+	return nil
+}
 
-	// 4d. Insert passive runtime security hardening findings
+func (s *Store) insertSecurityFindingsTx(ctx context.Context, tx *sql.Tx, tenantID, hostID, defaultAppID string, dirToAppID map[string]string, snap *model.Snapshot, nowStr string) error {
 	for _, sf := range snap.SecurityFindings {
 		aid := defaultAppID
 		if sf.AppName != "" {
@@ -602,16 +744,19 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		} else if mapped, ok := dirToAppID[sf.ServedDir]; ok {
 			aid = mapped
 		}
-		_, err = s.txExec(ctx, tx, `
+		_, err := s.txExec(ctx, tx, `
 			INSERT INTO security_findings (tenant_id, app_id, host_id, check_id, severity, title, detail, remediation, pid, process_name, served_dir, last_seen_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, tenantID, aid, hostID, sf.CheckID, strings.ToUpper(sf.Severity), sf.Title, sf.Detail, sf.Remediation, sf.PID, sf.ProcessName, sf.ServedDir, nowStr)
 		if err != nil {
-			return "", fmt.Errorf("insert security finding: %w", err)
+			return fmt.Errorf("insert security finding: %w", err)
 		}
 	}
+	return nil
+}
 
-	// 5. Record Snapshot history with SBOM SHA-256 deduplication (avoids unbounded disk growth on steady-state fleets)
+func (s *Store) insertSnapshotHistoryTx(ctx context.Context, tx *sql.Tx, tenantID, hostID, snapshotAppID string, snap *model.Snapshot, nowStr string) error {
+	// Record Snapshot history with SBOM SHA-256 deduplication (avoids unbounded disk growth on steady-state fleets)
 	sbomJSON, _ := json.Marshal(snap.SBOM)
 	sum := sha256.Sum256(sbomJSON)
 	sbomHash := hex.EncodeToString(sum[:])
@@ -632,26 +777,14 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	if snap.Scanner.SyftAvailable {
 		syftInt = 1
 	}
-	_, err = s.txExec(ctx, tx, `
+	_, err := s.txExec(ctx, tx, `
 		INSERT INTO snapshots (tenant_id, agent_id, app_id, host_id, collected_at, syft_available, syft_version, duration_ms, raw_sbom_json, sbom_sha256)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, tenantID, snap.AgentID, snapshotAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, storedSBOM, sbomHash)
 	if err != nil {
-		return "", fmt.Errorf("insert snapshot: %w", err)
+		return fmt.Errorf("insert snapshot: %w", err)
 	}
-
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	// Throttle automatic daily_metrics aggregation to at most once every 5 minutes under high fleet ingest load
-	nowUnix := time.Now().UTC().Unix()
-	prevUnix := s.lastMetricsAt.Load()
-	if prevUnix == 0 || nowUnix-prevUnix >= 300 {
-		if s.lastMetricsAt.CompareAndSwap(prevUnix, nowUnix) {
-			_ = s.RecordDailyMetrics(ctx)
-		}
-	}
-	return snapshotAppID, nil
+	return nil
 }
 
 // --- Query Types & Methods for API / Web UI ---
@@ -678,10 +811,16 @@ type OverviewResponse struct {
 	ExpiringCerts      int            `json:"expiring_certs"`
 	ExpiredCerts       int            `json:"expired_certs"`
 	RecentChanges      int            `json:"recent_changes"`
-	HighRiskLicenses   int            `json:"high_risk_licenses"`
-	PostureFindings    int            `json:"posture_findings"`
-	ActiveVEXCount     int            `json:"active_vex_count"`
-	SeverityCounts     map[string]int `json:"severity_counts"`
+	HighRiskLicenses        int            `json:"high_risk_licenses"`
+	PostureFindings         int            `json:"posture_findings"`
+	ActiveVEXCount          int            `json:"active_vex_count"`
+	QuantumVulnerableAssets int            `json:"quantum_vulnerable_assets,omitempty"`
+	WeakCryptoAssets        int            `json:"weak_crypto_assets,omitempty"`
+	AIAppsCount             int            `json:"ai_apps_count,omitempty"`
+	MCPServersCount         int            `json:"mcp_servers_count,omitempty"`
+	ActiveCampaigns         int            `json:"active_campaigns,omitempty"`
+	StaleDeployTargets      int            `json:"stale_deploy_targets,omitempty"`
+	SeverityCounts          map[string]int `json:"severity_counts"`
 	RuntimeBreakdown   []CountItem    `json:"runtime_breakdown"`
 	OSBreakdown        []CountItem    `json:"os_breakdown"`
 	PlatformBreakdown  []CountItem    `json:"platform_breakdown"`
@@ -876,10 +1015,21 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		SeverityCounts: map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0},
 	}
 
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM apps WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalApps)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM hosts WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalHosts)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM processes WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalProcesses)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ?`, tenantID).Scan(&ov.TotalComponents)
+	_ = s.queryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM apps WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM hosts WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM processes WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM components WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM tls_certs WHERE tenant_id = ? AND (is_expired = 1 OR status = 'expired')),
+			(SELECT COUNT(*) FROM tls_certs WHERE tenant_id = ? AND is_expired = 0 AND status IN ('expiring_soon', 'warning')),
+			(SELECT COUNT(*) FROM change_events WHERE tenant_id = ?),
+			(SELECT COUNT(*) FROM components WHERE tenant_id = ? AND license_risk = 'high'),
+			(SELECT COUNT(*) FROM security_findings WHERE tenant_id = ?)
+	`, tenantID, tenantID, tenantID, tenantID, tenantID, tenantID, tenantID, tenantID, tenantID).Scan(
+		&ov.TotalApps, &ov.TotalHosts, &ov.TotalProcesses, &ov.TotalComponents,
+		&ov.ExpiredCerts, &ov.ExpiringCerts, &ov.RecentChanges, &ov.HighRiskLicenses, &ov.PostureFindings,
+	)
 
 	// Severity counts across live deployed components
 	rows, err := s.query(ctx, `
@@ -921,11 +1071,6 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
 		WHERE c.tenant_id = ? AND (v.is_kev = 1 OR v.epss_score >= 0.10)
 	`, tenantID).Scan(&ov.ExploitableCVEs)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE tenant_id = ? AND (is_expired = 1 OR status = 'expired')`, tenantID).Scan(&ov.ExpiredCerts)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE tenant_id = ? AND is_expired = 0 AND status IN ('expiring_soon', 'warning')`, tenantID).Scan(&ov.ExpiringCerts)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM change_events WHERE tenant_id = ?`, tenantID).Scan(&ov.RecentChanges)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ? AND license_risk = 'high'`, tenantID).Scan(&ov.HighRiskLicenses)
-	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM security_findings WHERE tenant_id = ?`, tenantID).Scan(&ov.PostureFindings)
 	if activeVEX, err := s.ActiveVEXMap(ctx); err == nil {
 		ov.ActiveVEXCount = len(activeVEX)
 	}
@@ -950,7 +1095,8 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 	`, tenantID)
 
 	// Compute EOL, Shadow/Unmapped, and Legacy (>365d deployed age) counts
-	if allProcs, err := s.queryProcesses(ctx, ""); err == nil {
+	allProcs, procsErr := s.queryProcesses(ctx, "")
+	if procsErr == nil {
 		for _, p := range allProcs {
 			if p.EOLStatus == "eol" {
 				ov.EOLProcesses++
@@ -963,7 +1109,8 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 			}
 		}
 	}
-	if allHosts, err := s.ListHosts(ctx, ""); err == nil {
+	allHosts, hostsErr := s.ListHosts(ctx, "")
+	if hostsErr == nil {
 		for _, h := range allHosts {
 			if h.OSEOLStatus == "eol" {
 				ov.EOLHosts++
@@ -971,27 +1118,39 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		}
 	}
 
-	apps, err := s.ListApps(ctx, "", "", "")
-	if err == nil {
-		sort.Slice(apps, func(i, j int) bool {
-			si := apps[i].VulnCounts["CRITICAL"]*100 + apps[i].VulnCounts["HIGH"]*10 + apps[i].VulnCounts["MEDIUM"]
-			if apps[i].HasEOL {
+	allApps, appsErr := s.ListApps(ctx, "", "", "")
+	if appsErr == nil {
+		topApps := make([]AppSummary, len(allApps))
+		copy(topApps, allApps)
+		sort.Slice(topApps, func(i, j int) bool {
+			si := topApps[i].VulnCounts["CRITICAL"]*100 + topApps[i].VulnCounts["HIGH"]*10 + topApps[i].VulnCounts["MEDIUM"]
+			if topApps[i].HasEOL {
 				si += 5
 			}
-			sj := apps[j].VulnCounts["CRITICAL"]*100 + apps[j].VulnCounts["HIGH"]*10 + apps[j].VulnCounts["MEDIUM"]
-			if apps[j].HasEOL {
+			sj := topApps[j].VulnCounts["CRITICAL"]*100 + topApps[j].VulnCounts["HIGH"]*10 + topApps[j].VulnCounts["MEDIUM"]
+			if topApps[j].HasEOL {
 				sj += 5
 			}
 			if si != sj {
 				return si > sj
 			}
-			return apps[i].Name < apps[j].Name
+			return topApps[i].Name < topApps[j].Name
 		})
-		if len(apps) > 6 {
-			apps = apps[:6]
+		if len(topApps) > 6 {
+			topApps = topApps[:6]
 		}
-		ov.TopVulnerableApps = apps
+		ov.TopVulnerableApps = topApps
 	}
+
+	if cbom, err := s.getCBOMReportWithData(ctx, AccessContext{}, allApps, allProcs, allHosts); err == nil && cbom != nil {
+		ov.QuantumVulnerableAssets = cbom.Summary.QuantumVulnerableCount
+		ov.WeakCryptoAssets = cbom.Summary.WeakClassicCount
+	}
+	if ai, err := s.getAIRadarWithData(ctx, AccessContext{}, allApps, allProcs, allHosts); err == nil && ai != nil {
+		ov.AIAppsCount = ai.Summary.TotalAIApps
+		ov.MCPServersCount = len(ai.MCPServers)
+	}
+	ov.ActiveCampaigns, ov.StaleDeployTargets = s.CampaignOverviewCounts(ctx, AccessContext{})
 
 	return ov, nil
 }
@@ -1291,8 +1450,18 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 	return detail, nil
 }
 
-// GetAppSBOM builds a CycloneDX 1.5 JSON SBOM for an application from stored components.
+// GetAppSBOM builds a CycloneDX 1.6 JSON SBOM (+ CBOM cryptographic-asset components) for an application from stored components.
 func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXBOM, error) {
+	return s.GetAppSBOMWithSpec(ctx, appID, "1.6")
+}
+
+// GetAppSBOMWithSpec builds a CycloneDX SBOM in either "1.6" (default, including CBOM cryptographic-assets)
+// or "1.5" (legacy compatibility mode without CycloneDX 1.6 cryptoProperties).
+func (s *Store) GetAppSBOMWithSpec(ctx context.Context, appID, specVersion string) (*model.CycloneDXBOM, error) {
+	spec := strings.TrimSpace(specVersion)
+	if spec != "1.5" {
+		spec = "1.6"
+	}
 	tenantID := TenantFromContext(ctx)
 	var name, env string
 	if err := s.queryRow(ctx, `SELECT name, environment FROM apps WHERE tenant_id = ? AND id = ?`, tenantID, appID).Scan(&name, &env); err != nil {
@@ -1304,7 +1473,7 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 	}
 	bom := &model.CycloneDXBOM{
 		BOMFormat:   "CycloneDX",
-		SpecVersion: "1.5",
+		SpecVersion: spec,
 		Version:     1,
 		Metadata: model.CycloneDXMetadata{
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
@@ -1316,7 +1485,14 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 			},
 		},
 	}
+	seenRef := map[string]bool{}
 	for _, c := range comps {
+		if spec == "1.5" && c.Type == "cryptographic-asset" {
+			continue
+		}
+		if c.PURL != "" {
+			seenRef[c.PURL] = true
+		}
 		bom.Components = append(bom.Components, model.CycloneDXComponent{
 			BOMRef:   c.PURL,
 			Type:     c.Type,
@@ -1330,6 +1506,18 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 				{Name: "karon:hostname", Value: c.Hostname},
 			},
 		})
+	}
+	if spec == "1.6" {
+		certs, _ := s.ListTLSCerts(ctx, appID)
+		for _, cb := range buildAppCBOMComponents(certs, comps) {
+			if cb.BOMRef != "" && seenRef[cb.BOMRef] {
+				continue
+			}
+			if cb.BOMRef != "" {
+				seenRef[cb.BOMRef] = true
+			}
+			bom.Components = append(bom.Components, cb)
+		}
 	}
 	return bom, nil
 }

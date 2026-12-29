@@ -61,18 +61,7 @@ func CollectHostInfo() model.HostInfo {
 
 	// In Docker/Kubernetes containers, gopsutil's HostID may reflect the shared hypervisor/host VM UUID.
 	// When running as a K8s DaemonSet (NODE_NAME set), key MachineID by NODE_NAME so pod restarts don't create ghost host records!
-	if info.Platform == "docker" || info.Platform == "kubernetes" {
-		if info.K8sNode != "" {
-			info.MachineID = "k8s-node/" + info.K8sNode
-			info.Hostname = info.K8sNode
-		} else if info.K8sPod != "" {
-			info.MachineID = info.K8sNamespace + "/" + info.K8sPod
-		} else if info.ContainerID != "" {
-			info.MachineID = info.ContainerID
-		} else {
-			info.MachineID = info.Hostname
-		}
-	}
+	normalizeContainerMachineID(&info)
 
 	// Collect non-loopback IPv4 addresses
 	info.IPAddresses = collectIPAddresses()
@@ -82,6 +71,22 @@ func CollectHostInfo() model.HostInfo {
 	}
 
 	return info
+}
+
+func normalizeContainerMachineID(info *model.HostInfo) {
+	if info.Platform != "docker" && info.Platform != "kubernetes" {
+		return
+	}
+	if info.K8sNode != "" {
+		info.MachineID = "k8s-node/" + info.K8sNode
+		info.Hostname = info.K8sNode
+	} else if info.K8sPod != "" {
+		info.MachineID = info.K8sNamespace + "/" + info.K8sPod
+	} else if info.ContainerID != "" {
+		info.MachineID = info.ContainerID
+	} else {
+		info.MachineID = info.Hostname
+	}
 }
 
 func parseLinuxOSRelease(info *model.HostInfo) {
@@ -126,7 +131,7 @@ func parseLinuxOSReleaseFile(p string, info *model.HostInfo) bool {
 	if v := kv["ID"]; v != "" {
 		info.OSDistro = strings.ToLower(v)
 	}
-	return true
+	return len(kv) > 0
 }
 
 func parseMacOSInfo(info *model.HostInfo) {
@@ -153,58 +158,101 @@ func parseMacOSInfo(info *model.HostInfo) {
 	}
 }
 
+type platformProbeEnv struct {
+	goos            string
+	goarch          string
+	getenv          func(string) string
+	readFile        func(string) ([]byte, error)
+	fileExists      func(string) bool
+	readWindowsBIOS func() string
+}
+
+func defaultPlatformProbeEnv() platformProbeEnv {
+	return platformProbeEnv{
+		goos:     runtime.GOOS,
+		goarch:   runtime.GOARCH,
+		getenv:   os.Getenv,
+		readFile: os.ReadFile,
+		fileExists: func(p string) bool {
+			_, err := os.Stat(p)
+			return err == nil
+		},
+		readWindowsBIOS: readWindowsBIOSRegistry,
+	}
+}
+
+func readWindowsBIOSRegistry() string {
+	ctxReg, cancelReg := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelReg()
+	if out, err := exec.CommandContext(ctxReg, "reg", "query", `HKLM\HARDWARE\DESCRIPTION\System\BIOS`).Output(); err == nil {
+		return strings.ToLower(string(out))
+	}
+	return ""
+}
+
 func detectPlatform(info *model.HostInfo) {
+	detectPlatformWithEnv(info, defaultPlatformProbeEnv())
+}
+
+func detectPlatformWithEnv(info *model.HostInfo, env platformProbeEnv) {
+	readContainerID := func() string {
+		if data, err := env.readFile("/proc/self/cgroup"); err == nil {
+			return parseSelfCgroupContainerID(string(data))
+		}
+		return ""
+	}
+
 	// Optional explicit operator override (useful for custom hypervisors or mainframe LPAR labels)
-	if forced := strings.TrimSpace(os.Getenv("KARON_PLATFORM")); forced != "" {
+	if forced := strings.TrimSpace(env.getenv("KARON_PLATFORM")); forced != "" {
 		info.Platform = strings.ToLower(forced)
 		if info.Platform == "docker" || info.Platform == "kubernetes" {
-			info.ContainerID = detectContainerID()
+			info.ContainerID = readContainerID()
 		}
 		return
 	}
 
 	// 1. Kubernetes detection
-	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+	if env.getenv("KUBERNETES_SERVICE_HOST") != "" {
 		info.Platform = "kubernetes"
-		info.K8sPod = os.Getenv("POD_NAME")
+		info.K8sPod = env.getenv("POD_NAME")
 		if info.K8sPod == "" {
 			info.K8sPod = info.Hostname
 		}
-		info.K8sNamespace = os.Getenv("POD_NAMESPACE")
+		info.K8sNamespace = env.getenv("POD_NAMESPACE")
 		if info.K8sNamespace == "" {
-			if ns, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
+			if ns, err := env.readFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
 				info.K8sNamespace = strings.TrimSpace(string(ns))
 			}
 		}
-		info.K8sNode = os.Getenv("NODE_NAME")
-		info.ContainerID = detectContainerID()
+		info.K8sNode = env.getenv("NODE_NAME")
+		info.ContainerID = readContainerID()
 		return
 	}
 
 	// 2. Docker / container detection
-	if _, err := os.Stat("/.dockerenv"); err == nil {
+	if env.fileExists("/.dockerenv") {
 		info.Platform = "docker"
-		info.ContainerID = detectContainerID()
+		info.ContainerID = readContainerID()
 		return
 	}
-	if cid := detectContainerID(); cid != "" {
+	if cid := readContainerID(); cid != "" {
 		info.Platform = "docker"
 		info.ContainerID = cid
 		return
 	}
 
-	if runtime.GOOS == "darwin" {
+	if env.goos == "darwin" {
 		info.Platform = "macos"
 		return
 	}
-	if runtime.GOOS == "aix" {
+	if env.goos == "aix" {
 		info.Platform = "aix"
 		return
 	}
 
 	// 3. IBM Z / LinuxONE / z/VM detection via /proc/sysinfo (s390x does not expose /sys/class/dmi)
-	if runtime.GOARCH == "s390x" {
-		if b, err := os.ReadFile("/proc/sysinfo"); err == nil {
+	if env.goarch == "s390x" {
+		if b, err := env.readFile("/proc/sysinfo"); err == nil {
 			if plat := parseS390xSysinfo(string(b)); plat != "" {
 				info.Platform = plat
 				return
@@ -213,20 +261,20 @@ func detectPlatform(info *model.HostInfo) {
 		info.Platform = "ibm-z"
 		return
 	}
-	if runtime.GOARCH == "ppc64le" || runtime.GOARCH == "ppc64" {
+	if env.goarch == "ppc64le" || env.goarch == "ppc64" {
 		info.Platform = "ibm-power"
 		return
 	}
 
 	// 4. VMware / Cloud / Hypervisor via DMI sysfs (Linux) or BIOS registry keys (Windows)
 	var combined strings.Builder
-	if runtime.GOOS == "windows" {
-		ctxReg, cancelReg := context.WithTimeout(context.Background(), 2*time.Second)
-		if out, err := exec.CommandContext(ctxReg, "reg", "query", `HKLM\HARDWARE\DESCRIPTION\System\BIOS`).Output(); err == nil {
-			combined.WriteString(strings.ToLower(string(out)))
-			combined.WriteString(" ")
+	if env.goos == "windows" {
+		if env.readWindowsBIOS != nil {
+			if out := env.readWindowsBIOS(); out != "" {
+				combined.WriteString(strings.ToLower(out))
+				combined.WriteString(" ")
+			}
 		}
-		cancelReg()
 	} else {
 		dmiFiles := []string{
 			"/sys/class/dmi/id/sys_vendor",
@@ -234,7 +282,7 @@ func detectPlatform(info *model.HostInfo) {
 			"/sys/class/dmi/id/board_vendor",
 		}
 		for _, f := range dmiFiles {
-			if b, err := os.ReadFile(f); err == nil {
+			if b, err := env.readFile(f); err == nil {
 				combined.WriteString(strings.ToLower(string(b)))
 				combined.WriteString(" ")
 			}

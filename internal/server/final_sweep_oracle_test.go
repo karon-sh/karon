@@ -24,6 +24,7 @@ import (
 // 3. Connectors: TeamsConfig/PagerDutyConfig.Enabled() ignores blank map values; PagerDuty skips
 //    per-target VEX-suppressed KEVs; truncateForTicket preserves valid UTF-8; JQL escapes quotes.
 func TestFinalSweepOracle_RemediationAutofixAndConnectors(t *testing.T) {
+	t.Parallel()
 	// 1. BuildDeterministicBrief nil safety & VEX suppression & highest fix version.
 	if b := BuildDeterministicBrief(nil); b == nil || b.RiskScore != 0 {
 		t.Fatalf("BuildDeterministicBrief(nil) unexpected: %+v", b)
@@ -130,6 +131,7 @@ func TestFinalSweepOracle_RemediationAutofixAndConnectors(t *testing.T) {
 // 5. RenderBackstageCatalogYAML handles blank runtime entries without panicking.
 // 6. GlobalSearch produces deterministic IncidentBriefMarkdown across calls.
 func TestFinalSweepOracle_EPSSFederationAndURLValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. EPSS rejects NaN / Inf / >1 / <0 and nil receiver doesn't panic.

@@ -203,6 +203,7 @@ func genDemoRoleHeader(t *rapid.T, label string) string {
 // --- Oracle Properties ---
 
 func TestOracleRBAC_SSOResolutionAndAnonymous(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		cfg := genRBACConfig(t)
 		enabled := rapid.Bool().Draw(t, "enabled")
@@ -272,6 +273,7 @@ func TestOracleRBAC_SSOResolutionAndAnonymous(t *testing.T) {
 }
 
 func TestOracleRBAC_DemoModeAndYAMLLoading(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		enabled := rapid.Bool().Draw(t, "enabled")
 		var eng *RBACEngine
@@ -366,6 +368,7 @@ func TestOracleRBAC_DemoModeAndYAMLLoading(t *testing.T) {
 }
 
 func TestOracleRBAC_FilterVulnerabilitiesForAccess(t *testing.T) {
+	t.Parallel()
 	statuses := []string{"", "not_affected", "risk_accepted", "in_triage", "fixed_pending_deploy"}
 	exposures := []string{"local-only", "network-exposed", "internet-exposed"}
 	teams := []string{"team-a", "team-b", "team-c"}

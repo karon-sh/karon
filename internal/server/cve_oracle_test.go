@@ -17,6 +17,7 @@ import (
 // strings are scored per the FIRST.org base score specification instead of silently
 // collapsing to default MEDIUM / 5.5, and that out-of-range/NaN numeric scores are ignored.
 func TestCVEOracle_OSVCVSSVectorScoring(t *testing.T) {
+	t.Parallel()
 	// Official FIRST.org CVSS v3.1 / v3.0 reference vectors and exact expected base scores.
 	knownVectors := []struct {
 		vector    string
@@ -148,6 +149,7 @@ func TestCVEOracle_OSVCVSSVectorScoring(t *testing.T) {
 // select the fixed version for the queried component instead of another package's first entry,
 // while preserving backward compatibility when affected entries omit package metadata.
 func TestCVEOracle_MultiPackageAffectedFixedVersion(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		targetName := rapid.SampledFrom([]string{"lodash", "express", "jackson-databind", "urllib3"}).Draw(rt, "target")
 		otherName := "other-" + targetName
@@ -249,6 +251,7 @@ func TestCVEOracle_MultiPackageAffectedFixedVersion(t *testing.T) {
 // recommended fix version regardless of slice order, and osvDetailToRecord collects up to 5
 // non-empty references without empty URLs consuming the cap.
 func TestCVEOracle_GrypeFixVersionAndReferences(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		versions := rapid.SliceOfN(rapid.SampledFrom([]string{"1.0.0", "1.2.3", "2.0.0-rc.1", "2.0.0", "2.1.4"}), 1, 5).Draw(rt, "versions")
 		want := pickRecommendedFixVersion(versions)
@@ -322,6 +325,7 @@ func TestCVEOracle_GrypeFixVersionAndReferences(t *testing.T) {
 // valid UTF-8 for any valid UTF-8 input and max >= 0, and that fetchOSVVuln escapes
 // special characters in vulnerability IDs.
 func TestCVEOracle_TruncateUTF8AndFetchPathEscape(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		// Mix ASCII, 2-byte (é), 3-byte (中), and 4-byte (🔒) UTF-8 runes.
 		parts := rapid.SliceOfN(rapid.SampledFrom([]string{"a", "Z", "é", "中", "🔒", " "}), 0, 24).Draw(rt, "parts")

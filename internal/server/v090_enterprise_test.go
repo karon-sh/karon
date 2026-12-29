@@ -25,6 +25,7 @@ import (
 )
 
 func TestOrgRenovatePresetEndpointAndRBAC(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "renovate.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
@@ -85,6 +86,7 @@ func TestOrgRenovatePresetEndpointAndRBAC(t *testing.T) {
 }
 
 func TestMCPServerHTTPAndStdio(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "mcp.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
@@ -187,6 +189,7 @@ func TestMCPServerHTTPAndStdio(t *testing.T) {
 }
 
 func TestAuditLogHashChainAndSIEMExport(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	auditPath := filepath.Join(dir, "audit.jsonl")
 	store, err := OpenStore(filepath.Join(dir, "audit.db"))
@@ -273,6 +276,7 @@ func TestAuditLogHashChainAndSIEMExport(t *testing.T) {
 }
 
 func TestMutualTLSAgentAuthentication(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Generate ephemeral Root CA + Server Cert + Valid Agent Client Cert + Rogue CA Client Cert
 	caCert, caKey, caPEM := generateTestCA(t, "Karon Test Root CA")

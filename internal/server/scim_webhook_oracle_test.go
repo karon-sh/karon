@@ -21,6 +21,7 @@ import (
 // 4. Non-primary emails select the first non-empty email deterministically (primary still wins).
 // 5. SCIM PATCH accepts Entra ID string booleans ("False"/"True") and case-insensitive map keys.
 func TestSCIMOracle_RBACResolutionAndDeprovisioning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. Empty team slug in team_member group must NEVER escalate to security_auditor!
@@ -174,12 +175,18 @@ func TestSCIMOracle_RBACResolutionAndDeprovisioning(t *testing.T) {
 	}
 
 	// 6. Property: arbitrary combinations of SCIM groups always satisfy RBAC monotonicity and fail-closed scoping.
+	propStore, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer propStore.Close()
 	rapid.Check(t, func(rt *rapid.T) {
-		st, err := OpenStore(":memory:")
-		if err != nil {
-			rt.Fatal(err)
+		st := propStore
+		for _, tbl := range []string{"scim_group_members", "scim_groups", "scim_users"} {
+			if _, err := st.exec(ctx, "DELETE FROM "+tbl); err != nil {
+				rt.Fatal(err)
+			}
 		}
-		defer st.Close()
 		active := rapid.Bool().Draw(rt, "active")
 		u, err := st.UpsertSCIMUser(ctx, SCIMUser{UserName: "prop@acme.io", Active: active})
 		if err != nil {
@@ -244,6 +251,7 @@ func TestSCIMOracle_RBACResolutionAndDeprovisioning(t *testing.T) {
 // 3. FixedVersion chooses the highest recommended fix version; empty Environment does not produce "app ()".
 // 4. A valid mTLS cert expiring in +12 hours is NOT marked "EXPIRED" (CRITICAL).
 func TestWebhookOracle_VEXSuppressionDedupAndExpiry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// Property 1: VEX suppression + intra-batch deduplication + fix version selection.

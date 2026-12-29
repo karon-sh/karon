@@ -1,7 +1,9 @@
 VERSION ?= $(shell (git describe --tags --exact-match 2>/dev/null || cat VERSION) | sed 's/^v//')
 LDFLAGS := -s -w -X github.com/karon-sh/karon/internal/version.Version=$(VERSION)
+GO_COVER_MIN ?= 75
+WEB_COVER_MIN ?= 60
 
-.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e test-guides fuzz bench dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
+.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-pbt cover cover-go cover-web test-e2e test-guides fuzz bench dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -34,6 +36,24 @@ test-go:
 
 test-web:
 	npm --prefix web test
+
+test-pbt:
+	go test -race -count=1 -run 'Test.*(PBT|Oracle)' ./internal/... ./cmd/... ./pkg/...
+	npm --prefix web test -- src/__tests__/routes.pbt.test.ts src/__tests__/api.pbt.test.ts src/__tests__/filters.pbt.test.ts
+
+cover: cover-go cover-web
+
+cover-go:
+	@set -e; \
+	trap 'rm -f coverage.out' EXIT; \
+	go test -race -coverprofile=coverage.out ./...; \
+	TOTAL_LINE=$$(go tool cover -func=coverage.out | tail -n 1); \
+	echo "$$TOTAL_LINE"; \
+	PCT=$$(printf '%s\n' "$$TOTAL_LINE" | awk '{gsub(/%/, "", $$NF); print $$NF}'); \
+	awk -v pct="$$PCT" -v min="$(GO_COVER_MIN)" 'BEGIN { if (pct + 0 < min + 0) { printf "FAIL: Go statement coverage %.1f%% is below minimum floor %.1f%%\n", pct, min; exit 1 } printf "PASS: Go statement coverage %.1f%% >= %.1f%%\n", pct, min }'
+
+cover-web:
+	npm --prefix web run test:coverage -- --coverage.thresholds.statements=$(WEB_COVER_MIN)
 
 test-e2e: build
 	./scripts/e2e-local.sh
@@ -115,4 +135,4 @@ record-demo:
 	node scripts/record-demo.mjs --url=$${KARON_DEMO_URL:-http://127.0.0.1:8080/app} --out-dir=$${KARON_DEMO_OUT_DIR:-./demo-out}
 
 clean:
-	rm -rf bin/ web/dist/ karon.db karon.db-wal karon.db-shm
+	rm -rf bin/ web/dist/ web/coverage/ coverage.out karon.db karon.db-wal karon.db-shm

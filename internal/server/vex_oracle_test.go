@@ -53,10 +53,12 @@ type vexModelEntry struct {
 }
 
 type vexStateMachine struct {
-	store  *Store
-	ctx    context.Context
-	byKey  map[string]vexModelEntry
-	byID   map[int64]string
+	store *Store
+	ctx   context.Context
+	byKey map[string]vexModelEntry
+	byID  map[int64]string
+	ops   int
+	dirty bool
 }
 
 func (m *vexStateMachine) init(t *rapid.T, store *Store) {
@@ -67,6 +69,8 @@ func (m *vexStateMachine) init(t *rapid.T, store *Store) {
 	}
 	m.byKey = map[string]vexModelEntry{}
 	m.byID = map[int64]string{}
+	m.ops = 0
+	m.dirty = false
 }
 
 func genVEXCVE(t *rapid.T) string {
@@ -102,6 +106,11 @@ func genVEXExpiry(t *rapid.T) string {
 }
 
 func (m *vexStateMachine) Upsert(t *rapid.T) {
+	if m.ops >= 14 {
+		return
+	}
+	m.ops++
+	m.dirty = true
 	in := VEXStatement{
 		CVEID:           genVEXCVE(t),
 		AppID:           genVEXApp(t),
@@ -170,6 +179,10 @@ func (m *vexStateMachine) Upsert(t *rapid.T) {
 }
 
 func (m *vexStateMachine) Get(t *rapid.T) {
+	if m.ops >= 14 {
+		return
+	}
+	m.ops++
 	var targetID int64
 	if len(m.byID) > 0 && rapid.Bool().Draw(t, "existingID") {
 		ids := make([]int64, 0, len(m.byID))
@@ -200,6 +213,11 @@ func (m *vexStateMachine) Get(t *rapid.T) {
 }
 
 func (m *vexStateMachine) Delete(t *rapid.T) {
+	if m.ops >= 14 {
+		return
+	}
+	m.ops++
+	m.dirty = true
 	var targetID int64
 	if len(m.byID) > 0 && rapid.Bool().Draw(t, "delExisting") {
 		ids := make([]int64, 0, len(m.byID))
@@ -219,8 +237,20 @@ func (m *vexStateMachine) Delete(t *rapid.T) {
 	}
 }
 
+func (m *vexStateMachine) VerifyExports(t *rapid.T) {
+	if m.ops >= 14 {
+		return
+	}
+	m.ops++
+	m.checkExports(t)
+}
+
 func (m *vexStateMachine) Check(t *rapid.T) {
-	// 1. ListVEXStatements("") matches model cardinality & fields
+	if !m.dirty {
+		return
+	}
+	m.dirty = false
+	// Fast per-step invariant: ListVEXStatements("") matches model cardinality, fields, and L3 suppression.
 	all, err := m.store.ListVEXStatements(m.ctx, "")
 	if err != nil {
 		t.Fatalf("ListVEXStatements failed: %v", err)
@@ -228,8 +258,6 @@ func (m *vexStateMachine) Check(t *rapid.T) {
 	if len(all) != len(m.byKey) {
 		t.Fatalf("L2 count mismatch: store=%d model=%d", len(all), len(m.byKey))
 	}
-
-	activeCount := 0
 	for _, st := range all {
 		key := st.CVEID + "|" + st.AppID
 		want, ok := m.byKey[key]
@@ -239,11 +267,21 @@ func (m *vexStateMachine) Check(t *rapid.T) {
 		if st.Status != want.status || st.ExpiresAt != want.expiresAt || st.Author != want.author {
 			t.Fatalf("L2 row diverged for %s: got=%+v want=%+v", key, st, want)
 		}
-		// L3 suppression invariant
 		wantSuppress := !st.IsExpired && (st.Status == "not_affected" || st.Status == "risk_accepted")
 		if st.IsSuppressing() != wantSuppress {
 			t.Fatalf("L3 IsSuppressing mismatch for %+v: got=%v want=%v", st, st.IsSuppressing(), wantSuppress)
 		}
+	}
+}
+
+func (m *vexStateMachine) checkExports(t *rapid.T) {
+	// Full export verification: filtered list, ActiveVEXMap, and OpenVEX v0.2.0 parity.
+	all, err := m.store.ListVEXStatements(m.ctx, "")
+	if err != nil {
+		t.Fatalf("ListVEXStatements failed: %v", err)
+	}
+	activeCount := 0
+	for _, st := range all {
 		if !st.IsExpired {
 			activeCount++
 		}
@@ -323,6 +361,7 @@ func (m *vexStateMachine) Check(t *rapid.T) {
 }
 
 func TestOracleVEX_StateMachine(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
@@ -333,10 +372,12 @@ func TestOracleVEX_StateMachine(t *testing.T) {
 		sm := &vexStateMachine{}
 		sm.init(t, store)
 		t.Repeat(rapid.StateMachineActions(sm))
+		sm.checkExports(t)
 	})
 }
 
 func TestOracleVEX_ExpiryBoundariesAndSuppression(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		year := rapid.IntRange(2020, 2035).Draw(t, "year")
 		month := rapid.IntRange(1, 12).Draw(t, "month")

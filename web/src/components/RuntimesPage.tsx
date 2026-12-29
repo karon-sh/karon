@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, FolderOpen } from 'lucide-react';
 import type { RuntimeMatrixRow } from '../types';
+import { extractDistinctRuntimes, filterRuntimeRows } from '../utils/inventoryFilters';
 import { AgeBadge, EnvBadge, EOLBadge, PlatformBadge, RuntimeBadge, ShadowBadge } from './Badges';
 
 interface Props {
@@ -12,8 +13,8 @@ export function RuntimesPage({ rows, onSelectApp }: Props) {
   const [filter, setFilter] = useState('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  const runtimes = Array.from(new Set(rows.map((r) => r.runtime))).sort();
-  const filtered = filter === 'all' ? rows : rows.filter((r) => r.runtime === filter);
+  const runtimes = extractDistinctRuntimes(rows);
+  const filtered = filterRuntimeRows(rows, filter);
 
   const toggle = (key: string) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 

@@ -61,8 +61,64 @@ func (c *ProcessCrawler) classifyAIRuntime(pi *model.ProcessInfo, exeBase, baseN
 		return setAI("litellm", "LiteLLM AI Proxy", "--version")
 	case strings.Contains(lowCmd, "chromadb") || (lowExe == "chroma" && strings.Contains(lowCmd, "run")):
 		return setAI("chromadb", "ChromaDB Vector DB", "--version")
+	case IsMCPServerCommand(lowExe, lowName, cmdline, ""):
+		// Let Python runtimes fall through to inspectPython (preserves Python version & ServedDir)
+		// and real Go binaries on disk fall through to inspectGoBinary (preserves Go buildinfo SBOM);
+		// both annotate Framework = "MCP Server".
+		if strings.HasPrefix(lowExe, "python") || strings.HasPrefix(lowName, "python") ||
+			lowExe == "uvicorn" || lowExe == "gunicorn" {
+			return false
+		}
+		if pi.Exe != "" && fileExists(pi.Exe) && c.readGoBuildInfo(pi.Exe) != nil {
+			return false
+		}
+		c.inspectSimpleService(pi, "mcp-server", "--version", args)
+		pi.Framework = "MCP Server"
+		if pi.Entrypoint == "" {
+			pi.Entrypoint = firstStr(exeBase, baseName)
+		}
+		return true
 	}
 	return false
+}
+
+// IsMCPServerCommand passively checks process exe/name/cmdline/entrypoint for Model Context Protocol (MCP)
+// server markers without ever reading /proc/<pid>/environ.
+func IsMCPServerCommand(exeBase, baseName, cmdline, entrypoint string) bool {
+	haystack := strings.ToLower(exeBase + " " + baseName + " " + cmdline + " " + entrypoint)
+	for _, marker := range []string{
+		"fastmcp",
+		"@modelcontextprotocol/",
+		"modelcontextprotocol",
+		"mcp-server",
+		"mcp_server",
+		"--mcp-stdio",
+		"--mcp-sse",
+		"--mcp-http",
+		"mcp-go",
+	} {
+		if strings.Contains(haystack, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsMCPProcess reports whether a discovered process is a live MCP server (either standalone runtime "mcp-server"
+// or a Node.js/Python/Go workload running an MCP server framework/entrypoint).
+func IsMCPProcess(p model.ProcessInfo) bool {
+	if strings.EqualFold(strings.TrimSpace(p.Runtime), "mcp-server") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(p.Framework), "mcp") {
+		return true
+	}
+	return IsMCPServerCommand(filepath.Base(p.Exe), p.Name, p.Cmdline, p.Entrypoint)
+}
+
+// IsAIOrMCPProcess reports whether a discovered process is an AI/LLM inference server, vector DB, or MCP server.
+func IsAIOrMCPProcess(p model.ProcessInfo) bool {
+	return isAIRuntime(p.Runtime) || IsMCPProcess(p)
 }
 
 // ExtractAIModelIdentifier passively extracts a served LLM/ML model name or weight filename from CLI args.

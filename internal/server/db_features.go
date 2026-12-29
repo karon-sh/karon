@@ -16,6 +16,7 @@ type TLSCertView struct {
 	AppID           string `json:"app_id"`
 	AppName         string `json:"app_name"`
 	Environment     string `json:"environment"`
+	Team            string `json:"team,omitempty"`
 	HostID          string `json:"host_id"`
 	Hostname        string `json:"hostname"`
 	Port            uint32 `json:"port"`
@@ -32,6 +33,11 @@ type TLSCertView struct {
 	Status          string `json:"status"`
 	ProcessName     string `json:"process_name"`
 	ServedDir       string `json:"served_dir"`
+	PublicKeyAlgo   string `json:"public_key_algo,omitempty"`
+	KeySizeBits     int    `json:"key_size_bits,omitempty"`
+	TLSVersion      string `json:"tls_version,omitempty"`
+	CipherSuite     string `json:"cipher_suite,omitempty"`
+	QuantumStatus   string `json:"quantum_status,omitempty"`
 	LastSeenAt      string `json:"last_seen_at"`
 }
 
@@ -243,10 +249,12 @@ func (s *Store) ListChangeEvents(ctx context.Context, eventType, appID string, l
 func (s *Store) ListTLSCerts(ctx context.Context, appID string) ([]TLSCertView, error) {
 	tenantID := TenantFromContext(ctx)
 	q := `
-		SELECT t.id, t.app_id, a.name, a.environment, t.host_id, h.hostname,
+		SELECT t.id, t.app_id, a.name, a.environment, a.team, t.host_id, h.hostname,
 		       t.port, t.source, t.subject_cn, t.issuer, t.not_before, t.not_after,
 		       t.days_until_expiry, t.is_expired, t.is_self_signed, t.signature_algo,
-		       t.weak_algo, t.status, t.process_name, t.served_dir, t.last_seen_at
+		       t.weak_algo, t.status, t.process_name, t.served_dir,
+		       t.public_key_algo, t.key_size_bits, t.tls_version, t.cipher_suite, t.quantum_status,
+		       t.last_seen_at
 		FROM tls_certs t
 		JOIN apps a ON t.app_id = a.id AND a.tenant_id = t.tenant_id
 		JOIN hosts h ON t.host_id = h.id AND h.tenant_id = t.tenant_id
@@ -269,15 +277,20 @@ func (s *Store) ListTLSCerts(ctx context.Context, appID string) ([]TLSCertView, 
 	for rows.Next() {
 		var cv TLSCertView
 		var expInt, selfInt, weakInt int
-		if err := rows.Scan(&cv.ID, &cv.AppID, &cv.AppName, &cv.Environment, &cv.HostID, &cv.Hostname,
+		if err := rows.Scan(&cv.ID, &cv.AppID, &cv.AppName, &cv.Environment, &cv.Team, &cv.HostID, &cv.Hostname,
 			&cv.Port, &cv.Source, &cv.SubjectCN, &cv.Issuer, &cv.NotBefore, &cv.NotAfter,
 			&cv.DaysUntilExpiry, &expInt, &selfInt, &cv.SignatureAlgo,
-			&weakInt, &cv.Status, &cv.ProcessName, &cv.ServedDir, &cv.LastSeenAt); err != nil {
+			&weakInt, &cv.Status, &cv.ProcessName, &cv.ServedDir,
+			&cv.PublicKeyAlgo, &cv.KeySizeBits, &cv.TLSVersion, &cv.CipherSuite, &cv.QuantumStatus,
+			&cv.LastSeenAt); err != nil {
 			return nil, err
 		}
 		cv.IsExpired = expInt != 0
 		cv.IsSelfSigned = selfInt != 0
 		cv.WeakAlgo = weakInt != 0
+		if cv.QuantumStatus == "" {
+			cv.QuantumStatus = classifyServerQuantumStatus(cv.PublicKeyAlgo, cv.KeySizeBits, cv.SignatureAlgo, cv.WeakAlgo, cv.TLSVersion)
+		}
 		out = append(out, cv)
 	}
 	return out, nil

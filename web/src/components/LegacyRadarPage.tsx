@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Clock, FolderOpen, Ghost, AlertOctagon, ArrowUpRight } from 'lucide-react';
 import type { ProcessView } from '../types';
+import { countLegacySignals, filterLegacyProcesses, type LegacyFilterMode } from '../utils/inventoryFilters';
 import { AgeBadge, EnvBadge, EOLBadge, PlatformBadge, RuntimeBadge, ShadowBadge } from './Badges';
 
 interface Props {
@@ -9,18 +10,10 @@ interface Props {
 }
 
 export function LegacyRadarPage({ items, onSelectApp }: Props) {
-  const [mode, setMode] = useState<'all' | 'eol' | 'stale' | 'shadow'>('all');
+  const [mode, setMode] = useState<LegacyFilterMode>('all');
 
-  const eolCount = items.filter((p) => p.eol_status === 'eol' || p.os_eol_status === 'eol').length;
-  const staleCount = items.filter((p) => (p.artifact_age_days || 0) >= 365).length;
-  const shadowCount = items.filter((p) => p.is_unmapped).length;
-
-  const filtered = items.filter((p) => {
-    if (mode === 'eol') return p.eol_status === 'eol' || p.os_eol_status === 'eol';
-    if (mode === 'stale') return (p.artifact_age_days || 0) >= 365;
-    if (mode === 'shadow') return !!p.is_unmapped;
-    return true;
-  });
+  const { eolCount, staleCount, shadowCount } = countLegacySignals(items);
+  const filtered = filterLegacyProcesses(items, mode);
 
   return (
     <div className="space-y-5">

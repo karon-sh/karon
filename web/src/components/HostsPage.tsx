@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Lock, Radio, Server, ShieldAlert } from 'lucide-react';
 import { api } from '../api';
 import type { AgentFleetSummary, HostSummary } from '../types';
+import { extractDistinctPlatforms, filterHostsByPlatform } from '../utils/inventoryFilters';
 import { EOLBadge, PlatformBadge, RuntimeBadge } from './Badges';
 
 interface Props {
@@ -38,8 +39,8 @@ export function HostsPage({ hosts }: Props) {
     };
   }, [hosts.length]);
 
-  const platforms = Array.from(new Set(hosts.map((h) => h.platform).filter(Boolean))).sort();
-  const filtered = platform === 'all' ? hosts : hosts.filter((h) => h.platform === platform);
+  const platforms = extractDistinctPlatforms(hosts);
+  const filtered = filterHostsByPlatform(hosts, platform);
   const expiringMTLS = (fleet?.mtls_expiring_soon || 0) + (fleet?.mtls_expired || 0);
 
   return (

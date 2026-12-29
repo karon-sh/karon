@@ -21,6 +21,7 @@ import (
 //   - block comments (/* ... */)
 //   - PostgreSQL dollar-quoted strings ($$...$$ or $tag$...$tag$)
 func TestDialectOracle_RebindSQLCommentsQuotesAndPlaceholders(t *testing.T) {
+	t.Parallel()
 	// Direct regression cases that previously corrupted Postgres queries:
 	cases := []struct {
 		name string
@@ -124,6 +125,7 @@ func TestDialectOracle_RebindSQLCommentsQuotesAndPlaceholders(t *testing.T) {
 //      len(curr) == AddedCount + UpgradedCount + UnchangedCount
 // 4. Diff output ordering is 100% deterministic across repeated evaluations.
 func TestSBOMDiffOracle_GroupIdentityDeterminismAndConservation(t *testing.T) {
+	t.Parallel()
 	// 1. Direct regression: two Maven artifacts sharing Name="core" in different Groups must not collide!
 	bom1 := model.CycloneDXBOM{
 		BOMFormat: "CycloneDX", SpecVersion: "1.5",
@@ -140,13 +142,19 @@ func TestSBOMDiffOracle_GroupIdentityDeterminismAndConservation(t *testing.T) {
 	}
 
 	// 2. Property: conservation law & determinism across random two-snapshot SBOM transitions.
+	ctx := context.Background()
+	st, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
 	rapid.Check(t, func(rt *rapid.T) {
-		ctx := context.Background()
-		st, err := OpenStore(":memory:")
-		if err != nil {
-			rt.Fatal(err)
+		for _, tbl := range []string{"snapshots", "components", "apps", "hosts", "change_events"} {
+			if _, err := st.exec(ctx, "DELETE FROM "+tbl); err != nil {
+				rt.Fatal(err)
+			}
 		}
-		defer st.Close()
 
 		type compSpec struct {
 			eco, group, name string

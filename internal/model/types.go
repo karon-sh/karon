@@ -118,6 +118,11 @@ type TLSCertInfo struct {
 	Status          string `json:"status"` // expired, expiring_soon, warning, valid
 	ProcessName     string `json:"process_name,omitempty"`
 	ServedDir       string `json:"served_dir,omitempty"`
+	PublicKeyAlgo   string `json:"public_key_algo,omitempty"` // RSA, ECDSA, Ed25519, DSA, ML-DSA, UNKNOWN
+	KeySizeBits     int    `json:"key_size_bits,omitempty"`   // e.g. 1024, 2048, 4096, 256, 384
+	TLSVersion      string `json:"tls_version,omitempty"`     // e.g. TLS 1.3, TLS 1.2, TLS 1.1, TLS 1.0
+	CipherSuite     string `json:"cipher_suite,omitempty"`    // e.g. TLS_AES_256_GCM_SHA384
+	QuantumStatus   string `json:"quantum_status,omitempty"`  // quantum_safe, quantum_vulnerable, weak_classic
 }
 
 // ScannerInfo describes which SBOM extraction engines were used by the agent.
@@ -128,7 +133,7 @@ type ScannerInfo struct {
 	DurationMS    int64    `json:"duration_ms"`
 }
 
-// --- Standard CycloneDX 1.5 SBOM ---
+// --- Standard CycloneDX 1.5 / 1.6 SBOM + CBOM ---
 
 type CycloneDXBOM struct {
 	BOMFormat    string               `json:"bomFormat"`
@@ -162,15 +167,56 @@ type CycloneDXLicenseChoice struct {
 }
 
 type CycloneDXComponent struct {
-	BOMRef     string                   `json:"bom-ref,omitempty"`
-	Type       string                   `json:"type"` // library, framework, operating-system, application, platform
-	Group      string                   `json:"group,omitempty"`
-	Name       string                   `json:"name"`
-	Version    string                   `json:"version"`
-	PURL       string                   `json:"purl,omitempty"`
-	Scope      string                   `json:"scope,omitempty"`
-	Licenses   []CycloneDXLicenseChoice `json:"licenses,omitempty"`
-	Properties []CycloneDXProperty      `json:"properties,omitempty"`
+	BOMRef           string                     `json:"bom-ref,omitempty"`
+	Type             string                     `json:"type"` // library, framework, operating-system, application, platform, machine-learning-model, cryptographic-asset
+	Group            string                     `json:"group,omitempty"`
+	Name             string                     `json:"name"`
+	Version          string                     `json:"version"`
+	PURL             string                     `json:"purl,omitempty"`
+	Scope            string                     `json:"scope,omitempty"`
+	Licenses         []CycloneDXLicenseChoice   `json:"licenses,omitempty"`
+	Properties       []CycloneDXProperty        `json:"properties,omitempty"`
+	CryptoProperties *CycloneDXCryptoProperties `json:"cryptoProperties,omitempty"`
+}
+
+// CycloneDXCryptoProperties represents CycloneDX 1.6 Cryptography Bill of Materials (CBOM) properties.
+type CycloneDXCryptoProperties struct {
+	AssetType             string                          `json:"assetType"` // algorithm, certificate, protocol, related-crypto-material
+	AlgorithmProperties   *CycloneDXAlgorithmProperties   `json:"algorithmProperties,omitempty"`
+	CertificateProperties *CycloneDXCertificateProperties `json:"certificateProperties,omitempty"`
+	ProtocolProperties    *CycloneDXProtocolProperties    `json:"protocolProperties,omitempty"`
+}
+
+// CycloneDXAlgorithmProperties describes a cryptographic algorithm asset per CycloneDX 1.6 CBOM.
+type CycloneDXAlgorithmProperties struct {
+	Primitive                string   `json:"primitive,omitempty"`
+	ParameterSetIdentifier   string   `json:"parameterSetIdentifier,omitempty"`
+	CryptoFunctions          []string `json:"cryptoFunctions,omitempty"`
+	ClassicalSecurityLevel   int      `json:"classicalSecurityLevel,omitempty"`
+	NistQuantumSecurityLevel int      `json:"nistQuantumSecurityLevel,omitempty"`
+}
+
+// CycloneDXCertificateProperties describes an X.509 certificate asset per CycloneDX 1.6 CBOM.
+type CycloneDXCertificateProperties struct {
+	SubjectName           string `json:"subjectName,omitempty"`
+	IssuerName            string `json:"issuerName,omitempty"`
+	NotValidBefore        string `json:"notValidBefore,omitempty"`
+	NotValidAfter         string `json:"notValidAfter,omitempty"`
+	SignatureAlgorithmRef string `json:"signatureAlgorithmRef,omitempty"`
+	SubjectPublicKeyRef   string `json:"subjectPublicKeyRef,omitempty"`
+}
+
+// CycloneDXProtocolProperties describes a cryptographic transport protocol (e.g. TLS) per CycloneDX 1.6 CBOM.
+type CycloneDXProtocolProperties struct {
+	Type         string                 `json:"type,omitempty"`
+	Version      string                 `json:"version,omitempty"`
+	CipherSuites []CycloneDXCipherSuite `json:"cipherSuites,omitempty"`
+}
+
+// CycloneDXCipherSuite describes a negotiated or configured cipher suite per CycloneDX 1.6 CBOM.
+type CycloneDXCipherSuite struct {
+	Name       string   `json:"name"`
+	Algorithms []string `json:"algorithms,omitempty"`
 }
 
 // PrimaryLicense returns the first SPDX license ID, expression, or name present on the component.

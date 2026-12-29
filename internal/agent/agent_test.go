@@ -262,7 +262,7 @@ require (
 	}
 
 	bom, info := collector.Collect(host, procs)
-	if bom.BOMFormat != "CycloneDX" || bom.SpecVersion != "1.5" {
+	if bom.BOMFormat != "CycloneDX" || bom.SpecVersion != "1.6" {
 		t.Fatalf("unexpected BOM header: %s %s", bom.BOMFormat, bom.SpecVersion)
 	}
 	if len(info.ScannedPaths) != 4 {

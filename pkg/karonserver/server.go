@@ -43,11 +43,35 @@ type (
 	DistinctQueryComponent  = server.DistinctQueryComponent
 	SharedIntelCacheSummary = server.SharedIntelCacheSummary
 	PruneResult             = server.PruneResult
-	OverviewResponse        = server.OverviewResponse
-	AppSummary              = server.AppSummary
-	HostSummary             = server.HostSummary
-	ComplianceReport        = server.ComplianceReport
-	SCIMUser                = server.SCIMUser
+	OverviewResponse             = server.OverviewResponse
+	AppSummary                   = server.AppSummary
+	HostSummary                  = server.HostSummary
+	ComplianceReport             = server.ComplianceReport
+	ComplianceFrameworkDef       = server.ComplianceFrameworkDef
+	ComplianceControlDef         = server.ComplianceControlDef
+	ComplianceFrameworksResponse = server.ComplianceFrameworksResponse
+	CBOMReport                   = server.CBOMReport
+	CBOMSummary                  = server.CBOMSummary
+	AIRadarReport                = server.AIRadarReport
+	AIRadarSummary               = server.AIRadarSummary
+	PolicyRule                   = server.PolicyRule
+	PolicyMatch                  = server.PolicyMatch
+	PolicyEvaluationReport       = server.PolicyEvaluationReport
+	PolicySchemaResponse         = server.PolicySchemaResponse
+	IntelBundleManifest          = server.IntelBundleManifest
+	IntelBundleCounts            = server.IntelBundleCounts
+	IntelBundleImportRecord      = server.IntelBundleImportRecord
+	IntelBundleStatusResponse    = server.IntelBundleStatusResponse
+	EOLProductExport             = server.EOLProductExport
+	EOLCycleExport               = server.EOLCycleExport
+	RemediationCampaign          = server.RemediationCampaign
+	CampaignTarget               = server.CampaignTarget
+	CreateCampaignRequest        = server.CreateCampaignRequest
+	UpdateCampaignRequest        = server.UpdateCampaignRequest
+	VerifyCampaignResult         = server.VerifyCampaignResult
+	GitConfig                    = server.GitConfig
+	GitPRResult                  = server.GitPRResult
+	SCIMUser                     = server.SCIMUser
 	SCIMEmail               = server.SCIMEmail
 	SCIMGroup               = server.SCIMGroup
 	SCIMGroupMember         = server.SCIMGroupMember
@@ -121,4 +145,32 @@ func SignRollupHMAC(secret string, payload []byte) string {
 
 func VerifyRollupHMAC(secret, sigHeader string, payload []byte) bool {
 	return server.VerifyRollupHMAC(secret, sigHeader, payload)
+}
+
+func LoadPolicyRulesStrict(path string) ([]PolicyRule, string, error) {
+	return server.LoadPolicyRulesStrict(path)
+}
+
+func LoadCompliancePacksStrict(path string) ([]ComplianceFrameworkDef, error) {
+	return server.LoadCompliancePacksStrict(path)
+}
+
+func GenerateIntelKeypair(dir string) (privPath, pubPath, keyID string, err error) {
+	return server.GenerateIntelKeypair(dir)
+}
+
+func ExportIntelBundle(ctx context.Context, store *Store, signingPrivKeyPath string) ([]byte, *IntelBundleManifest, error) {
+	return server.ExportIntelBundle(ctx, store, signingPrivKeyPath)
+}
+
+func ImportIntelBundle(ctx context.Context, store *Store, rawGzipOrJSON []byte, verifyPubKeyPath, actor string) (*IntelBundleImportRecord, error) {
+	return server.ImportIntelBundle(ctx, store, rawGzipOrJSON, verifyPubKeyPath, actor)
+}
+
+func ExportEOLCatalog() []EOLProductExport {
+	return server.ExportEOLCatalog()
+}
+
+func ImportEOLCatalog(products []EOLProductExport) int {
+	return server.ImportEOLCatalog(products)
 }
