@@ -16,9 +16,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/karon-sh/karon/internal/model"
 	gnet "github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/process"
-	"github.com/karon-sh/karon/internal/model"
 )
 
 var (
@@ -76,11 +76,7 @@ func (c *ProcessCrawler) boundCaches() {
 // Crawl discovers all running application runtimes and services on the host.
 func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 	c.boundCaches()
-	if c.k8sMapper != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = c.k8sMapper.Refresh(ctx)
-		cancel()
-	}
+	c.refreshK8sMapper()
 	procs, err := process.Processes()
 	if err != nil {
 		return nil, err
@@ -91,169 +87,211 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 
 	var results []model.ProcessInfo
 	for _, p := range procs {
-		if p.Pid == selfPID {
-			continue
-		}
-
-		name, err := p.Name()
-		if err != nil || name == "" {
-			continue
-		}
-
-		exe, _ := p.Exe()
-		args, _ := p.CmdlineSlice()
-		cmdline := strings.Join(args, " ")
-		if cmdline == "" {
-			cmdline, _ = p.Cmdline()
-		}
-		cwd, _ := p.Cwd()
-
-		if c.isExcluded(exe, cwd, cmdline) {
-			continue
-		}
-
-		info := c.classifyProcess(p.Pid, name, exe, args, cmdline, cwd)
-		if info == nil {
-			continue
-		}
-
-		// Read process environ once if needed for container runtime fallback or Git/OCI provenance
-		var envs []string
-		if envList, err := p.Environ(); err == nil {
-			envs = envList
-		}
-		if info.RuntimeVersion == "" && len(envs) > 0 {
-			applyEnvVersionFallback(info, envs)
-		}
-
-		if ppid, err := p.Ppid(); err == nil {
-			info.PPID = ppid
-		}
-		if user, err := p.Username(); err == nil {
-			info.User = user
-		}
-		if memInfo, err := p.MemoryInfo(); err == nil && memInfo != nil {
-			info.MemoryRSSMB = float64(memInfo.RSS) / (1024 * 1024)
-		}
-		if ct, err := p.CreateTime(); err == nil && ct > 0 {
-			info.StartedAt = time.UnixMilli(ct).UTC()
-		}
-		if pb, ok := portMap[p.Pid]; ok {
-			if len(pb.ports) > 0 {
-				info.ListeningPorts = pb.ports
-				info.ListeningBindings = pb.bindings
-				info.Exposure = pb.exposure
-			}
-			info.OutboundConns = pb.outbound
-		}
-		if _, secretCount := RedactCmdlineWithCount(cmdline); secretCount > 0 {
-			info.RedactedSecrets = secretCount
-		}
-		if info.Exposure == "" {
-			if len(info.ListeningPorts) > 0 {
-				info.Exposure = "network"
-			} else {
-				info.Exposure = "none"
-			}
-		}
-
-		if info.ServedDir == "" && cwd != "" {
-			info.ServedDir = cwd
-		}
-		DetectProcessProvenance(info, c.goInfoCache[info.Exe], envs)
-		appName, matched := c.cfg.ResolveAppMapping(info.ServedDir, info.Cmdline)
-		info.AppName = appName
-		if c.k8sMapper != nil {
-			if podMeta, ok := c.k8sMapper.LookupPID(p.Pid); ok {
-				if !matched && podMeta.AppName != "" {
-					info.AppName = podMeta.AppName
-					matched = true
-				}
-				if info.ImageRef == "" && podMeta.ImageRef != "" {
-					info.ImageRef = podMeta.ImageRef
-				}
-				if info.ImageSpec == "" && podMeta.ImageSpec != "" {
-					info.ImageSpec = podMeta.ImageSpec
-				}
-				if info.ImageSigned == nil && podMeta.ImageSigned != nil {
-					signed := *podMeta.ImageSigned
-					info.ImageSigned = &signed
-				}
-				// Tag common K8s cluster add-on workloads for clearer visibility in the Runtime Matrix
-				lowPodApp := strings.ToLower(podMeta.AppName + " " + podMeta.PodName)
-				if info.Framework == "" {
-					switch {
-					case strings.Contains(lowPodApp, "ingress-nginx"):
-						info.Framework = "ingress-nginx"
-					case strings.Contains(lowPodApp, "coredns"):
-						info.Framework = "CoreDNS"
-					case strings.Contains(lowPodApp, "cert-manager"):
-						info.Framework = "cert-manager"
-					}
-				}
-			}
-			// Enrich outbound TCP edges targeting Kubernetes ClusterIPs or backing Pod IPs.
-			for i := range info.OutboundConns {
-				if info.OutboundConns[i].RemoteHost == "" {
-					if targetHost, ok := c.k8sMapper.ResolveTargetIP(info.OutboundConns[i].RemoteIP); ok {
-						info.OutboundConns[i].RemoteHost = targetHost
-					}
-				}
-			}
-		}
-		if len(c.cfg.AppMappings) > 0 && !matched {
-			info.IsUnmapped = true
-		}
-		info.ArtifactModifiedAt = detectArtifactModTime(info.ServedDir, info.Entrypoint, info.Exe)
-
-		results = append(results, *info)
-	}
-
-	// Optional read-only Linux conntrack short-lived TCP flow enrichment (opt-in via --net-conntrack).
-	if c.cfg.Scan.NetConntrack && len(results) > 0 {
-		if ctConns := CollectConntrackOutbound(collectLocalInterfaceIPs()); len(ctConns) > 0 {
-			existing := make(map[string]bool)
-			for _, proc := range results {
-				for _, oc := range proc.OutboundConns {
-					existing[fmt.Sprintf("%s:%d", oc.RemoteIP, oc.RemotePort)] = true
-				}
-			}
-			for _, oc := range ctConns {
-				k := fmt.Sprintf("%s:%d", oc.RemoteIP, oc.RemotePort)
-				if existing[k] {
-					continue
-				}
-				if c.k8sMapper != nil && oc.RemoteHost == "" {
-					if targetHost, ok := c.k8sMapper.ResolveTargetIP(oc.RemoteIP); ok {
-						oc.RemoteHost = targetHost
-					}
-				}
-				existing[k] = true
-				if len(results[0].OutboundConns) < 40 {
-					results[0].OutboundConns = append(results[0].OutboundConns, oc)
-				}
-			}
+		if info := c.inspectRunningProcess(p, selfPID, portMap); info != nil {
+			results = append(results, *info)
 		}
 	}
 
-	// Emit Kubernetes control-plane version entry when running inside a K8s cluster so cluster EOL
-	// surfaces automatically in Karon's Legacy & EOL Radar alongside node workloads.
-	if c.k8sMapper != nil {
-		if k8sVer := c.k8sMapper.ServerVersion(); k8sVer != "" {
-			results = append(results, model.ProcessInfo{
-				PID:            0,
-				Name:           "kube-apiserver",
-				AppName:        "kubernetes-control-plane",
-				Runtime:        "kubernetes",
-				RuntimeVersion: k8sVer,
-				RuntimeDetail:  "Kubernetes Control Plane v" + k8sVer,
-				Framework:      "Kubernetes Control Plane",
-				Exposure:       "network",
-			})
-		}
-	}
-
+	c.mergeConntrackOutbound(results)
+	results = c.appendK8sControlPlane(results)
 	return results, nil
+}
+
+func (c *ProcessCrawler) refreshK8sMapper() {
+	if c.k8sMapper == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = c.k8sMapper.Refresh(ctx)
+}
+
+func (c *ProcessCrawler) inspectRunningProcess(p *process.Process, selfPID int32, portMap map[int32]pidPortBinding) *model.ProcessInfo {
+	if p.Pid == selfPID {
+		return nil
+	}
+	name, err := p.Name()
+	if err != nil || name == "" {
+		return nil
+	}
+
+	exe, _ := p.Exe()
+	args, _ := p.CmdlineSlice()
+	cmdline := strings.Join(args, " ")
+	if cmdline == "" {
+		cmdline, _ = p.Cmdline()
+	}
+	cwd, _ := p.Cwd()
+
+	if c.isExcluded(exe, cwd, cmdline) {
+		return nil
+	}
+
+	info := c.classifyProcess(p.Pid, name, exe, args, cmdline, cwd)
+	if info == nil {
+		return nil
+	}
+
+	c.enrichProcessRuntimeMetadata(p, info, cmdline, cwd, portMap)
+	return info
+}
+
+func (c *ProcessCrawler) enrichProcessRuntimeMetadata(p *process.Process, info *model.ProcessInfo, cmdline, cwd string, portMap map[int32]pidPortBinding) {
+	var envs []string
+	if envList, err := p.Environ(); err == nil {
+		envs = envList
+	}
+	if info.RuntimeVersion == "" && len(envs) > 0 {
+		applyEnvVersionFallback(info, envs)
+	}
+
+	populateProcessStats(p, info)
+	applyProcessPortBindings(info, portMap[p.Pid])
+
+	if _, secretCount := RedactCmdlineWithCount(cmdline); secretCount > 0 {
+		info.RedactedSecrets = secretCount
+	}
+	if info.ServedDir == "" && cwd != "" {
+		info.ServedDir = cwd
+	}
+	DetectProcessProvenance(info, c.goInfoCache[info.Exe], envs)
+
+	appName, matched := c.cfg.ResolveAppMapping(info.ServedDir, info.Cmdline)
+	info.AppName = appName
+	if c.k8sMapper != nil {
+		c.applyK8sProcessMetadata(p.Pid, info, &matched)
+	}
+	if len(c.cfg.AppMappings) > 0 && !matched {
+		info.IsUnmapped = true
+	}
+	info.ArtifactModifiedAt = detectArtifactModTime(info.ServedDir, info.Entrypoint, info.Exe)
+}
+
+func populateProcessStats(p *process.Process, info *model.ProcessInfo) {
+	if ppid, err := p.Ppid(); err == nil {
+		info.PPID = ppid
+	}
+	if user, err := p.Username(); err == nil {
+		info.User = user
+	}
+	if memInfo, err := p.MemoryInfo(); err == nil && memInfo != nil {
+		info.MemoryRSSMB = float64(memInfo.RSS) / (1024 * 1024)
+	}
+	if ct, err := p.CreateTime(); err == nil && ct > 0 {
+		info.StartedAt = time.UnixMilli(ct).UTC()
+	}
+}
+
+func applyProcessPortBindings(info *model.ProcessInfo, pb pidPortBinding) {
+	if len(pb.ports) > 0 {
+		info.ListeningPorts = pb.ports
+		info.ListeningBindings = pb.bindings
+		info.Exposure = pb.exposure
+	}
+	if len(pb.outbound) > 0 {
+		info.OutboundConns = pb.outbound
+	}
+	if info.Exposure == "" {
+		if len(info.ListeningPorts) > 0 {
+			info.Exposure = "network"
+		} else {
+			info.Exposure = "none"
+		}
+	}
+}
+
+func (c *ProcessCrawler) applyK8sProcessMetadata(pid int32, info *model.ProcessInfo, matched *bool) {
+	if podMeta, ok := c.k8sMapper.LookupPID(pid); ok {
+		if !*matched && podMeta.AppName != "" {
+			info.AppName = podMeta.AppName
+			*matched = true
+		}
+		if info.ImageRef == "" && podMeta.ImageRef != "" {
+			info.ImageRef = podMeta.ImageRef
+		}
+		if info.ImageSpec == "" && podMeta.ImageSpec != "" {
+			info.ImageSpec = podMeta.ImageSpec
+		}
+		if info.ImageSigned == nil && podMeta.ImageSigned != nil {
+			signed := *podMeta.ImageSigned
+			info.ImageSigned = &signed
+		}
+		if info.Framework == "" {
+			info.Framework = detectK8sAddonFramework(podMeta.AppName, podMeta.PodName)
+		}
+	}
+	for i := range info.OutboundConns {
+		if info.OutboundConns[i].RemoteHost == "" {
+			if targetHost, ok := c.k8sMapper.ResolveTargetIP(info.OutboundConns[i].RemoteIP); ok {
+				info.OutboundConns[i].RemoteHost = targetHost
+			}
+		}
+	}
+}
+
+func detectK8sAddonFramework(appName, podName string) string {
+	lowPodApp := strings.ToLower(appName + " " + podName)
+	switch {
+	case strings.Contains(lowPodApp, "ingress-nginx"):
+		return "ingress-nginx"
+	case strings.Contains(lowPodApp, "coredns"):
+		return "CoreDNS"
+	case strings.Contains(lowPodApp, "cert-manager"):
+		return "cert-manager"
+	default:
+		return ""
+	}
+}
+
+func (c *ProcessCrawler) mergeConntrackOutbound(results []model.ProcessInfo) {
+	if !c.cfg.Scan.NetConntrack || len(results) == 0 {
+		return
+	}
+	ctConns := CollectConntrackOutbound(collectLocalInterfaceIPs())
+	if len(ctConns) == 0 {
+		return
+	}
+	existing := make(map[string]bool)
+	for _, proc := range results {
+		for _, oc := range proc.OutboundConns {
+			existing[fmt.Sprintf("%s:%d", oc.RemoteIP, oc.RemotePort)] = true
+		}
+	}
+	for _, oc := range ctConns {
+		k := fmt.Sprintf("%s:%d", oc.RemoteIP, oc.RemotePort)
+		if existing[k] {
+			continue
+		}
+		if c.k8sMapper != nil && oc.RemoteHost == "" {
+			if targetHost, ok := c.k8sMapper.ResolveTargetIP(oc.RemoteIP); ok {
+				oc.RemoteHost = targetHost
+			}
+		}
+		existing[k] = true
+		if len(results[0].OutboundConns) < 40 {
+			results[0].OutboundConns = append(results[0].OutboundConns, oc)
+		}
+	}
+}
+
+func (c *ProcessCrawler) appendK8sControlPlane(results []model.ProcessInfo) []model.ProcessInfo {
+	if c.k8sMapper == nil {
+		return results
+	}
+	k8sVer := c.k8sMapper.ServerVersion()
+	if k8sVer == "" {
+		return results
+	}
+	return append(results, model.ProcessInfo{
+		PID:            0,
+		Name:           "kube-apiserver",
+		AppName:        "kubernetes-control-plane",
+		Runtime:        "kubernetes",
+		RuntimeVersion: k8sVer,
+		RuntimeDetail:  "Kubernetes Control Plane v" + k8sVer,
+		Framework:      "Kubernetes Control Plane",
+		Exposure:       "network",
+	})
 }
 
 func collectLocalInterfaceIPs() []string {
@@ -317,6 +355,38 @@ func (c *ProcessCrawler) isExcluded(exe, cwd, cmdline string) bool {
 	return false
 }
 
+type simpleServiceSpec struct {
+	runtime    string
+	versionArg string
+	framework  string
+	webServer  string
+}
+
+var simpleServiceSpecs = map[string]simpleServiceSpec{
+	"nginx":        {runtime: "nginx", versionArg: "-v", webServer: "nginx"},
+	"httpd":        {runtime: "apache", versionArg: "-v", webServer: "apache"},
+	"apache2":      {runtime: "apache", versionArg: "-v", webServer: "apache"},
+	"postgres":     {runtime: "postgres", versionArg: "--version"},
+	"postgresql":   {runtime: "postgres", versionArg: "--version"},
+	"redis-server": {runtime: "redis", versionArg: "--version"},
+	"mysqld":       {runtime: "mysql", versionArg: "--version"},
+	"mariadbd":     {runtime: "mariadb", versionArg: "--version"},
+	"mongod":       {runtime: "mongodb", versionArg: "--version"},
+	"envoy":        {runtime: "envoy", versionArg: "--version"},
+	"haproxy":      {runtime: "haproxy", versionArg: "-v"},
+	"sqlservr":     {runtime: "mssql", versionArg: "-v", framework: "Microsoft SQL Server"},
+}
+
+var cobolRunnerNames = map[string]bool{
+	"cobcrun":  true,
+	"cobrun":   true,
+	"cobrun_t": true,
+	"rts64":    true,
+	"rts32":    true,
+	"casstart": true,
+	"cassi":    true,
+}
+
 func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []string, cmdline, cwd string) *model.ProcessInfo {
 	baseName := strings.TrimSuffix(strings.ToLower(name), ".exe")
 	exeBase := strings.TrimSuffix(strings.ToLower(filepath.Base(exe)), ".exe")
@@ -332,171 +402,188 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		Cwd:     cwd,
 	}
 
-	switch {
-	// 1. Java / Kotlin / Scala (JVM)
-	case exeBase == "java" || baseName == "java" || strings.HasSuffix(strings.ToLower(exe), "/bin/java"):
-		c.inspectJVM(pi, args)
-		return pi
-
-	// 2. Node.js / TypeScript / Bun / Deno
-	case exeBase == "node" || exeBase == "nodejs" || baseName == "node" ||
-		exeBase == "tsx" || baseName == "tsx" || exeBase == "ts-node" || baseName == "ts-node":
-		c.inspectNode(pi, "nodejs", args)
-		return pi
-	case exeBase == "bun" || baseName == "bun":
-		c.inspectNode(pi, "bun", args)
-		return pi
-	case exeBase == "deno" || baseName == "deno":
-		c.inspectNode(pi, "deno", args)
-		return pi
-
-	// 2b. AI / LLM Inference Servers & Vector Databases (checked before Python so vLLM/LiteLLM/ChromaDB are elevated)
-	case c.classifyAIRuntime(pi, exeBase, baseName, cmdline, args):
-		return pi
-
-	// 3. Python
-	case strings.HasPrefix(exeBase, "python") || strings.HasPrefix(baseName, "python") ||
-		exeBase == "uvicorn" || exeBase == "gunicorn" || exeBase == "celery":
-		c.inspectPython(pi, args)
-		return pi
-
-	// 4. .NET & Windows IIS Worker Process (w3wp.exe)
-	case exeBase == "dotnet" || baseName == "dotnet":
-		c.inspectDotnet(pi, args)
-		return pi
-	case exeBase == "w3wp" || baseName == "w3wp":
-		c.inspectIISWorker(pi, args, "")
-		return pi
-
-	// 5. Ruby
-	case strings.HasPrefix(exeBase, "ruby") || baseName == "ruby" || exeBase == "puma":
-		c.inspectRuby(pi, args)
-		return pi
-
-	// 6. PHP
-	case strings.HasPrefix(exeBase, "php") || strings.HasPrefix(baseName, "php"):
-		c.inspectPHP(pi, args)
-		return pi
-
-	// 7. Common Web Servers / API Gateways / Brokers / Datastores / Backend Infrastructure
-	case (exeBase == "openresty" || exeBase == "nginx" || baseName == "openresty") && strings.Contains(strings.ToLower(cmdline), "kong"):
-		c.classifyNativeBackendInfra(pi, exeBase, baseName, cmdline, args)
-		return pi
-	case exeBase == "nginx" || baseName == "nginx":
-		c.inspectSimpleService(pi, "nginx", "-v", args)
-		if root := detectWebServerRoot("nginx", args); root != "" {
-			pi.ServedDir = root
-		}
-		return pi
-	case exeBase == "httpd" || exeBase == "apache2" || baseName == "httpd" || baseName == "apache2":
-		c.inspectSimpleService(pi, "apache", "-v", args)
-		if root := detectWebServerRoot("apache", args); root != "" {
-			pi.ServedDir = root
-		}
-		return pi
-	case exeBase == "postgres" || exeBase == "postgresql" || baseName == "postgres":
-		c.inspectSimpleService(pi, "postgres", "--version", args)
-		return pi
-	case exeBase == "redis-server" || baseName == "redis-server":
-		c.inspectSimpleService(pi, "redis", "--version", args)
-		return pi
-	case exeBase == "mysqld" || exeBase == "mariadbd":
-		rt := "mysql"
-		if exeBase == "mariadbd" || baseName == "mariadbd" {
-			rt = "mariadb"
-		}
-		c.inspectSimpleService(pi, rt, "--version", args)
-		return pi
-	case exeBase == "mongod":
-		c.inspectSimpleService(pi, "mongodb", "--version", args)
-		return pi
-	case exeBase == "envoy":
-		c.inspectSimpleService(pi, "envoy", "--version", args)
-		return pi
-	case exeBase == "haproxy":
-		c.inspectSimpleService(pi, "haproxy", "-v", args)
-		return pi
-	case exeBase == "sqlservr" || baseName == "sqlservr":
-		c.inspectSimpleService(pi, "mssql", "-v", args)
-		pi.Framework = "Microsoft SQL Server"
-		return pi
-	case exeBase == "tnslsnr" || strings.HasPrefix(baseName, "ora_pmon_"):
-		pi.Runtime = "oracle-db"
-		pi.Framework = "Oracle Database"
-		pi.Entrypoint = name
-		pi.ServedDir = cwd
-		return pi
-	case (exeBase == "beam.smp" || baseName == "beam.smp") && strings.Contains(strings.ToLower(cmdline), "rabbit"):
-		inspectRabbitMQ(pi, args, cmdline)
-		return pi
-	case exeBase == "beam.smp" || baseName == "beam.smp" || exeBase == "elixir" || baseName == "elixir" || exeBase == "iex":
-		c.inspectElixir(pi, args)
-		return pi
-	case c.classifyNativeBackendInfra(pi, exeBase, baseName, cmdline, args):
-		return pi
-
-	// 8. COBOL Runtime Runners (GnuCOBOL cobcrun, Micro Focus / Rocket cobrun/rts64/casstart)
-	case exeBase == "cobcrun" || baseName == "cobcrun" ||
-		exeBase == "cobrun" || exeBase == "cobrun_t" ||
-		exeBase == "rts64" || exeBase == "rts32" ||
-		exeBase == "casstart" || exeBase == "cassi":
-		c.inspectCobolRunner(pi, exeBase, args)
+	if c.classifyManagedRuntime(pi, exeBase, baseName, exe, cmdline, args) {
 		return pi
 	}
-
-	// 9. Inspect compiled native binaries: Go, Rust, Swift, COBOL, and C/C++ (read-only; supports cross-ns /proc/<pid>/exe on Linux)
-	if exe != "" && !isSystemNoiseBinary(exe) {
-		inspectExe := exe
-		if runtime.GOOS == "linux" && pid > 0 && !fileExists(inspectExe) {
-			procExe := fmt.Sprintf("/proc/%d/exe", pid)
-			if fileExists(procExe) {
-				inspectExe = procExe
-			}
-		}
-		if bi := c.readGoBuildInfo(inspectExe); bi != nil {
-			c.inspectGoBinary(pi, bi)
-			return pi
-		}
-		if det := c.detectCompiledRust(inspectExe, cwd); det != nil {
-			pi.Runtime = det.runtime
-			pi.RuntimeVersion = det.version
-			pi.RuntimeDetail = det.detail
-			pi.Framework = det.framework
-			pi.ServedDir = det.servedDir
-			pi.Entrypoint = filepath.Base(exe)
-			return pi
-		}
-		if det := c.detectCompiledSwift(inspectExe, cwd); det != nil {
-			pi.Runtime = det.runtime
-			pi.RuntimeVersion = det.version
-			pi.RuntimeDetail = det.detail
-			pi.Framework = det.framework
-			pi.ServedDir = det.servedDir
-			pi.Entrypoint = filepath.Base(exe)
-			return pi
-		}
-		if det := c.detectCompiledCobol(pid, exe); det != nil && det.matched {
-			c.inspectCompiledCobol(pi, det)
-			return pi
-		}
-		if det := c.detectCompiledCCPP(inspectExe, cwd); det != nil {
-			pi.Runtime = det.runtime
-			pi.RuntimeVersion = det.version
-			pi.RuntimeDetail = det.detail
-			pi.Framework = det.framework
-			pi.ServedDir = det.servedDir
-			pi.Entrypoint = filepath.Base(exe)
-			return pi
-		}
+	if c.classifyServiceOrInfra(pi, exeBase, baseName, name, cmdline, cwd, args) {
+		return pi
 	}
-
+	if c.classifyCompiledBinary(pi, pid, exe, cwd) {
+		return pi
+	}
 	if c.cfg.Scan.IncludeAllProcs {
 		pi.Runtime = "native"
 		pi.ServedDir = cwd
 		return pi
 	}
-
 	return nil
+}
+
+func (c *ProcessCrawler) classifyManagedRuntime(pi *model.ProcessInfo, exeBase, baseName, exe, cmdline string, args []string) bool {
+	if isJVMProcess(exeBase, baseName, exe) {
+		c.inspectJVM(pi, args)
+		return true
+	}
+	if rt := matchJSRuntime(exeBase, baseName); rt != "" {
+		c.inspectNode(pi, rt, args)
+		return true
+	}
+	// Checked before Python so vLLM/LiteLLM/ChromaDB are elevated first.
+	if c.classifyAIRuntime(pi, exeBase, baseName, cmdline, args) {
+		return true
+	}
+	if isPythonProcess(exeBase, baseName) {
+		c.inspectPython(pi, args)
+		return true
+	}
+	if exeBase == "dotnet" || baseName == "dotnet" {
+		c.inspectDotnet(pi, args)
+		return true
+	}
+	if exeBase == "w3wp" || baseName == "w3wp" {
+		c.inspectIISWorker(pi, args, "")
+		return true
+	}
+	if strings.HasPrefix(exeBase, "ruby") || baseName == "ruby" || exeBase == "puma" {
+		c.inspectRuby(pi, args)
+		return true
+	}
+	if strings.HasPrefix(exeBase, "php") || strings.HasPrefix(baseName, "php") {
+		c.inspectPHP(pi, args)
+		return true
+	}
+	return false
+}
+
+func isJVMProcess(exeBase, baseName, exe string) bool {
+	return exeBase == "java" || baseName == "java" || strings.HasSuffix(strings.ToLower(exe), "/bin/java")
+}
+
+func matchJSRuntime(exeBase, baseName string) string {
+	switch {
+	case exeBase == "node" || exeBase == "nodejs" || baseName == "node" ||
+		exeBase == "tsx" || baseName == "tsx" || exeBase == "ts-node" || baseName == "ts-node":
+		return "nodejs"
+	case exeBase == "bun" || baseName == "bun":
+		return "bun"
+	case exeBase == "deno" || baseName == "deno":
+		return "deno"
+	default:
+		return ""
+	}
+}
+
+func isPythonProcess(exeBase, baseName string) bool {
+	return strings.HasPrefix(exeBase, "python") || strings.HasPrefix(baseName, "python") ||
+		exeBase == "uvicorn" || exeBase == "gunicorn" || exeBase == "celery"
+}
+
+func (c *ProcessCrawler) classifyServiceOrInfra(pi *model.ProcessInfo, exeBase, baseName, name, cmdline, cwd string, args []string) bool {
+	if (exeBase == "openresty" || exeBase == "nginx" || baseName == "openresty") && strings.Contains(strings.ToLower(cmdline), "kong") {
+		c.classifyNativeBackendInfra(pi, exeBase, baseName, cmdline, args)
+		return true
+	}
+	if spec, ok := lookupSimpleService(exeBase, baseName); ok {
+		c.inspectSimpleService(pi, spec.runtime, spec.versionArg, args)
+		if spec.webServer != "" {
+			if root := detectWebServerRoot(spec.webServer, args); root != "" {
+				pi.ServedDir = root
+			}
+		}
+		if spec.framework != "" {
+			pi.Framework = spec.framework
+		}
+		return true
+	}
+	if exeBase == "tnslsnr" || strings.HasPrefix(baseName, "ora_pmon_") {
+		pi.Runtime = "oracle-db"
+		pi.Framework = "Oracle Database"
+		pi.Entrypoint = name
+		pi.ServedDir = cwd
+		return true
+	}
+	if isBeamOrElixir(exeBase, baseName) {
+		if (exeBase == "beam.smp" || baseName == "beam.smp") && strings.Contains(strings.ToLower(cmdline), "rabbit") {
+			inspectRabbitMQ(pi, args, cmdline)
+			return true
+		}
+		c.inspectElixir(pi, args)
+		return true
+	}
+	if c.classifyNativeBackendInfra(pi, exeBase, baseName, cmdline, args) {
+		return true
+	}
+	if cobolRunnerNames[exeBase] || baseName == "cobcrun" {
+		c.inspectCobolRunner(pi, exeBase, args)
+		return true
+	}
+	return false
+}
+
+func lookupSimpleService(exeBase, baseName string) (simpleServiceSpec, bool) {
+	if exeBase == "mysqld" && baseName == "mariadbd" {
+		return simpleServiceSpecs["mariadbd"], true
+	}
+	if spec, ok := simpleServiceSpecs[exeBase]; ok {
+		return spec, true
+	}
+	switch baseName {
+	case "nginx", "httpd", "apache2", "postgres", "redis-server", "sqlservr":
+		return simpleServiceSpecs[baseName], true
+	}
+	return simpleServiceSpec{}, false
+}
+
+func isBeamOrElixir(exeBase, baseName string) bool {
+	return exeBase == "beam.smp" || baseName == "beam.smp" ||
+		exeBase == "elixir" || baseName == "elixir" || exeBase == "iex"
+}
+
+func (c *ProcessCrawler) classifyCompiledBinary(pi *model.ProcessInfo, pid int32, exe, cwd string) bool {
+	if exe == "" || isSystemNoiseBinary(exe) {
+		return false
+	}
+	inspectExe := resolveInspectableExe(pid, exe)
+	if bi := c.readGoBuildInfo(inspectExe); bi != nil {
+		c.inspectGoBinary(pi, bi)
+		return true
+	}
+	if det := c.detectCompiledRust(inspectExe, cwd); det != nil {
+		applyCompiledBinaryDetection(pi, exe, det)
+		return true
+	}
+	if det := c.detectCompiledSwift(inspectExe, cwd); det != nil {
+		applyCompiledBinaryDetection(pi, exe, det)
+		return true
+	}
+	if det := c.detectCompiledCobol(pid, exe); det != nil && det.matched {
+		c.inspectCompiledCobol(pi, det)
+		return true
+	}
+	if det := c.detectCompiledCCPP(inspectExe, cwd); det != nil {
+		applyCompiledBinaryDetection(pi, exe, det)
+		return true
+	}
+	return false
+}
+
+func resolveInspectableExe(pid int32, exe string) string {
+	if runtime.GOOS == "linux" && pid > 0 && !fileExists(exe) {
+		procExe := fmt.Sprintf("/proc/%d/exe", pid)
+		if fileExists(procExe) {
+			return procExe
+		}
+	}
+	return exe
+}
+
+func applyCompiledBinaryDetection(pi *model.ProcessInfo, exe string, det *nativeLangDetectResult) {
+	pi.Runtime = det.runtime
+	pi.RuntimeVersion = det.version
+	pi.RuntimeDetail = det.detail
+	pi.Framework = det.framework
+	pi.ServedDir = det.servedDir
+	pi.Entrypoint = filepath.Base(exe)
 }
 
 func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
@@ -505,11 +592,23 @@ func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
 	pi.RuntimeVersion = vr.version
 	pi.RuntimeDetail = vr.detail
 
-	var jarPath string
-	var classpath string
-	var catalinaBase string
-	var mainClass string
+	jarPath, classpath, catalinaBase, mainClass := parseJVMArgs(pi, args)
+	if mainClass != "" && pi.Entrypoint == "" {
+		pi.Entrypoint = mainClass
+	}
+	// Elevate JVM-hosted enterprise brokers, datastores & platform services into first-class runtimes.
+	if detectJVMBackendService(pi, args, classpath, mainClass, jarPath) {
+		return
+	}
+	applyTomcatServedDir(pi, catalinaBase)
+	applyJVMJarMetadata(pi, jarPath)
+	applyJVMClasspathLanguage(pi, classpath)
+	if pi.ServedDir == "" {
+		pi.ServedDir = resolveJVMServedDir(pi.Cwd, classpath)
+	}
+}
 
+func parseJVMArgs(pi *model.ProcessInfo, args []string) (jarPath, classpath, catalinaBase, mainClass string) {
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -535,74 +634,89 @@ func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
 			mainClass = arg
 		}
 	}
+	return jarPath, classpath, catalinaBase, mainClass
+}
 
-	if mainClass != "" && pi.Entrypoint == "" {
-		pi.Entrypoint = mainClass
-	}
-	// Elevate JVM-hosted enterprise brokers, datastores & platform services (Kafka, Elasticsearch, OpenSearch,
-	// Cassandra, ZooKeeper, ActiveMQ, Pulsar, Spark, Flink, Keycloak, Jenkins) into first-class runtimes.
-	if detectJVMBackendService(pi, args, classpath, mainClass, jarPath) {
+func applyTomcatServedDir(pi *model.ProcessInfo, catalinaBase string) {
+	if catalinaBase == "" {
 		return
 	}
-	if catalinaBase != "" {
-		pi.Framework = "Apache Tomcat"
-		webapps := filepath.Join(catalinaBase, "webapps")
-		if dirExists(webapps) {
-			pi.ServedDir = webapps
-		} else {
-			pi.ServedDir = catalinaBase
-		}
+	pi.Framework = "Apache Tomcat"
+	webapps := filepath.Join(catalinaBase, "webapps")
+	if dirExists(webapps) {
+		pi.ServedDir = webapps
+		return
 	}
+	pi.ServedDir = catalinaBase
+}
 
-	// Inspect JAR contents for Kotlin / Scala / Spring Boot / Micronaut / Quarkus / Akka / Play
-	if jarPath != "" && fileExists(jarPath) {
-		jvmLang, langVer, framework := inspectJarMetadata(jarPath)
-		if jvmLang == "kotlin" && langVer != "" {
-			pi.Runtime = "kotlin"
-			pi.RuntimeDetail = "Kotlin " + langVer + " on JVM " + pi.RuntimeVersion
-		} else if jvmLang == "scala" && langVer != "" {
-			pi.Runtime = "scala"
-			pi.RuntimeDetail = "Scala " + langVer + " on JVM " + pi.RuntimeVersion
-		}
-		if framework != "" {
-			pi.Framework = framework
-		}
+func applyJVMJarMetadata(pi *model.ProcessInfo, jarPath string) {
+	if jarPath == "" || !fileExists(jarPath) {
+		return
 	}
+	jvmLang, langVer, framework := inspectJarMetadata(jarPath)
+	if jvmLang == "kotlin" && langVer != "" {
+		pi.Runtime = "kotlin"
+		pi.RuntimeDetail = "Kotlin " + langVer + " on JVM " + pi.RuntimeVersion
+	} else if jvmLang == "scala" && langVer != "" {
+		pi.Runtime = "scala"
+		pi.RuntimeDetail = "Scala " + langVer + " on JVM " + pi.RuntimeVersion
+	}
+	if framework != "" {
+		pi.Framework = framework
+	}
+}
 
-	// Also check classpath for Kotlin / Scala stdlib
-	if pi.Runtime == "java" {
-		lowCP := strings.ToLower(classpath)
-		if strings.Contains(lowCP, "kotlin") {
-			pi.Runtime = "kotlin"
-			if m := reKotlinJar.FindStringSubmatch(classpath); len(m) == 2 {
-				pi.RuntimeDetail = "Kotlin " + m[1] + " on JVM " + pi.RuntimeVersion
-			}
-		} else if strings.Contains(lowCP, "scala-library") || strings.Contains(lowCP, "scala3-library") {
-			pi.Runtime = "scala"
-			if m := reScalaJar.FindStringSubmatch(classpath); len(m) == 2 {
-				pi.RuntimeDetail = "Scala " + m[1] + " on JVM " + pi.RuntimeVersion
-			}
+func applyJVMClasspathLanguage(pi *model.ProcessInfo, classpath string) {
+	if pi.Runtime != "java" || classpath == "" {
+		return
+	}
+	lowCP := strings.ToLower(classpath)
+	if strings.Contains(lowCP, "kotlin") {
+		pi.Runtime = "kotlin"
+		if m := reKotlinJar.FindStringSubmatch(classpath); len(m) == 2 {
+			pi.RuntimeDetail = "Kotlin " + m[1] + " on JVM " + pi.RuntimeVersion
+		}
+		return
+	}
+	if strings.Contains(lowCP, "scala-library") || strings.Contains(lowCP, "scala3-library") {
+		pi.Runtime = "scala"
+		if m := reScalaJar.FindStringSubmatch(classpath); len(m) == 2 {
+			pi.RuntimeDetail = "Scala " + m[1] + " on JVM " + pi.RuntimeVersion
 		}
 	}
+}
 
-	if pi.ServedDir == "" {
-		// Try finding project root from classpath or cwd
-		if classpath != "" {
-			for _, entry := range strings.Split(classpath, string(os.PathListSeparator)) {
-				abs := resolvePath(pi.Cwd, entry)
-				if dirExists(abs) {
-					pi.ServedDir = abs
-					break
-				} else if fileExists(abs) {
-					pi.ServedDir = filepath.Dir(abs)
-					break
-				}
+func resolveJVMServedDir(cwd, classpath string) string {
+	if classpath != "" {
+		for _, entry := range strings.Split(classpath, string(os.PathListSeparator)) {
+			abs := resolvePath(cwd, entry)
+			if dirExists(abs) {
+				return abs
+			}
+			if fileExists(abs) {
+				return filepath.Dir(abs)
 			}
 		}
-		if pi.ServedDir == "" {
-			pi.ServedDir = pi.Cwd
-		}
 	}
+	return cwd
+}
+
+type jarFrameworkMatch struct {
+	needle    string
+	prefix    bool
+	framework string
+}
+
+var jarFrameworkMatches = []jarFrameworkMatch{
+	{needle: "BOOT-INF/", prefix: true, framework: "Spring Boot"},
+	{needle: "quarkus", framework: "Quarkus"},
+	{needle: "micronaut", framework: "Micronaut"},
+	{needle: "ktor", framework: "Ktor"},
+	{needle: "akka-actor", framework: "Akka / Pekko"},
+	{needle: "pekko-actor", framework: "Akka / Pekko"},
+	{needle: "play-server", framework: "Play Framework"},
+	{needle: "zio_", framework: "ZIO"},
 }
 
 func inspectJarMetadata(jarPath string) (jvmLang string, langVer string, framework string) {
@@ -615,40 +729,56 @@ func inspectJarMetadata(jarPath string) (jvmLang string, langVer string, framewo
 	for _, f := range r.File {
 		name := f.Name
 		if jvmLang == "" || langVer == "detected" {
-			if m := reKotlinJar.FindStringSubmatch(name); len(m) == 2 {
-				jvmLang, langVer = "kotlin", m[1]
-			} else if m := reScalaJar.FindStringSubmatch(name); len(m) == 2 {
-				jvmLang, langVer = "scala", m[1]
-			} else if jvmLang == "" && strings.Contains(name, "kotlin/KotlinVersion.class") {
-				jvmLang, langVer = "kotlin", "detected"
-			} else if jvmLang == "" && strings.Contains(name, "scala/Predef.class") {
-				jvmLang, langVer = "scala", "detected"
-			}
+			jvmLang, langVer = detectJarJVMLang(name, jvmLang, langVer)
 		}
 		if framework == "" || framework == "Spring Boot" {
-			if m := reSpringBootJar.FindStringSubmatch(name); len(m) == 2 {
-				framework = "Spring Boot " + m[1]
-			} else if framework == "" && strings.HasPrefix(name, "BOOT-INF/") {
-				framework = "Spring Boot"
-			} else if framework == "" && strings.Contains(name, "quarkus") {
-				framework = "Quarkus"
-			} else if framework == "" && strings.Contains(name, "micronaut") {
-				framework = "Micronaut"
-			} else if framework == "" && strings.Contains(name, "ktor") {
-				framework = "Ktor"
-			} else if framework == "" && (strings.Contains(name, "akka-actor") || strings.Contains(name, "pekko-actor")) {
-				framework = "Akka / Pekko"
-			} else if framework == "" && strings.Contains(name, "play-server") {
-				framework = "Play Framework"
-			} else if framework == "" && strings.Contains(name, "zio_") {
-				framework = "ZIO"
-			}
+			framework = detectJarFramework(name, framework)
 		}
 		if jvmLang != "" && langVer != "detected" && framework != "" && framework != "Spring Boot" {
 			break
 		}
 	}
 	return jvmLang, langVer, framework
+}
+
+func detectJarJVMLang(name, curLang, curVer string) (string, string) {
+	if m := reKotlinJar.FindStringSubmatch(name); len(m) == 2 {
+		return "kotlin", m[1]
+	}
+	if m := reScalaJar.FindStringSubmatch(name); len(m) == 2 {
+		return "scala", m[1]
+	}
+	if curLang != "" {
+		return curLang, curVer
+	}
+	if strings.Contains(name, "kotlin/KotlinVersion.class") {
+		return "kotlin", "detected"
+	}
+	if strings.Contains(name, "scala/Predef.class") {
+		return "scala", "detected"
+	}
+	return curLang, curVer
+}
+
+func detectJarFramework(name, curFramework string) string {
+	if m := reSpringBootJar.FindStringSubmatch(name); len(m) == 2 {
+		return "Spring Boot " + m[1]
+	}
+	if curFramework != "" {
+		return curFramework
+	}
+	for _, rule := range jarFrameworkMatches {
+		if rule.prefix {
+			if strings.HasPrefix(name, rule.needle) {
+				return rule.framework
+			}
+			continue
+		}
+		if strings.Contains(name, rule.needle) {
+			return rule.framework
+		}
+	}
+	return curFramework
 }
 
 func (c *ProcessCrawler) inspectNode(pi *model.ProcessInfo, runtimeName string, args []string) {
@@ -879,8 +1009,8 @@ func (c *ProcessCrawler) inspectPHP(pi *model.ProcessInfo, args []string) {
 }
 
 var (
-	reNginxBinVer  = regexp.MustCompile(`nginx/(\d+\.\d+\.\d+)`)
-	reApacheBinVer = regexp.MustCompile(`Apache/(\d+\.\d+\.\d+)`)
+	reNginxBinVer   = regexp.MustCompile(`nginx/(\d+\.\d+\.\d+)`)
+	reApacheBinVer  = regexp.MustCompile(`Apache/(\d+\.\d+\.\d+)`)
 	reHAProxyBinVer = regexp.MustCompile(`HAProxy\s+version\s+(\d+\.\d+\.\d+)`)
 )
 
@@ -1053,53 +1183,49 @@ func indexTCPConnections(conns []gnet.ConnectionStat) map[int32]pidPortBinding {
 	seenPort := make(map[int32]map[uint32]bool)
 	seenBind := make(map[int32]map[string]bool)
 	seenOut := make(map[int32]map[string]bool)
-	// Pass 1: collect all LISTEN sockets first so Pass 2 accurately distinguishes inbound vs outbound connections.
-	for _, conn := range conns {
-		if conn.Pid <= 0 {
-			continue
-		}
-		if conn.Status == "LISTEN" && conn.Laddr.Port > 0 {
-			if seenPort[conn.Pid] == nil {
-				seenPort[conn.Pid] = make(map[uint32]bool)
-				seenBind[conn.Pid] = make(map[string]bool)
-			}
-			entry := out[conn.Pid]
-			if !seenPort[conn.Pid][conn.Laddr.Port] {
-				seenPort[conn.Pid][conn.Laddr.Port] = true
-				entry.ports = append(entry.ports, conn.Laddr.Port)
-			}
-			ip := strings.TrimSpace(conn.Laddr.IP)
-			if ip == "" {
-				ip = "0.0.0.0"
-			}
-			bindStr := fmt.Sprintf("%s:%d", ip, conn.Laddr.Port)
-			if !seenBind[conn.Pid][bindStr] {
-				seenBind[conn.Pid][bindStr] = true
-				entry.bindings = append(entry.bindings, bindStr)
-			}
-			exp := classifyBindExposure(ip)
-			if exposureRank(exp) > exposureRank(entry.exposure) {
-				entry.exposure = exp
-			}
-			out[conn.Pid] = entry
-		}
-	}
 
-	// Pass 2: passively capture established outbound TCP dependencies (including DB2 :50000 & gRPC :50051).
+	indexTCPListeners(conns, out, seenPort, seenBind)
+	indexTCPOutbound(conns, out, seenPort, seenOut)
+	return out
+}
+
+// indexTCPListeners collects all LISTEN sockets first so Pass 2 accurately distinguishes inbound vs outbound connections.
+func indexTCPListeners(conns []gnet.ConnectionStat, out map[int32]pidPortBinding, seenPort map[int32]map[uint32]bool, seenBind map[int32]map[string]bool) {
 	for _, conn := range conns {
-		if conn.Pid <= 0 || conn.Status != "ESTABLISHED" || conn.Raddr.Port == 0 {
+		if conn.Pid <= 0 || conn.Status != "LISTEN" || conn.Laddr.Port == 0 {
 			continue
 		}
-		// Skip incoming connections terminating on a port this PID is listening on.
-		if seenPort[conn.Pid] != nil && seenPort[conn.Pid][conn.Laddr.Port] {
-			continue
+		if seenPort[conn.Pid] == nil {
+			seenPort[conn.Pid] = make(map[uint32]bool)
+			seenBind[conn.Pid] = make(map[string]bool)
 		}
-		// Allow well-known/registered service ports (< 32768) plus explicit high service ports (DB2 50000, gRPC 50051).
-		if conn.Raddr.Port >= 32768 && conn.Raddr.Port != 50000 && conn.Raddr.Port != 50051 {
-			continue
+		entry := out[conn.Pid]
+		if !seenPort[conn.Pid][conn.Laddr.Port] {
+			seenPort[conn.Pid][conn.Laddr.Port] = true
+			entry.ports = append(entry.ports, conn.Laddr.Port)
 		}
-		rip := strings.TrimSpace(conn.Raddr.IP)
-		if rip == "" || rip == "0.0.0.0" || rip == "::" {
+		ip := strings.TrimSpace(conn.Laddr.IP)
+		if ip == "" {
+			ip = "0.0.0.0"
+		}
+		bindStr := fmt.Sprintf("%s:%d", ip, conn.Laddr.Port)
+		if !seenBind[conn.Pid][bindStr] {
+			seenBind[conn.Pid][bindStr] = true
+			entry.bindings = append(entry.bindings, bindStr)
+		}
+		exp := classifyBindExposure(ip)
+		if exposureRank(exp) > exposureRank(entry.exposure) {
+			entry.exposure = exp
+		}
+		out[conn.Pid] = entry
+	}
+}
+
+// indexTCPOutbound passively captures established outbound TCP dependencies (including DB2 :50000 & gRPC :50051).
+func indexTCPOutbound(conns []gnet.ConnectionStat, out map[int32]pidPortBinding, seenPort map[int32]map[uint32]bool, seenOut map[int32]map[string]bool) {
+	for _, conn := range conns {
+		rip, ok := filterOutboundConn(conn, seenPort)
+		if !ok {
 			continue
 		}
 		if seenOut[conn.Pid] == nil {
@@ -1122,73 +1248,63 @@ func indexTCPConnections(conns []gnet.ConnectionStat) map[int32]pidPortBinding {
 		})
 		out[conn.Pid] = entry
 	}
-	return out
+}
+
+func filterOutboundConn(conn gnet.ConnectionStat, seenPort map[int32]map[uint32]bool) (string, bool) {
+	if conn.Pid <= 0 || conn.Status != "ESTABLISHED" || conn.Raddr.Port == 0 {
+		return "", false
+	}
+	if seenPort[conn.Pid] != nil && seenPort[conn.Pid][conn.Laddr.Port] {
+		return "", false
+	}
+	if conn.Raddr.Port >= 32768 && conn.Raddr.Port != 50000 && conn.Raddr.Port != 50051 {
+		return "", false
+	}
+	rip := strings.TrimSpace(conn.Raddr.IP)
+	if rip == "" || rip == "0.0.0.0" || rip == "::" {
+		return "", false
+	}
+	return rip, true
+}
+
+var servicePortProtocols = map[uint32]string{
+	5432: "postgres", 5433: "postgres",
+	1521: "oracle", 1522: "oracle", 2484: "oracle",
+	1433: "mssql",
+	3306: "mysql",
+	6379: "redis", 6380: "redis",
+	27017: "mongodb", 27018: "mongodb",
+	9092: "kafka", 9093: "kafka",
+	5672: "rabbitmq", 5671: "rabbitmq",
+	61616: "activemq",
+	446:   "db2", 50000: "db2",
+	1414: "ibm-mq",
+	9200: "elasticsearch",
+	2181: "zookeeper",
+	2379: "etcd", 2380: "etcd",
+	4222: "nats", 6222: "nats",
+	6650: "pulsar", 6651: "pulsar",
+	8123: "clickhouse", 9000: "clickhouse",
+	8200: "vault",
+	8500: "consul",
+	9042: "cassandra",
+	9090: "prometheus",
+	4317: "otlp", 4318: "otlp",
+	11211: "memcached",
+	11434: "ollama",
+	6333:  "qdrant", 6334: "qdrant",
+	19530: "milvus",
+	443:   "https", 8443: "https", 9443: "https", 9444: "https",
+	80: "http", 8080: "http", 8081: "http", 8000: "http", 3000: "http", 4000: "http", 5000: "http",
+	50051: "grpc",
 }
 
 // InferServiceProtocol maps well-known TCP service ports to readable protocol/datastore names.
 func InferServiceProtocol(port uint32) string {
-	switch port {
-	case 5432, 5433:
-		return "postgres"
-	case 1521, 1522, 2484:
-		return "oracle"
-	case 1433:
-		return "mssql"
-	case 3306:
-		return "mysql"
-	case 6379, 6380:
-		return "redis"
-	case 27017, 27018:
-		return "mongodb"
-	case 9092, 9093:
-		return "kafka"
-	case 5672, 5671:
-		return "rabbitmq"
-	case 61616:
-		return "activemq"
-	case 446, 50000:
-		return "db2"
-	case 1414:
-		return "ibm-mq"
-	case 9200:
-		return "elasticsearch"
-	case 2181:
-		return "zookeeper"
-	case 2379, 2380:
-		return "etcd"
-	case 4222, 6222:
-		return "nats"
-	case 6650, 6651:
-		return "pulsar"
-	case 8123, 9000:
-		return "clickhouse"
-	case 8200:
-		return "vault"
-	case 8500:
-		return "consul"
-	case 9042:
-		return "cassandra"
-	case 9090:
-		return "prometheus"
-	case 4317, 4318:
-		return "otlp"
-	case 11211:
-		return "memcached"
-	case 11434:
-		return "ollama"
-	case 6333, 6334:
-		return "qdrant"
-	case 19530:
-		return "milvus"
-	case 443, 8443, 9443, 9444:
-		return "https"
-	case 80, 8080, 8081, 8000, 3000, 4000, 5000:
-		return "http"
-	case 50051:
-		return "grpc"
-	default:
-		return "tcp"
+	if proto, ok := servicePortProtocols[port]; ok {
+		return proto
 	}
+	return "tcp"
 }
 
 func classifyBindExposure(ipStr string) string {

@@ -27,6 +27,77 @@ var (
 	reRabbitVsnApp     = regexp.MustCompile(`\{vsn\s*,\s*"(\d+\.\d+\.\d+[^"]*)"\}`)
 )
 
+type jvmSimpleBackendSpec struct {
+	runtime     string
+	framework   string
+	verRegex    *regexp.Regexp
+	homeFlag    string
+	argNeedles  []string
+	mainNeedles []string
+	lowNeedles  []string
+	cpNeedles   []string
+}
+
+var jvmSimpleBackendSpecs = []jvmSimpleBackendSpec{
+	{
+		runtime:     "zookeeper",
+		framework:   "Apache ZooKeeper",
+		verRegex:    reZookeeperJarVer,
+		argNeedles:  []string{"QuorumPeerMain"},
+		mainNeedles: []string{"quorumpeermain"},
+	},
+	{
+		runtime:     "elasticsearch",
+		framework:   "Elasticsearch",
+		verRegex:    reElasticJarVer,
+		homeFlag:    "-Des.path.home=",
+		argNeedles:  []string{"org.elasticsearch.bootstrap.Elasticsearch"},
+		mainNeedles: []string{"org.elasticsearch."},
+	},
+	{
+		runtime:     "opensearch",
+		framework:   "OpenSearch",
+		verRegex:    reOpenSearchJarVer,
+		homeFlag:    "-Dopensearch.path.home=",
+		argNeedles:  []string{"org.opensearch.bootstrap.OpenSearch"},
+		mainNeedles: []string{"org.opensearch."},
+	},
+	{
+		runtime:     "cassandra",
+		framework:   "Apache Cassandra",
+		verRegex:    reCassandraJarVer,
+		homeFlag:    "-Dcassandra.storagedir=",
+		argNeedles:  []string{"CassandraDaemon"},
+		mainNeedles: []string{"cassandradaemon"},
+	},
+	{
+		runtime:    "pulsar",
+		framework:  "Apache Pulsar",
+		verRegex:   rePulsarJarVer,
+		argNeedles: []string{"org.apache.pulsar."},
+	},
+	{
+		runtime:    "spark",
+		framework:  "Apache Spark",
+		verRegex:   reSparkJarVer,
+		argNeedles: []string{"org.apache.spark.deploy.", "org.apache.spark.executor."},
+	},
+	{
+		runtime:    "flink",
+		framework:  "Apache Flink",
+		verRegex:   reFlinkJarVer,
+		argNeedles: []string{"org.apache.flink.runtime."},
+	},
+	{
+		runtime:    "keycloak",
+		framework:  "Keycloak IAM",
+		verRegex:   reKeycloakJarVer,
+		homeFlag:   "-Dkc.home.dir=",
+		lowNeedles: []string{"keycloak"},
+		cpNeedles:  []string{"keycloak"},
+	},
+}
+
 // detectJVMBackendService elevates JVM-hosted backend brokers, search engines, datastores, and
 // platform servers (Kafka, ZooKeeper, Elasticsearch, OpenSearch, Cassandra, ActiveMQ/Artemis,
 // Pulsar, Spark, Flink, Keycloak, Jenkins) from generic "java" into first-class runtimes with
@@ -38,124 +109,114 @@ func detectJVMBackendService(pi *model.ProcessInfo, args []string, classpath, ma
 	lowMain := strings.ToLower(mainClass)
 	jvmVer := pi.RuntimeVersion
 
-	setBackend := func(rt, framework, ver, served string) bool {
-		pi.Runtime = rt
-		if framework != "" {
-			pi.Framework = framework
-		}
-		if ver != "" {
-			pi.RuntimeVersion = ver
-			if jvmVer != "" {
-				pi.RuntimeDetail = framework + " " + ver + " on JVM " + jvmVer
-			} else {
-				pi.RuntimeDetail = framework + " " + ver
-			}
-		} else if jvmVer != "" {
-			pi.RuntimeDetail = framework + " on JVM " + jvmVer
-		}
-		if served != "" {
-			pi.ServedDir = served
-		}
+	if detectKafkaJVMBackend(pi, args, joinedArgs, lowMain, classpath, jvmVer) {
 		return true
 	}
+	if detectActiveMQJVMBackend(pi, args, joinedArgs, lowArgs, classpath, jvmVer) {
+		return true
+	}
+	for _, spec := range jvmSimpleBackendSpecs {
+		if matchesJVMBackendSpec(spec, joinedArgs, lowArgs, lowCP, lowMain) {
+			ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, spec.verRegex)
+			homeDir := ""
+			if spec.homeFlag != "" {
+				homeDir = extractJVMFlagValue(args, spec.homeFlag)
+			}
+			served := firstNonEmptyPath(homeDir, inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
+			return applyJVMBackend(pi, spec.runtime, spec.framework, ver, jvmVer, served)
+		}
+	}
+	return detectJenkinsJVMBackend(pi, args, lowArgs, jarPath, jvmVer)
+}
 
-	// 1. Apache Kafka (Broker / KRaft / Connect / Confluent Schema Registry)
-	if strings.Contains(joinedArgs, "kafka.Kafka") ||
+func applyJVMBackend(pi *model.ProcessInfo, rt, framework, ver, jvmVer, served string) bool {
+	pi.Runtime = rt
+	if framework != "" {
+		pi.Framework = framework
+	}
+	if ver != "" {
+		pi.RuntimeVersion = ver
+		if jvmVer != "" {
+			pi.RuntimeDetail = framework + " " + ver + " on JVM " + jvmVer
+		} else {
+			pi.RuntimeDetail = framework + " " + ver
+		}
+	} else if jvmVer != "" {
+		pi.RuntimeDetail = framework + " on JVM " + jvmVer
+	}
+	if served != "" {
+		pi.ServedDir = served
+	}
+	return true
+}
+
+func matchesJVMBackendSpec(spec jvmSimpleBackendSpec, joinedArgs, lowArgs, lowCP, lowMain string) bool {
+	return containsAny(joinedArgs, spec.argNeedles) ||
+		containsAny(lowMain, spec.mainNeedles) ||
+		containsAny(lowArgs, spec.lowNeedles) ||
+		containsAny(lowCP, spec.cpNeedles)
+}
+
+func containsAny(haystack string, needles []string) bool {
+	for _, n := range needles {
+		if strings.Contains(haystack, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func detectKafkaJVMBackend(pi *model.ProcessInfo, args []string, joinedArgs, lowMain, classpath, jvmVer string) bool {
+	isKafka := strings.Contains(joinedArgs, "kafka.Kafka") ||
 		strings.Contains(lowMain, "kafka.kafka") ||
 		strings.Contains(joinedArgs, "ConnectDistributed") ||
 		strings.Contains(joinedArgs, "ConnectStandalone") ||
-		strings.Contains(joinedArgs, "SchemaRegistryMain") {
-		fw := "Apache Kafka"
-		if strings.Contains(joinedArgs, "ConnectDistributed") || strings.Contains(joinedArgs, "ConnectStandalone") {
-			fw = "Apache Kafka Connect"
-		} else if strings.Contains(joinedArgs, "SchemaRegistryMain") {
-			fw = "Confluent Schema Registry"
-		} else if detectKafkaKRaftMode(args, pi.Cwd) {
-			fw = "Apache Kafka (KRaft)"
-		} else {
-			fw = "Apache Kafka (Broker)"
-		}
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reKafkaJarVer)
-		served := firstNonEmptyPath(findKafkaConfigDir(args, pi.Cwd), inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("kafka", fw, ver, served)
+		strings.Contains(joinedArgs, "SchemaRegistryMain")
+	if !isKafka {
+		return false
 	}
+	fw := "Apache Kafka (Broker)"
+	switch {
+	case strings.Contains(joinedArgs, "ConnectDistributed") || strings.Contains(joinedArgs, "ConnectStandalone"):
+		fw = "Apache Kafka Connect"
+	case strings.Contains(joinedArgs, "SchemaRegistryMain"):
+		fw = "Confluent Schema Registry"
+	case detectKafkaKRaftMode(args, pi.Cwd):
+		fw = "Apache Kafka (KRaft)"
+	}
+	ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reKafkaJarVer)
+	served := firstNonEmptyPath(findKafkaConfigDir(args, pi.Cwd), inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
+	return applyJVMBackend(pi, "kafka", fw, ver, jvmVer, served)
+}
 
-	// 2. Apache ZooKeeper
-	if strings.Contains(joinedArgs, "QuorumPeerMain") || strings.Contains(lowMain, "quorumpeermain") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reZookeeperJarVer)
-		served := firstNonEmptyPath(inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("zookeeper", "Apache ZooKeeper", ver, served)
+func detectActiveMQJVMBackend(pi *model.ProcessInfo, args []string, joinedArgs, lowArgs, classpath, jvmVer string) bool {
+	if !strings.Contains(lowArgs, "activemq") && !strings.Contains(joinedArgs, "org.apache.activemq.artemis") {
+		return false
 	}
+	fw := "Apache ActiveMQ"
+	if strings.Contains(lowArgs, "artemis") {
+		fw = "Apache ActiveMQ Artemis"
+	}
+	ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reActiveMQJarVer)
+	served := firstNonEmptyPath(
+		extractJVMFlagValue(args, "-Dactivemq.home="),
+		extractJVMFlagValue(args, "-Dartemis.instance="),
+		inferDirFromClasspath(classpath, pi.Cwd),
+		pi.Cwd,
+	)
+	return applyJVMBackend(pi, "activemq", fw, ver, jvmVer, served)
+}
 
-	// 3. Elasticsearch
-	if strings.Contains(joinedArgs, "org.elasticsearch.bootstrap.Elasticsearch") || strings.Contains(lowMain, "org.elasticsearch.") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reElasticJarVer)
-		served := firstNonEmptyPath(extractJVMFlagValue(args, "-Des.path.home="), inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("elasticsearch", "Elasticsearch", ver, served)
+func detectJenkinsJVMBackend(pi *model.ProcessInfo, args []string, lowArgs, jarPath, jvmVer string) bool {
+	if !strings.HasSuffix(strings.ToLower(jarPath), "jenkins.war") && !strings.Contains(lowArgs, "jenkins.war") {
+		return false
 	}
-
-	// 4. OpenSearch
-	if strings.Contains(joinedArgs, "org.opensearch.bootstrap.OpenSearch") || strings.Contains(lowMain, "org.opensearch.") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reOpenSearchJarVer)
-		served := firstNonEmptyPath(extractJVMFlagValue(args, "-Dopensearch.path.home="), inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("opensearch", "OpenSearch", ver, served)
+	ver := ""
+	if jarPath != "" && fileExists(jarPath) {
+		ver = extractManifestVersionFromArchive(jarPath, "Jenkins-Version", "Implementation-Version")
 	}
-
-	// 5. Apache Cassandra
-	if strings.Contains(joinedArgs, "CassandraDaemon") || strings.Contains(lowMain, "cassandradaemon") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reCassandraJarVer)
-		served := firstNonEmptyPath(extractJVMFlagValue(args, "-Dcassandra.storagedir="), inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("cassandra", "Apache Cassandra", ver, served)
-	}
-
-	// 6. Apache ActiveMQ / Artemis
-	if strings.Contains(lowArgs, "activemq") || strings.Contains(joinedArgs, "org.apache.activemq.artemis") {
-		fw := "Apache ActiveMQ"
-		if strings.Contains(lowArgs, "artemis") {
-			fw = "Apache ActiveMQ Artemis"
-		}
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reActiveMQJarVer)
-		served := firstNonEmptyPath(extractJVMFlagValue(args, "-Dactivemq.home="), extractJVMFlagValue(args, "-Dartemis.instance="), inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("activemq", fw, ver, served)
-	}
-
-	// 7. Apache Pulsar
-	if strings.Contains(joinedArgs, "org.apache.pulsar.") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, rePulsarJarVer)
-		served := firstNonEmptyPath(inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("pulsar", "Apache Pulsar", ver, served)
-	}
-
-	// 8. Apache Spark & Apache Flink
-	if strings.Contains(joinedArgs, "org.apache.spark.deploy.") || strings.Contains(joinedArgs, "org.apache.spark.executor.") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reSparkJarVer)
-		served := firstNonEmptyPath(inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("spark", "Apache Spark", ver, served)
-	}
-	if strings.Contains(joinedArgs, "org.apache.flink.runtime.") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reFlinkJarVer)
-		served := firstNonEmptyPath(inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("flink", "Apache Flink", ver, served)
-	}
-
-	// 9. Keycloak IAM
-	if strings.Contains(lowArgs, "keycloak") || strings.Contains(lowCP, "keycloak") {
-		ver := extractVersionFromClasspathOrDirs(classpath, pi.Cwd, reKeycloakJarVer)
-		served := firstNonEmptyPath(extractJVMFlagValue(args, "-Dkc.home.dir="), inferDirFromClasspath(classpath, pi.Cwd), pi.Cwd)
-		return setBackend("keycloak", "Keycloak IAM", ver, served)
-	}
-
-	// 10. Jenkins CI
-	if strings.HasSuffix(strings.ToLower(jarPath), "jenkins.war") || strings.Contains(lowArgs, "jenkins.war") {
-		ver := ""
-		if jarPath != "" && fileExists(jarPath) {
-			ver = extractManifestVersionFromArchive(jarPath, "Jenkins-Version", "Implementation-Version")
-		}
-		served := firstNonEmptyPath(extractJVMFlagValue(args, "-DJENKINS_HOME="), filepath.Dir(jarPath), pi.Cwd)
-		return setBackend("jenkins", "Jenkins CI", ver, served)
-	}
-
-	return false
+	served := firstNonEmptyPath(extractJVMFlagValue(args, "-DJENKINS_HOME="), filepath.Dir(jarPath), pi.Cwd)
+	return applyJVMBackend(pi, "jenkins", "Jenkins CI", ver, jvmVer, served)
 }
 
 // inspectRabbitMQ extracts RabbitMQ server version and Erlang/OTP runtime detail passively from

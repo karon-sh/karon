@@ -20,13 +20,13 @@ import (
 )
 
 var (
-	reNginxSSLCert       = regexp.MustCompile(`(?i)\bssl_certificate\s+(?:"([^"]+)"|'([^']+)'|([^;\s]+))\s*;`)
-	reNginxSSLProtocols  = regexp.MustCompile(`(?i)\bssl_protocols\s+([^;]+);`)
-	reNginxSSLCiphers    = regexp.MustCompile(`(?i)\bssl_ciphers\s+(?:"([^"]+)"|'([^']+)'|([^;]+))\s*;`)
-	reApacheSSLCert      = regexp.MustCompile(`(?i)\bSSLCertificateFile\s+(?:"([^"]+)"|'([^']+)'|([^"'\s#]+))`)
-	reApacheSSLProtocol  = regexp.MustCompile(`(?i)\bSSLProtocol\s+([^\r\n]+)`)
-	reApacheSSLCipher    = regexp.MustCompile(`(?i)\bSSLCipherSuite\s+(?:"([^"]+)"|'([^']+)'|([^\s#]+))`)
-	commonTLSPorts       = map[uint32]bool{
+	reNginxSSLCert      = regexp.MustCompile(`(?i)\bssl_certificate\s+(?:"([^"]+)"|'([^']+)'|([^;\s]+))\s*;`)
+	reNginxSSLProtocols = regexp.MustCompile(`(?i)\bssl_protocols\s+([^;]+);`)
+	reNginxSSLCiphers   = regexp.MustCompile(`(?i)\bssl_ciphers\s+(?:"([^"]+)"|'([^']+)'|([^;]+))\s*;`)
+	reApacheSSLCert     = regexp.MustCompile(`(?i)\bSSLCertificateFile\s+(?:"([^"]+)"|'([^']+)'|([^"'\s#]+))`)
+	reApacheSSLProtocol = regexp.MustCompile(`(?i)\bSSLProtocol\s+([^\r\n]+)`)
+	reApacheSSLCipher   = regexp.MustCompile(`(?i)\bSSLCipherSuite\s+(?:"([^"]+)"|'([^']+)'|([^\s#]+))`)
+	commonTLSPorts      = map[uint32]bool{
 		443: true, 636: true, 993: true, 995: true,
 		4443: true, 6443: true, 8443: true, 8444: true, 9443: true, 9444: true, 10443: true,
 	}
@@ -526,193 +526,212 @@ func stripHashCommentOutsideQuotes(line string) string {
 	return line
 }
 
+type cbomCollector struct {
+	seen map[string]bool
+	out  []model.CycloneDXComponent
+}
+
+func (c *cbomCollector) add(comp model.CycloneDXComponent) {
+	if comp.BOMRef == "" || c.seen[comp.BOMRef] {
+		return
+	}
+	c.seen[comp.BOMRef] = true
+	c.out = append(c.out, comp)
+}
+
 // ExtractCBOMComponents emits CycloneDX 1.6 `type: "cryptographic-asset"` components for observed
 // X.509 certificates, public-key algorithms, TLS protocols, and detected cryptographic libraries
 // (openssl, boringssl, libressl, bouncycastle/bcprov, gnutls, nss, libsodium, cryptography, libcrypto, libssl).
 func ExtractCBOMComponents(certs []model.TLSCertInfo, comps []model.CycloneDXComponent) []model.CycloneDXComponent {
-	var out []model.CycloneDXComponent
-	seen := map[string]bool{}
+	col := &cbomCollector{seen: make(map[string]bool)}
 
 	// Respect any existing cryptographic-asset components already present in comps.
 	for _, existing := range comps {
 		if existing.Type == "cryptographic-asset" && existing.BOMRef != "" {
-			seen[existing.BOMRef] = true
+			col.seen[existing.BOMRef] = true
 		}
 	}
-
-	add := func(c model.CycloneDXComponent) {
-		if c.BOMRef == "" || seen[c.BOMRef] {
-			return
-		}
-		seen[c.BOMRef] = true
-		out = append(out, c)
+	for _, cert := range certs {
+		collectCertCBOM(col, cert)
 	}
+	for _, comp := range comps {
+		collectCryptoLibCBOM(col, comp)
+	}
+	return col.out
+}
 
-	// 1. Certificates, public-key algorithms, and TLS protocols
-	for _, c := range certs {
-		qStatus := c.QuantumStatus
-		if qStatus == "" {
-			qStatus = ClassifyQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, c.SignatureAlgo, c.WeakAlgo, c.TLSVersion)
-		}
+func collectCertCBOM(col *cbomCollector, c model.TLSCertInfo) {
+	qStatus := c.QuantumStatus
+	if qStatus == "" {
+		qStatus = ClassifyQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, c.SignatureAlgo, c.WeakAlgo, c.TLSVersion)
+	}
+	pubKeyRef := addCBOMAlgorithm(col, c)
+	col.add(buildCBOMCertComponent(c, qStatus, pubKeyRef))
+	if protoComp, ok := buildCBOMProtocolComponent(c); ok {
+		col.add(protoComp)
+	}
+}
 
-		pubKeyRef := ""
-		if c.PublicKeyAlgo != "" && !strings.EqualFold(c.PublicKeyAlgo, "UNKNOWN") {
-			algoLabel := c.PublicKeyAlgo
-			paramSet := ""
-			if c.KeySizeBits > 0 {
-				paramSet = strconv.Itoa(c.KeySizeBits)
-				algoLabel = fmt.Sprintf("%s-%d", c.PublicKeyAlgo, c.KeySizeBits)
-			}
-			pubKeyRef = "cbom:algo:" + sanitizeCBOMRef(strings.ToLower(algoLabel))
-			algoStatus := ClassifyQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, "", false, "")
-			add(model.CycloneDXComponent{
-				BOMRef:  pubKeyRef,
-				Type:    "cryptographic-asset",
-				Name:    algoLabel,
-				Version: firstStr(paramSet, "standard"),
-				CryptoProperties: &model.CycloneDXCryptoProperties{
-					AssetType: "algorithm",
-					AlgorithmProperties: &model.CycloneDXAlgorithmProperties{
-						Primitive:                cbomPrimitiveForAlgo(c.PublicKeyAlgo),
-						ParameterSetIdentifier:   paramSet,
-						CryptoFunctions:          cbomFunctionsForAlgo(c.PublicKeyAlgo),
-						ClassicalSecurityLevel:   cbomClassicalSecurityLevel(c.PublicKeyAlgo, c.KeySizeBits),
-						NistQuantumSecurityLevel: cbomNISTQuantumLevel(c.PublicKeyAlgo, c.KeySizeBits),
-					},
-				},
-				Properties: []model.CycloneDXProperty{
-					{Name: "karon:ecosystem", Value: "cbom"},
-					{Name: "karon:scanner", Value: "karon-cbom"},
-					{Name: "karon:cbom_asset_type", Value: "algorithm"},
-					{Name: "karon:quantum_status", Value: algoStatus},
-				},
-			})
-		}
-
-		sigAlgoRef := ""
-		if strings.TrimSpace(c.SignatureAlgo) != "" {
-			sigAlgoRef = "cbom:algo:" + sanitizeCBOMRef(strings.ToLower(c.SignatureAlgo))
-		}
-
-		certName := firstStr(c.SubjectCN, "tls-certificate")
-		certVer := firstStr(c.PublicKeyAlgo, "x509")
-		if c.PublicKeyAlgo != "" && c.KeySizeBits > 0 {
-			certVer = fmt.Sprintf("%s-%d", c.PublicKeyAlgo, c.KeySizeBits)
-		}
-		certRef := fmt.Sprintf("cbom:cert:%s:%d:%s", sanitizeCBOMRef(strings.ToLower(certName)), c.Port, sanitizeCBOMRef(c.NotAfter))
-		certProps := []model.CycloneDXProperty{
+func addCBOMAlgorithm(col *cbomCollector, c model.TLSCertInfo) string {
+	if c.PublicKeyAlgo == "" || strings.EqualFold(c.PublicKeyAlgo, "UNKNOWN") {
+		return ""
+	}
+	algoLabel := c.PublicKeyAlgo
+	paramSet := ""
+	if c.KeySizeBits > 0 {
+		paramSet = strconv.Itoa(c.KeySizeBits)
+		algoLabel = fmt.Sprintf("%s-%d", c.PublicKeyAlgo, c.KeySizeBits)
+	}
+	pubKeyRef := "cbom:algo:" + sanitizeCBOMRef(strings.ToLower(algoLabel))
+	algoStatus := ClassifyQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, "", false, "")
+	col.add(model.CycloneDXComponent{
+		BOMRef:  pubKeyRef,
+		Type:    "cryptographic-asset",
+		Name:    algoLabel,
+		Version: firstStr(paramSet, "standard"),
+		CryptoProperties: &model.CycloneDXCryptoProperties{
+			AssetType: "algorithm",
+			AlgorithmProperties: &model.CycloneDXAlgorithmProperties{
+				Primitive:                cbomPrimitiveForAlgo(c.PublicKeyAlgo),
+				ParameterSetIdentifier:   paramSet,
+				CryptoFunctions:          cbomFunctionsForAlgo(c.PublicKeyAlgo),
+				ClassicalSecurityLevel:   cbomClassicalSecurityLevel(c.PublicKeyAlgo, c.KeySizeBits),
+				NistQuantumSecurityLevel: cbomNISTQuantumLevel(c.PublicKeyAlgo, c.KeySizeBits),
+			},
+		},
+		Properties: []model.CycloneDXProperty{
 			{Name: "karon:ecosystem", Value: "cbom"},
 			{Name: "karon:scanner", Value: "karon-cbom"},
-			{Name: "karon:cbom_asset_type", Value: "certificate"},
-			{Name: "karon:quantum_status", Value: qStatus},
-		}
-		if c.PublicKeyAlgo != "" {
-			certProps = append(certProps, model.CycloneDXProperty{Name: "karon:public_key_algo", Value: c.PublicKeyAlgo})
-		}
-		if c.KeySizeBits > 0 {
-			certProps = append(certProps, model.CycloneDXProperty{Name: "karon:key_size_bits", Value: strconv.Itoa(c.KeySizeBits)})
-		}
-		if c.ServedDir != "" {
-			certProps = append(certProps, model.CycloneDXProperty{Name: "karon:source_dir", Value: c.ServedDir})
-		}
-		add(model.CycloneDXComponent{
-			BOMRef:  certRef,
-			Type:    "cryptographic-asset",
-			Name:    certName,
-			Version: certVer,
-			CryptoProperties: &model.CycloneDXCryptoProperties{
-				AssetType: "certificate",
-				CertificateProperties: &model.CycloneDXCertificateProperties{
-					SubjectName:           c.SubjectCN,
-					IssuerName:            c.Issuer,
-					NotValidBefore:        c.NotBefore,
-					NotValidAfter:         c.NotAfter,
-					SignatureAlgorithmRef: sigAlgoRef,
-					SubjectPublicKeyRef:   pubKeyRef,
-				},
-			},
-			Properties: certProps,
-		})
+			{Name: "karon:cbom_asset_type", Value: "algorithm"},
+			{Name: "karon:quantum_status", Value: algoStatus},
+		},
+	})
+	return pubKeyRef
+}
 
-		if strings.TrimSpace(c.TLSVersion) != "" {
-			protoVer := normalizeTLSProtoVersion(c.TLSVersion)
-			var suites []model.CycloneDXCipherSuite
-			if strings.TrimSpace(c.CipherSuite) != "" {
-				suites = []model.CycloneDXCipherSuite{{Name: c.CipherSuite}}
-			}
-			protoStatus := "quantum_vulnerable"
-			if isWeakTLSVersion(c.TLSVersion) {
-				protoStatus = "weak_classic"
-			}
-			protoRef := fmt.Sprintf("cbom:protocol:tls-%s:%d:%s", sanitizeCBOMRef(protoVer), c.Port, sanitizeCBOMRef(strings.ToLower(c.CipherSuite)))
-			protoProps := []model.CycloneDXProperty{
-				{Name: "karon:ecosystem", Value: "cbom"},
-				{Name: "karon:scanner", Value: "karon-cbom"},
-				{Name: "karon:cbom_asset_type", Value: "protocol"},
-				{Name: "karon:quantum_status", Value: protoStatus},
-			}
-			if c.ServedDir != "" {
-				protoProps = append(protoProps, model.CycloneDXProperty{Name: "karon:source_dir", Value: c.ServedDir})
-			}
-			add(model.CycloneDXComponent{
-				BOMRef:  protoRef,
-				Type:    "cryptographic-asset",
-				Name:    c.TLSVersion,
-				Version: protoVer,
-				CryptoProperties: &model.CycloneDXCryptoProperties{
-					AssetType: "protocol",
-					ProtocolProperties: &model.CycloneDXProtocolProperties{
-						Type:         "tls",
-						Version:      protoVer,
-						CipherSuites: suites,
-					},
-				},
-				Properties: protoProps,
-			})
-		}
+func buildCBOMCertComponent(c model.TLSCertInfo, qStatus, pubKeyRef string) model.CycloneDXComponent {
+	sigAlgoRef := ""
+	if strings.TrimSpace(c.SignatureAlgo) != "" {
+		sigAlgoRef = "cbom:algo:" + sanitizeCBOMRef(strings.ToLower(c.SignatureAlgo))
 	}
-
-	// 2. Detected cryptographic libraries in SBOM components
-	for _, c := range comps {
-		if c.Type == "cryptographic-asset" || c.Name == "" {
-			continue
-		}
-		libFamily, ok := matchCryptoLibrary(c)
-		if !ok {
-			continue
-		}
-		appName := c.GetProperty("karon:app")
-		srcDir := c.GetProperty("karon:source_dir")
-		libRef := fmt.Sprintf("cbom:lib:%s@%s:%s", sanitizeCBOMRef(strings.ToLower(c.Name)), sanitizeCBOMRef(c.Version), sanitizeCBOMRef(appName))
-		libProps := []model.CycloneDXProperty{
-			{Name: "karon:ecosystem", Value: "cbom"},
-			{Name: "karon:scanner", Value: "karon-cbom"},
-			{Name: "karon:cbom_asset_type", Value: "related-crypto-material"},
-			{Name: "karon:crypto_library", Value: libFamily},
-			{Name: "karon:quantum_status", Value: classifyCryptoLibQuantumStatus(libFamily, c.Version)},
-		}
-		if c.PURL != "" {
-			libProps = append(libProps, model.CycloneDXProperty{Name: "karon:crypto_library_purl", Value: c.PURL})
-		}
-		if srcDir != "" {
-			libProps = append(libProps, model.CycloneDXProperty{Name: "karon:source_dir", Value: srcDir})
-		}
-		if appName != "" {
-			libProps = append(libProps, model.CycloneDXProperty{Name: "karon:app", Value: appName})
-		}
-		add(model.CycloneDXComponent{
-			BOMRef:  libRef,
-			Type:    "cryptographic-asset",
-			Name:    c.Name,
-			Version: c.Version,
-			CryptoProperties: &model.CycloneDXCryptoProperties{
-				AssetType: "related-crypto-material",
-			},
-			Properties: libProps,
-		})
+	certName := firstStr(c.SubjectCN, "tls-certificate")
+	certVer := firstStr(c.PublicKeyAlgo, "x509")
+	if c.PublicKeyAlgo != "" && c.KeySizeBits > 0 {
+		certVer = fmt.Sprintf("%s-%d", c.PublicKeyAlgo, c.KeySizeBits)
 	}
+	certRef := fmt.Sprintf("cbom:cert:%s:%d:%s", sanitizeCBOMRef(strings.ToLower(certName)), c.Port, sanitizeCBOMRef(c.NotAfter))
+	certProps := []model.CycloneDXProperty{
+		{Name: "karon:ecosystem", Value: "cbom"},
+		{Name: "karon:scanner", Value: "karon-cbom"},
+		{Name: "karon:cbom_asset_type", Value: "certificate"},
+		{Name: "karon:quantum_status", Value: qStatus},
+	}
+	if c.PublicKeyAlgo != "" {
+		certProps = append(certProps, model.CycloneDXProperty{Name: "karon:public_key_algo", Value: c.PublicKeyAlgo})
+	}
+	if c.KeySizeBits > 0 {
+		certProps = append(certProps, model.CycloneDXProperty{Name: "karon:key_size_bits", Value: strconv.Itoa(c.KeySizeBits)})
+	}
+	if c.ServedDir != "" {
+		certProps = append(certProps, model.CycloneDXProperty{Name: "karon:source_dir", Value: c.ServedDir})
+	}
+	return model.CycloneDXComponent{
+		BOMRef:  certRef,
+		Type:    "cryptographic-asset",
+		Name:    certName,
+		Version: certVer,
+		CryptoProperties: &model.CycloneDXCryptoProperties{
+			AssetType: "certificate",
+			CertificateProperties: &model.CycloneDXCertificateProperties{
+				SubjectName:           c.SubjectCN,
+				IssuerName:            c.Issuer,
+				NotValidBefore:        c.NotBefore,
+				NotValidAfter:         c.NotAfter,
+				SignatureAlgorithmRef: sigAlgoRef,
+				SubjectPublicKeyRef:   pubKeyRef,
+			},
+		},
+		Properties: certProps,
+	}
+}
 
-	return out
+func buildCBOMProtocolComponent(c model.TLSCertInfo) (model.CycloneDXComponent, bool) {
+	if strings.TrimSpace(c.TLSVersion) == "" {
+		return model.CycloneDXComponent{}, false
+	}
+	protoVer := normalizeTLSProtoVersion(c.TLSVersion)
+	var suites []model.CycloneDXCipherSuite
+	if strings.TrimSpace(c.CipherSuite) != "" {
+		suites = []model.CycloneDXCipherSuite{{Name: c.CipherSuite}}
+	}
+	protoStatus := "quantum_vulnerable"
+	if isWeakTLSVersion(c.TLSVersion) {
+		protoStatus = "weak_classic"
+	}
+	protoRef := fmt.Sprintf("cbom:protocol:tls-%s:%d:%s", sanitizeCBOMRef(protoVer), c.Port, sanitizeCBOMRef(strings.ToLower(c.CipherSuite)))
+	protoProps := []model.CycloneDXProperty{
+		{Name: "karon:ecosystem", Value: "cbom"},
+		{Name: "karon:scanner", Value: "karon-cbom"},
+		{Name: "karon:cbom_asset_type", Value: "protocol"},
+		{Name: "karon:quantum_status", Value: protoStatus},
+	}
+	if c.ServedDir != "" {
+		protoProps = append(protoProps, model.CycloneDXProperty{Name: "karon:source_dir", Value: c.ServedDir})
+	}
+	return model.CycloneDXComponent{
+		BOMRef:  protoRef,
+		Type:    "cryptographic-asset",
+		Name:    c.TLSVersion,
+		Version: protoVer,
+		CryptoProperties: &model.CycloneDXCryptoProperties{
+			AssetType: "protocol",
+			ProtocolProperties: &model.CycloneDXProtocolProperties{
+				Type:         "tls",
+				Version:      protoVer,
+				CipherSuites: suites,
+			},
+		},
+		Properties: protoProps,
+	}, true
+}
+
+func collectCryptoLibCBOM(col *cbomCollector, c model.CycloneDXComponent) {
+	if c.Type == "cryptographic-asset" || c.Name == "" {
+		return
+	}
+	libFamily, ok := matchCryptoLibrary(c)
+	if !ok {
+		return
+	}
+	appName := c.GetProperty("karon:app")
+	srcDir := c.GetProperty("karon:source_dir")
+	libRef := fmt.Sprintf("cbom:lib:%s@%s:%s", sanitizeCBOMRef(strings.ToLower(c.Name)), sanitizeCBOMRef(c.Version), sanitizeCBOMRef(appName))
+	libProps := []model.CycloneDXProperty{
+		{Name: "karon:ecosystem", Value: "cbom"},
+		{Name: "karon:scanner", Value: "karon-cbom"},
+		{Name: "karon:cbom_asset_type", Value: "related-crypto-material"},
+		{Name: "karon:crypto_library", Value: libFamily},
+		{Name: "karon:quantum_status", Value: classifyCryptoLibQuantumStatus(libFamily, c.Version)},
+	}
+	if c.PURL != "" {
+		libProps = append(libProps, model.CycloneDXProperty{Name: "karon:crypto_library_purl", Value: c.PURL})
+	}
+	if srcDir != "" {
+		libProps = append(libProps, model.CycloneDXProperty{Name: "karon:source_dir", Value: srcDir})
+	}
+	if appName != "" {
+		libProps = append(libProps, model.CycloneDXProperty{Name: "karon:app", Value: appName})
+	}
+	col.add(model.CycloneDXComponent{
+		BOMRef:  libRef,
+		Type:    "cryptographic-asset",
+		Name:    c.Name,
+		Version: c.Version,
+		CryptoProperties: &model.CycloneDXCryptoProperties{
+			AssetType: "related-crypto-material",
+		},
+		Properties: libProps,
+	})
 }
 
 // AppendCBOMComponents appends deduplicated CycloneDX 1.6 CBOM cryptographic-asset components

@@ -52,6 +52,16 @@ func CollectConntrackOutbound(localIPs []string) []model.OutboundConnection {
 	return ParseConntrackTable(string(raw), ipSet, maxConntrackEntries)
 }
 
+var conntrackTCPStates = map[string]bool{
+	"ESTABLISHED": true,
+	"TIME_WAIT":   true,
+	"FIN_WAIT":    true,
+	"CLOSE_WAIT":  true,
+	"SYN_SENT":    true,
+	"SYN_RECV":    true,
+	"LAST_ACK":    true,
+}
+
 // ParseConntrackTable parses Linux /proc/net/nf_conntrack lines into deduplicated outbound service connections.
 // Example line:
 //
@@ -60,14 +70,7 @@ func ParseConntrackTable(raw string, localIPs map[string]bool, maxEntries int) [
 	if maxEntries <= 0 {
 		maxEntries = maxConntrackEntries
 	}
-	canonLocal := make(map[string]bool, len(localIPs))
-	for ip := range localIPs {
-		if parsed := net.ParseIP(strings.TrimSpace(ip)); parsed != nil {
-			canonLocal[parsed.String()] = true
-		} else if clean := strings.TrimSpace(ip); clean != "" {
-			canonLocal[clean] = true
-		}
-	}
+	canonLocal := canonicalizeIPSet(localIPs)
 
 	var out []model.OutboundConnection
 	seen := make(map[string]bool)
@@ -78,76 +81,97 @@ func ParseConntrackTable(raw string, localIPs map[string]bool, maxEntries int) [
 		if len(out) >= maxEntries {
 			break
 		}
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		fields := strings.Fields(line)
-		isTCP := false
-		for i := 0; i < len(fields) && i < 4; i++ {
-			if fields[i] == "tcp" {
-				isTCP = true
-				break
-			}
-		}
-		if !isTCP {
-			continue
-		}
-		var state, origSrc, origDst string
-		var origDPort uint32
-
-		// Only read the FIRST src=/dst=/dport= tuple (original direction, stopping before the reply tuple's src=).
-		for _, tok := range fields {
-			if origSrc != "" && strings.HasPrefix(tok, "src=") {
-				break
-			}
-			switch {
-			case state == "" && (tok == "ESTABLISHED" || tok == "TIME_WAIT" || tok == "FIN_WAIT" || tok == "CLOSE_WAIT" || tok == "SYN_SENT" || tok == "SYN_RECV" || tok == "LAST_ACK"):
-				state = tok
-			case origSrc == "" && strings.HasPrefix(tok, "src="):
-				origSrc = strings.TrimPrefix(tok, "src=")
-			case origDst == "" && strings.HasPrefix(tok, "dst="):
-				origDst = strings.TrimPrefix(tok, "dst=")
-			case origDPort == 0 && strings.HasPrefix(tok, "dport="):
-				if p, err := strconv.ParseUint(strings.TrimPrefix(tok, "dport="), 10, 16); err == nil {
-					origDPort = uint32(p)
-				}
-			}
-		}
-		if origSrc == "" || origDst == "" || origDPort == 0 {
-			continue
-		}
-		srcIP := net.ParseIP(origSrc)
-		if srcIP != nil {
-			origSrc = srcIP.String()
-		}
-		// Only record outbound traffic originating from this host when localIPs are known.
-		if len(canonLocal) > 0 && !canonLocal[origSrc] {
-			continue
-		}
-		// Skip loopback and high ephemeral destination ports (keep DB2 50000 & gRPC 50051).
-		parsedDst := net.ParseIP(origDst)
-		if parsedDst == nil || parsedDst.IsLoopback() || parsedDst.IsUnspecified() {
-			continue
-		}
-		canonDst := parsedDst.String()
-		if origDPort >= 32768 && origDPort != 50000 && origDPort != 50051 {
-			continue
-		}
-		key := net.JoinHostPort(canonDst, strconv.FormatUint(uint64(origDPort), 10))
-		if seen[key] {
+		conn, key, ok := parseConntrackLine(scanner.Text(), canonLocal)
+		if !ok || seen[key] {
 			continue
 		}
 		seen[key] = true
-		if state == "" {
-			state = "CONNTRACK"
-		}
-		out = append(out, model.OutboundConnection{
-			RemoteIP:   canonDst,
-			RemotePort: origDPort,
-			Protocol:   InferServiceProtocol(origDPort),
-			State:      "CONNTRACK:" + state,
-		})
+		out = append(out, conn)
 	}
 	return out
+}
+
+func canonicalizeIPSet(localIPs map[string]bool) map[string]bool {
+	canonLocal := make(map[string]bool, len(localIPs))
+	for ip := range localIPs {
+		clean := strings.TrimSpace(ip)
+		if parsed := net.ParseIP(clean); parsed != nil {
+			canonLocal[parsed.String()] = true
+		} else if clean != "" {
+			canonLocal[clean] = true
+		}
+	}
+	return canonLocal
+}
+
+func parseConntrackLine(rawLine string, canonLocal map[string]bool) (model.OutboundConnection, string, bool) {
+	line := strings.TrimSpace(rawLine)
+	if line == "" {
+		return model.OutboundConnection{}, "", false
+	}
+	fields := strings.Fields(line)
+	if !isConntrackTCPLine(fields) {
+		return model.OutboundConnection{}, "", false
+	}
+	state, origSrc, origDst, origDPort := parseConntrackOriginalTuple(fields)
+	if origSrc == "" || origDst == "" || origDPort == 0 {
+		return model.OutboundConnection{}, "", false
+	}
+	if srcIP := net.ParseIP(origSrc); srcIP != nil {
+		origSrc = srcIP.String()
+	}
+	// Only record outbound traffic originating from this host when localIPs are known.
+	if len(canonLocal) > 0 && !canonLocal[origSrc] {
+		return model.OutboundConnection{}, "", false
+	}
+	// Skip loopback and high ephemeral destination ports (keep DB2 50000 & gRPC 50051).
+	parsedDst := net.ParseIP(origDst)
+	if parsedDst == nil || parsedDst.IsLoopback() || parsedDst.IsUnspecified() {
+		return model.OutboundConnection{}, "", false
+	}
+	if origDPort >= 32768 && origDPort != 50000 && origDPort != 50051 {
+		return model.OutboundConnection{}, "", false
+	}
+	canonDst := parsedDst.String()
+	key := net.JoinHostPort(canonDst, strconv.FormatUint(uint64(origDPort), 10))
+	if state == "" {
+		state = "CONNTRACK"
+	}
+	return model.OutboundConnection{
+		RemoteIP:   canonDst,
+		RemotePort: origDPort,
+		Protocol:   InferServiceProtocol(origDPort),
+		State:      "CONNTRACK:" + state,
+	}, key, true
+}
+
+func isConntrackTCPLine(fields []string) bool {
+	for i := 0; i < len(fields) && i < 4; i++ {
+		if fields[i] == "tcp" {
+			return true
+		}
+	}
+	return false
+}
+
+// parseConntrackOriginalTuple reads only the FIRST src=/dst=/dport= tuple (original direction, stopping before the reply tuple's src=).
+func parseConntrackOriginalTuple(fields []string) (state, origSrc, origDst string, origDPort uint32) {
+	for _, tok := range fields {
+		if origSrc != "" && strings.HasPrefix(tok, "src=") {
+			break
+		}
+		switch {
+		case state == "" && conntrackTCPStates[tok]:
+			state = tok
+		case origSrc == "" && strings.HasPrefix(tok, "src="):
+			origSrc = strings.TrimPrefix(tok, "src=")
+		case origDst == "" && strings.HasPrefix(tok, "dst="):
+			origDst = strings.TrimPrefix(tok, "dst=")
+		case origDPort == 0 && strings.HasPrefix(tok, "dport="):
+			if p, err := strconv.ParseUint(strings.TrimPrefix(tok, "dport="), 10, 16); err == nil {
+				origDPort = uint32(p)
+			}
+		}
+	}
+	return state, origSrc, origDst, origDPort
 }

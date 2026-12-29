@@ -91,42 +91,78 @@ func collectZOSMFWithClient(ctx context.Context, target ZOSMFTarget, agentVersio
 		return nil, fmt.Errorf("zosmf target url is empty")
 	}
 
-	doGet := func(path string, out any) error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("X-CSRF-ZOSMF-HEADER", "true")
-		if target.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+target.Token)
-		} else if target.Username != "" {
-			req.SetBasicAuth(target.Username, target.Password)
-		}
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			return fmt.Errorf("GET %s returned %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
-		}
-		limited := io.LimitReader(resp.Body, 16*1024*1024)
-		return json.NewDecoder(limited).Decode(out)
-	}
-
-	// 1. Fetch z/OSMF system info
 	var info zosmfInfoResp
-	if err := doGet("/zosmf/info", &info); err != nil {
+	if err := zosmfAPIGetJSON(ctx, httpClient, baseURL, target, "/zosmf/info", &info); err != nil {
 		return nil, fmt.Errorf("zosmf info (%s): %w", baseURL, err)
 	}
 
 	zosVer := normalizeZOSVersion(info.ZOSVersion)
 	hostname := firstNonEmpty(info.ZOSHostname, info.ZOSMFHostname, target.Name, "zos-lpar")
 	lpar := firstNonEmpty(info.LPARName, hostname)
+	hostInfo := buildZOSHostInfo(hostname, lpar, zosVer, info)
 
-	hostInfo := model.HostInfo{
+	var jobs []zosmfJob
+	_ = zosmfAPIGetJSON(ctx, httpClient, baseURL, target, "/zosmf/restjobs/jobs?owner=*&status=ACTIVE", &jobs)
+	procs, scannedPaths := buildZOSJobProcesses(jobs)
+
+	var swiResp zosmfSWIResp
+	_ = zosmfAPIGetJSON(ctx, httpClient, baseURL, target, "/zosmf/swmgmt/swi", &swiResp)
+	components := buildZOSSBOMComponents(zosVer, swiResp)
+	appMeta := defaultZOSAppMeta(target.App, firstNonEmpty(target.Name, strings.ToLower(lpar)))
+
+	return &model.Snapshot{
+		SchemaVersion: "1.0",
+		AgentID:       "karon-zosmf-" + strings.ToLower(lpar),
+		AgentVersion:  agentVersion,
+		CollectedAt:   time.Now().UTC(),
+		App:           appMeta,
+		Host:          hostInfo,
+		Processes:     procs,
+		SBOM: model.CycloneDXBOM{
+			BOMFormat:   "CycloneDX",
+			SpecVersion: "1.5",
+			Version:     1,
+			Components:  components,
+		},
+		Scanner: model.ScannerInfo{
+			SyftAvailable: false,
+			SyftVersion:   "zosmf-rest-api",
+			ScannedPaths:  scannedPaths,
+			DurationMS:    time.Since(start).Milliseconds(),
+		},
+	}, nil
+}
+
+func zosmfAPIGetJSON(ctx context.Context, httpClient *http.Client, baseURL string, target ZOSMFTarget, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-CSRF-ZOSMF-HEADER", "true")
+	if target.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+target.Token)
+	} else if target.Username != "" {
+		req.SetBasicAuth(target.Username, target.Password)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("GET %s returned %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 16*1024*1024)).Decode(out)
+}
+
+func buildZOSHostInfo(hostname, lpar, zosVer string, info zosmfInfoResp) model.HostInfo {
+	cpus := info.CPUs
+	if cpus <= 0 {
+		cpus = 4
+	}
+	return model.HostInfo{
 		Hostname:      hostname,
 		MachineID:     "zos-" + strings.ToLower(lpar),
 		OS:            "z/OS",
@@ -136,17 +172,12 @@ func collectZOSMFWithClient(ctx context.Context, target ZOSMFTarget, agentVersio
 		KernelVersion: info.ZOSVersion,
 		Arch:          "s390x",
 		Platform:      "ibm-zos",
-		CPUs:          info.CPUs,
+		CPUs:          cpus,
 		MemoryMB:      info.MemoryMB,
 	}
-	if hostInfo.CPUs <= 0 {
-		hostInfo.CPUs = 4
-	}
+}
 
-	// 2. Fetch active started tasks & batch jobs
-	var jobs []zosmfJob
-	_ = doGet("/zosmf/restjobs/jobs?owner=*&status=ACTIVE", &jobs)
-
+func buildZOSJobProcesses(jobs []zosmfJob) ([]model.ProcessInfo, []string) {
 	var procs []model.ProcessInfo
 	var scannedPaths []string
 	seenPaths := map[string]bool{}
@@ -161,31 +192,18 @@ func collectZOSMFWithClient(ctx context.Context, target ZOSMFTarget, agentVersio
 			seenPaths[served] = true
 			scannedPaths = append(scannedPaths, served)
 		}
-
 		pid := int32(1000 + idx)
 		if parsed := parseNumericSuffix(j.JobID); parsed > 0 {
 			pid = int32(parsed)
 		}
-
 		var ports []uint32
 		if j.ListeningPort > 0 {
 			ports = []uint32{j.ListeningPort}
 		}
-
-		var artMod time.Time
-		if j.DeployedAt != "" {
-			if t, err := time.Parse(time.RFC3339, j.DeployedAt); err == nil {
-				artMod = t
-			} else if t, err := time.Parse("2006-01-02", j.DeployedAt); err == nil {
-				artMod = t
-			}
-		}
-
 		detail := fmt.Sprintf("%s %s (%s %s)", rt, rtVer, j.JobName, j.JobID)
 		if j.ExecSystem != "" {
 			detail += " on " + j.ExecSystem
 		}
-
 		procs = append(procs, model.ProcessInfo{
 			PID:                pid,
 			PPID:               1,
@@ -202,12 +220,26 @@ func collectZOSMFWithClient(ctx context.Context, target ZOSMFTarget, agentVersio
 			Framework:          fw,
 			ListeningPorts:     ports,
 			StartedAt:          time.Now().UTC(),
-			ArtifactModifiedAt: artMod,
+			ArtifactModifiedAt: parseZOSDeployedAt(j.DeployedAt),
 		})
 	}
+	return procs, scannedPaths
+}
 
-	// 3. Fetch SMP/E Software Instances via z/OSMF Software Management API (optional / RBAC-gated)
-	var swiResp zosmfSWIResp
+func parseZOSDeployedAt(raw string) time.Time {
+	if raw == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t
+	}
+	if t, err := time.Parse("2006-01-02", raw); err == nil {
+		return t
+	}
+	return time.Time{}
+}
+
+func buildZOSSBOMComponents(zosVer string, swiResp zosmfSWIResp) []model.CycloneDXComponent {
 	var components []model.CycloneDXComponent
 	seenPURL := map[string]bool{}
 
@@ -239,61 +271,38 @@ func collectZOSMFWithClient(ctx context.Context, target ZOSMFTarget, agentVersio
 		})
 	}
 
-	// Always include the base z/OS operating system component
 	if zosVer != "" {
 		addComp("operating-system", "IBM z/OS", zosVer, fmt.Sprintf("pkg:generic/ibm/zos@%s", zosVer), "IBM-zOS", "SYS1.NUCLEUS")
 	}
-
-	if err := doGet("/zosmf/swmgmt/swi", &swiResp); err == nil {
-		for _, swi := range swiResp.SWIList {
-			for _, p := range swi.Products {
-				ctype := "library"
-				if strings.EqualFold(p.Ecosystem, "IBM-zOS") || strings.Contains(strings.ToLower(p.ProdName), "z/os") {
-					ctype = "operating-system"
-				}
-				addComp(ctype, p.ProdName, p.Version, p.PURL, p.Ecosystem, firstNonEmpty(p.SourceDir, swi.Name))
+	for _, swi := range swiResp.SWIList {
+		for _, p := range swi.Products {
+			ctype := "library"
+			if strings.EqualFold(p.Ecosystem, "IBM-zOS") || strings.Contains(strings.ToLower(p.ProdName), "z/os") {
+				ctype = "operating-system"
 			}
+			addComp(ctype, p.ProdName, p.Version, p.PURL, p.Ecosystem, firstNonEmpty(p.SourceDir, swi.Name))
 		}
 	}
+	return components
+}
 
-	appMeta := target.App
-	if appMeta.Name == "" {
-		appMeta.Name = firstNonEmpty(target.Name, strings.ToLower(lpar))
+func defaultZOSAppMeta(app model.AppMeta, fallbackName string) model.AppMeta {
+	if app.Name == "" {
+		app.Name = fallbackName
 	}
-	if appMeta.Environment == "" {
-		appMeta.Environment = "prod"
+	if app.Environment == "" {
+		app.Environment = "prod"
 	}
-	if appMeta.Team == "" {
-		appMeta.Team = "mainframe-platform"
+	if app.Team == "" {
+		app.Team = "mainframe-platform"
 	}
-	if appMeta.BusinessUnit == "" {
-		appMeta.BusinessUnit = "Core Operations"
+	if app.BusinessUnit == "" {
+		app.BusinessUnit = "Core Operations"
 	}
-	if appMeta.Criticality == "" {
-		appMeta.Criticality = "tier-1"
+	if app.Criticality == "" {
+		app.Criticality = "tier-1"
 	}
-
-	return &model.Snapshot{
-		SchemaVersion: "1.0",
-		AgentID:       "karon-zosmf-" + strings.ToLower(lpar),
-		AgentVersion:  agentVersion,
-		CollectedAt:   time.Now().UTC(),
-		App:           appMeta,
-		Host:          hostInfo,
-		Processes:     procs,
-		SBOM: model.CycloneDXBOM{
-			BOMFormat:   "CycloneDX",
-			SpecVersion: "1.5",
-			Version:     1,
-			Components:  components,
-		},
-		Scanner: model.ScannerInfo{
-			SyftAvailable: false,
-			SyftVersion:   "zosmf-rest-api",
-			ScannedPaths:  scannedPaths,
-			DurationMS:    time.Since(start).Milliseconds(),
-		},
-	}, nil
+	return app
 }
 
 // normalizeZOSVersion maps IBM z/OSMF zos_version codes (e.g. "04.28.00" -> "2.4", "04.29.00" -> "2.5", "04.30.00" -> "3.1").

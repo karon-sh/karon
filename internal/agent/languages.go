@@ -63,92 +63,25 @@ func (c *ProcessCrawler) detectCompiledRust(exe, cwd string) *nativeLangDetectRe
 		return nil
 	}
 
-	// Check enclosing Cargo project first (fast filesystem stat)
-	cargoDir := ""
-	if exeDir := filepath.Dir(exe); exeDir != "" {
-		cargoDir = findUpwards(exeDir, "Cargo.toml", 4)
-	}
-	if cargoDir == "" && cwd != "" {
-		cargoDir = findUpwards(cwd, "Cargo.toml", 3)
-	}
+	cargoDir := findCargoProjectDir(exe, cwd)
+	matched, hasAuditable, rustcVer := inspectRustELF(exe)
 
-	var rustcVer string
-	var matched bool
-	var hasAuditable bool
-
-	// 1. Inspect ELF sections (.comment, .dep-v0 cargo-auditable, .rustc)
-	if ef, err := elf.Open(exe); err == nil {
-		for _, sec := range ef.Sections {
-			switch sec.Name {
-			case ".dep-v0":
-				matched = true
-				hasAuditable = true
-			case ".rustc":
-				matched = true
-			case ".comment":
-				if sec.Size > 0 && sec.Size < 64*1024 {
-					if data, err := sec.Data(); err == nil {
-						if m := reRustcVer.FindSubmatch(data); len(m) == 2 {
-							matched = true
-							rustcVer = string(m[1])
-						}
-					}
-				}
-			}
-		}
-		if !matched && isAppBinaryPath(exe) {
-			if syms, err := ef.Symbols(); err == nil {
-				for _, sym := range syms {
-					if strings.Contains(sym.Name, "rust_begin_unwind") || strings.Contains(sym.Name, "__rust_alloc") {
-						matched = true
-						break
-					}
-				}
-			}
-		}
-		ef.Close()
-	}
-
-	// 2. Inspect Mach-O symbols/sections on macOS (for non-system app binaries)
 	if !matched && isAppBinaryPath(exe) {
-		if mf, err := macho.Open(exe); err == nil {
-			if mf.Section("__dep-v0") != nil || mf.Section(".dep-v0") != nil {
-				matched = true
-				hasAuditable = true
-			}
-			if !matched && mf.Symtab != nil {
-				for _, sym := range mf.Symtab.Syms {
-					if strings.Contains(sym.Name, "rust_begin_unwind") || strings.Contains(sym.Name, "__rust_alloc") {
-						matched = true
-						break
-					}
-				}
-			}
-			mf.Close()
-		}
+		matched, hasAuditable = inspectRustMachO(exe)
 	}
-
-	// 3. Bounded binary marker check for stripped app binaries or Cargo.toml projects
 	if (!matched || rustcVer == "") && (cargoDir != "" || isAppBinaryPath(exe)) {
-		if data, err := readFilePrefix(exe, 4<<20); err == nil {
-			if m := reRustcVer.FindSubmatch(data); len(m) == 2 {
-				matched = true
-				rustcVer = string(m[1])
-			} else if bytes.Contains(data, []byte("rust_begin_unwind")) || bytes.Contains(data, []byte("/rustc/")) {
-				matched = true
+		if m, ver := scanRustBinaryMarkers(exe); m {
+			matched = true
+			if ver != "" {
+				rustcVer = ver
 			}
 		}
 	}
 
-	if !matched && cargoDir == "" {
-		return nil
-	}
-	if !matched && cargoDir != "" {
-		// Verify binary sits inside the Cargo project (e.g. target/release/my-app)
-		if !strings.HasPrefix(exe, cargoDir) {
+	if !matched {
+		if cargoDir == "" || !strings.HasPrefix(exe, cargoDir) {
 			return nil
 		}
-		matched = true
 	}
 
 	servedDir := cargoDir
@@ -162,14 +95,114 @@ func (c *ProcessCrawler) detectCompiledRust(exe, cwd string) *nativeLangDetectRe
 	if hasAuditable {
 		detail += " (cargo-auditable)"
 	}
-	fw := detectRustFramework(cargoDir)
 	return &nativeLangDetectResult{
 		runtime:   "rust",
 		version:   rustcVer,
 		detail:    detail,
-		framework: fw,
+		framework: detectRustFramework(cargoDir),
 		servedDir: servedDir,
 	}
+}
+
+func findCargoProjectDir(exe, cwd string) string {
+	if exeDir := filepath.Dir(exe); exeDir != "" {
+		if d := findUpwards(exeDir, "Cargo.toml", 4); d != "" {
+			return d
+		}
+	}
+	if cwd != "" {
+		return findUpwards(cwd, "Cargo.toml", 3)
+	}
+	return ""
+}
+
+func inspectRustELF(exe string) (matched, hasAuditable bool, rustcVer string) {
+	ef, err := elf.Open(exe)
+	if err != nil {
+		return false, false, ""
+	}
+	defer ef.Close()
+
+	for _, sec := range ef.Sections {
+		switch sec.Name {
+		case ".dep-v0":
+			matched = true
+			hasAuditable = true
+		case ".rustc":
+			matched = true
+		case ".comment":
+			if ver := parseRustcCommentSection(sec); ver != "" {
+				matched = true
+				rustcVer = ver
+			}
+		}
+	}
+	if !matched && isAppBinaryPath(exe) && elfHasRustSymbol(ef) {
+		matched = true
+	}
+	return matched, hasAuditable, rustcVer
+}
+
+func parseRustcCommentSection(sec *elf.Section) string {
+	if sec.Size == 0 || sec.Size >= 64*1024 {
+		return ""
+	}
+	data, err := sec.Data()
+	if err != nil {
+		return ""
+	}
+	if m := reRustcVer.FindSubmatch(data); len(m) == 2 {
+		return string(m[1])
+	}
+	return ""
+}
+
+func elfHasRustSymbol(ef *elf.File) bool {
+	syms, err := ef.Symbols()
+	if err != nil {
+		return false
+	}
+	for _, sym := range syms {
+		if strings.Contains(sym.Name, "rust_begin_unwind") || strings.Contains(sym.Name, "__rust_alloc") {
+			return true
+		}
+	}
+	return false
+}
+
+func inspectRustMachO(exe string) (matched, hasAuditable bool) {
+	mf, err := macho.Open(exe)
+	if err != nil {
+		return false, false
+	}
+	defer mf.Close()
+
+	if mf.Section("__dep-v0") != nil || mf.Section(".dep-v0") != nil {
+		return true, true
+	}
+	if mf.Symtab == nil {
+		return false, false
+	}
+	for _, sym := range mf.Symtab.Syms {
+		if strings.Contains(sym.Name, "rust_begin_unwind") || strings.Contains(sym.Name, "__rust_alloc") {
+			return true, false
+		}
+	}
+	return false, false
+}
+
+func scanRustBinaryMarkers(exe string) (matched bool, rustcVer string) {
+	data, err := readFilePrefix(exe, 4<<20)
+	if err != nil {
+		return false, ""
+	}
+	if m := reRustcVer.FindSubmatch(data); len(m) == 2 {
+		return true, string(m[1])
+	}
+	if bytes.Contains(data, []byte("rust_begin_unwind")) || bytes.Contains(data, []byte("/rustc/")) {
+		return true, ""
+	}
+	return false, ""
 }
 
 func detectRustFramework(cargoDir string) string {
@@ -272,65 +305,11 @@ func (c *ProcessCrawler) detectCompiledCCPP(exe, cwd string) *nativeLangDetectRe
 		return nil
 	}
 
-	projDir := ""
-	for _, marker := range []string{"conan.lock", "vcpkg.json", "CMakeLists.txt", "meson.build"} {
-		if d := findUpwards(filepath.Dir(exe), marker, 3); d != "" {
-			projDir = d
-			break
-		}
-		if cwd != "" {
-			if d := findUpwards(cwd, marker, 2); d != "" {
-				projDir = d
-				break
-			}
-		}
-	}
-
-	isCPP := false
-	isELFOrMachO := false
-	compilerName := ""
-	compilerVer := ""
-
-	if ef, err := elf.Open(exe); err == nil {
-		isELFOrMachO = true
-		if libs, err := ef.ImportedLibraries(); err == nil {
-			for _, lib := range libs {
-				l := strings.ToLower(lib)
-				if strings.Contains(l, "libstdc++") || strings.Contains(l, "libc++") {
-					isCPP = true
-				}
-			}
-		}
-		if sec := ef.Section(".comment"); sec != nil && sec.Size > 0 && sec.Size < 64*1024 {
-			if data, err := sec.Data(); err == nil {
-				if m := reClangVer.FindSubmatch(data); len(m) == 2 {
-					compilerName = "Clang"
-					compilerVer = string(m[1])
-				} else if m := reGCCVer.FindSubmatch(data); len(m) == 2 {
-					compilerName = "GCC"
-					compilerVer = string(m[1])
-				}
-			}
-		}
-		ef.Close()
-	} else if mf, err := macho.Open(exe); err == nil {
-		isELFOrMachO = true
-		if libs, err := mf.ImportedLibraries(); err == nil {
-			for _, lib := range libs {
-				l := strings.ToLower(lib)
-				if strings.Contains(l, "libc++") || strings.Contains(l, "libstdc++") {
-					isCPP = true
-				}
-			}
-		}
-		mf.Close()
-	}
+	projDir := findCCPPProjectDir(exe, cwd)
+	isELFOrMachO, isCPP, compilerName, compilerVer := inspectCCPPBinary(exe)
 
 	// Only classify as C/C++ if we have a concrete C++ stdlib link OR an explicit C/C++ project manifest
-	if !isCPP && projDir == "" {
-		return nil
-	}
-	if !isELFOrMachO && projDir == "" {
+	if (!isCPP || !isELFOrMachO) && projDir == "" {
 		return nil
 	}
 
@@ -347,25 +326,88 @@ func (c *ProcessCrawler) detectCompiledCCPP(exe, cwd string) *nativeLangDetectRe
 	if servedDir == "" {
 		servedDir = filepath.Dir(exe)
 	}
-	fw := ""
-	if projDir != "" {
-		switch {
-		case fileExists(filepath.Join(projDir, "conan.lock")):
-			fw = "Conan"
-		case fileExists(filepath.Join(projDir, "vcpkg.json")):
-			fw = "vcpkg"
-		case fileExists(filepath.Join(projDir, "CMakeLists.txt")):
-			fw = "CMake"
-		case fileExists(filepath.Join(projDir, "meson.build")):
-			fw = "Meson"
-		}
-	}
 	return &nativeLangDetectResult{
 		runtime:   rt,
 		version:   compilerVer,
 		detail:    detail,
-		framework: fw,
+		framework: detectCCPPBuildSystem(projDir),
 		servedDir: servedDir,
+	}
+}
+
+func findCCPPProjectDir(exe, cwd string) string {
+	exeDir := filepath.Dir(exe)
+	for _, marker := range []string{"conan.lock", "vcpkg.json", "CMakeLists.txt", "meson.build"} {
+		if d := findUpwards(exeDir, marker, 3); d != "" {
+			return d
+		}
+		if cwd != "" {
+			if d := findUpwards(cwd, marker, 2); d != "" {
+				return d
+			}
+		}
+	}
+	return ""
+}
+
+func inspectCCPPBinary(exe string) (isELFOrMachO, isCPP bool, compilerName, compilerVer string) {
+	if ef, err := elf.Open(exe); err == nil {
+		defer ef.Close()
+		libs, _ := ef.ImportedLibraries()
+		compilerName, compilerVer = parseELFCompilerComment(ef)
+		return true, hasCPPLibrary(libs), compilerName, compilerVer
+	}
+	if mf, err := macho.Open(exe); err == nil {
+		defer mf.Close()
+		libs, _ := mf.ImportedLibraries()
+		return true, hasCPPLibrary(libs), "", ""
+	}
+	return false, false, "", ""
+}
+
+func hasCPPLibrary(libs []string) bool {
+	for _, lib := range libs {
+		l := strings.ToLower(lib)
+		if strings.Contains(l, "libstdc++") || strings.Contains(l, "libc++") {
+			return true
+		}
+	}
+	return false
+}
+
+func parseELFCompilerComment(ef *elf.File) (name, ver string) {
+	sec := ef.Section(".comment")
+	if sec == nil || sec.Size == 0 || sec.Size >= 64*1024 {
+		return "", ""
+	}
+	data, err := sec.Data()
+	if err != nil {
+		return "", ""
+	}
+	if m := reClangVer.FindSubmatch(data); len(m) == 2 {
+		return "Clang", string(m[1])
+	}
+	if m := reGCCVer.FindSubmatch(data); len(m) == 2 {
+		return "GCC", string(m[1])
+	}
+	return "", ""
+}
+
+func detectCCPPBuildSystem(projDir string) string {
+	if projDir == "" {
+		return ""
+	}
+	switch {
+	case fileExists(filepath.Join(projDir, "conan.lock")):
+		return "Conan"
+	case fileExists(filepath.Join(projDir, "vcpkg.json")):
+		return "vcpkg"
+	case fileExists(filepath.Join(projDir, "CMakeLists.txt")):
+		return "CMake"
+	case fileExists(filepath.Join(projDir, "meson.build")):
+		return "Meson"
+	default:
+		return ""
 	}
 }
 

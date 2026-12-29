@@ -21,79 +21,76 @@ func DetectProcessProvenance(pi *model.ProcessInfo, goBI *buildinfo.BuildInfo, e
 	if pi == nil {
 		return
 	}
-
-	// 1. Go compiled binary debug/buildinfo (vcs.revision + main module path)
-	if goBI != nil {
-		if pi.GitRepo == "" && goBI.Main.Path != "" && looksLikeRepoHost(goBI.Main.Path) {
-			pi.GitRepo = "https://" + goBI.Main.Path
-		}
-		for _, s := range goBI.Settings {
-			switch s.Key {
-			case "vcs.revision":
-				if pi.GitCommit == "" {
-					pi.GitCommit = shortCommit(s.Value)
-				}
-			}
-		}
-	}
-
-	// 2. JVM JAR git.properties & META-INF/MANIFEST.MF
-	if (pi.Runtime == "java" || pi.Runtime == "kotlin" || pi.Runtime == "scala") &&
-		pi.ServedDir != "" && strings.HasSuffix(strings.ToLower(pi.Entrypoint), ".jar") {
-		jarPath := filepath.Join(pi.ServedDir, pi.Entrypoint)
-		if repo, commit := readJarProvenance(jarPath); repo != "" || commit != "" {
-			if pi.GitRepo == "" && repo != "" {
-				pi.GitRepo = SanitizeRepoURL(repo)
-			}
-			if pi.GitCommit == "" && commit != "" {
-				pi.GitCommit = shortCommit(commit)
-			}
-		}
-	}
-
-	// 3. Served directory manifests (package.json, Cargo.toml, pyproject.toml, .git/)
-	if pi.ServedDir != "" {
-		accessDir := resolveAccessibleDir(pi.PID, pi.ServedDir)
-		if accessDir == "" {
-			accessDir = pi.ServedDir
-		}
-
-		// .git/HEAD and .git/config (common on VM / legacy git-pull deployments)
-		if repo, commit := readGitDirProvenance(accessDir); repo != "" || commit != "" {
-			if pi.GitRepo == "" && repo != "" {
-				pi.GitRepo = SanitizeRepoURL(repo)
-			}
-			if pi.GitCommit == "" && commit != "" {
-				pi.GitCommit = shortCommit(commit)
-			}
-		}
-
-		// package.json repository
-		if pi.GitRepo == "" {
-			if repo := readPackageJSONRepo(filepath.Join(accessDir, "package.json")); repo != "" {
-				pi.GitRepo = SanitizeRepoURL(repo)
-			}
-		}
-
-		// Cargo.toml repository
-		if pi.GitRepo == "" {
-			if repo := readTOMLRepoField(filepath.Join(accessDir, "Cargo.toml"), "repository"); repo != "" {
-				pi.GitRepo = SanitizeRepoURL(repo)
-			}
-		}
-
-		// pyproject.toml Repository / Source URL
-		if pi.GitRepo == "" {
-			if repo := readTOMLRepoField(filepath.Join(accessDir, "pyproject.toml"), "Repository"); repo != "" {
-				pi.GitRepo = SanitizeRepoURL(repo)
-			}
-		}
-	}
-
-	// 4. Process environment variables (container / CI build metadata)
+	applyGoBuildInfoProvenance(pi, goBI)
+	applyJarProvenance(pi)
+	applyServedDirProvenance(pi)
 	if len(envs) > 0 {
 		applyEnvProvenance(pi, envs)
 	}
+}
+
+func applyRepoCommit(pi *model.ProcessInfo, repo, commit string) {
+	if pi.GitRepo == "" && repo != "" {
+		pi.GitRepo = SanitizeRepoURL(repo)
+	}
+	if pi.GitCommit == "" && commit != "" {
+		pi.GitCommit = shortCommit(commit)
+	}
+}
+
+func applyGoBuildInfoProvenance(pi *model.ProcessInfo, goBI *buildinfo.BuildInfo) {
+	if goBI == nil {
+		return
+	}
+	if pi.GitRepo == "" && goBI.Main.Path != "" && looksLikeRepoHost(goBI.Main.Path) {
+		pi.GitRepo = "https://" + goBI.Main.Path
+	}
+	for _, s := range goBI.Settings {
+		if s.Key == "vcs.revision" && pi.GitCommit == "" {
+			pi.GitCommit = shortCommit(s.Value)
+		}
+	}
+}
+
+func applyJarProvenance(pi *model.ProcessInfo) {
+	isJVM := pi.Runtime == "java" || pi.Runtime == "kotlin" || pi.Runtime == "scala"
+	if !isJVM || pi.ServedDir == "" || !strings.HasSuffix(strings.ToLower(pi.Entrypoint), ".jar") {
+		return
+	}
+	jarPath := filepath.Join(pi.ServedDir, pi.Entrypoint)
+	repo, commit := readJarProvenance(jarPath)
+	applyRepoCommit(pi, repo, commit)
+}
+
+func applyServedDirProvenance(pi *model.ProcessInfo) {
+	if pi.ServedDir == "" {
+		return
+	}
+	accessDir := resolveAccessibleDir(pi.PID, pi.ServedDir)
+	if accessDir == "" {
+		accessDir = pi.ServedDir
+	}
+
+	repo, commit := readGitDirProvenance(accessDir)
+	applyRepoCommit(pi, repo, commit)
+
+	if pi.GitRepo != "" {
+		return
+	}
+	manifestRepo := firstManifestRepo(accessDir)
+	if manifestRepo != "" {
+		pi.GitRepo = SanitizeRepoURL(manifestRepo)
+	}
+}
+
+func firstManifestRepo(accessDir string) string {
+	if repo := readPackageJSONRepo(filepath.Join(accessDir, "package.json")); repo != "" {
+		return repo
+	}
+	if repo := readTOMLRepoField(filepath.Join(accessDir, "Cargo.toml"), "repository"); repo != "" {
+		return repo
+	}
+	return readTOMLRepoField(filepath.Join(accessDir, "pyproject.toml"), "Repository")
 }
 
 func applyEnvProvenance(pi *model.ProcessInfo, envs []string) {

@@ -223,57 +223,99 @@ func extractIISAppPoolArg(args []string) string {
 // detectDotnetRuntimeFromDir inspects *.runtimeconfig.json (.NET Core / 5-9) and web.config (.NET Framework 4.x)
 // to determine the exact runtime version actually deployed in a served directory.
 func detectDotnetRuntimeFromDir(dir string) (version string, runtimeKind string) {
-	// 1. Check *.runtimeconfig.json (.NET Core / .NET 5-9)
 	if matches, err := filepath.Glob(filepath.Join(dir, "*.runtimeconfig.json")); err == nil {
 		for _, path := range matches {
-			if data, err := readFileCapped(path, 256*1024); err == nil {
-				var rc struct {
-					RuntimeOptions struct {
-						TFM       string `json:"tfm"`
-						Framework struct {
-							Name    string `json:"name"`
-							Version string `json:"version"`
-						} `json:"framework"`
-						Frameworks []struct {
-							Name    string `json:"name"`
-							Version string `json:"version"`
-						} `json:"frameworks"`
-					} `json:"runtimeOptions"`
-				}
-				if json.Unmarshal(data, &rc) == nil {
-					if rc.RuntimeOptions.Framework.Version != "" {
-						return rc.RuntimeOptions.Framework.Version, "dotnet"
-					}
-					for _, fw := range rc.RuntimeOptions.Frameworks {
-						if fw.Version != "" {
-							return fw.Version, "dotnet"
-						}
-					}
-					if strings.HasPrefix(strings.ToLower(rc.RuntimeOptions.TFM), "net") {
-						ver := strings.TrimPrefix(strings.ToLower(rc.RuntimeOptions.TFM), "net")
-						ver = strings.TrimPrefix(ver, "coreapp")
-						if ver != "" {
-							return ver, "dotnet"
-						}
-					}
-				}
+			if ver := parseRuntimeConfigVersion(path); ver != "" {
+				return ver, "dotnet"
 			}
 		}
 	}
-
-	// 2. Check web.config (classic ASP.NET / .NET Framework 4.x)
-	for _, name := range []string{"web.config", "Web.config"} {
-		p := filepath.Join(dir, name)
-		if data, err := readFileCapped(p, 512*1024); err == nil {
-			if m := reWebConfigTFM.FindSubmatch(data); len(m) >= 2 {
-				ver := strings.TrimSpace(string(m[1]))
-				if ver != "" {
-					return ver, "dotnet-framework"
-				}
-			}
-		}
+	if ver := parseWebConfigFrameworkVersion(dir); ver != "" {
+		return ver, "dotnet-framework"
 	}
 	return "", ""
+}
+
+func parseRuntimeConfigVersion(path string) string {
+	data, err := readFileCapped(path, 256*1024)
+	if err != nil {
+		return ""
+	}
+	var rc struct {
+		RuntimeOptions struct {
+			TFM       string `json:"tfm"`
+			Framework struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"framework"`
+			Frameworks []struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"frameworks"`
+		} `json:"runtimeOptions"`
+	}
+	if json.Unmarshal(data, &rc) != nil {
+		return ""
+	}
+	if rc.RuntimeOptions.Framework.Version != "" {
+		return rc.RuntimeOptions.Framework.Version
+	}
+	for _, fw := range rc.RuntimeOptions.Frameworks {
+		if fw.Version != "" {
+			return fw.Version
+		}
+	}
+	lowTFM := strings.ToLower(rc.RuntimeOptions.TFM)
+	if strings.HasPrefix(lowTFM, "net") {
+		ver := strings.TrimPrefix(strings.TrimPrefix(lowTFM, "net"), "coreapp")
+		return ver
+	}
+	return ""
+}
+
+func parseWebConfigFrameworkVersion(dir string) string {
+	for _, name := range []string{"web.config", "Web.config"} {
+		data, err := readFileCapped(filepath.Join(dir, name), 512*1024)
+		if err != nil {
+			continue
+		}
+		if m := reWebConfigTFM.FindSubmatch(data); len(m) >= 2 {
+			if ver := strings.TrimSpace(string(m[1])); ver != "" {
+				return ver
+			}
+		}
+	}
+	return ""
+}
+
+type nugetCollector struct {
+	logicalDir string
+	seen       map[string]bool
+	comps      []model.CycloneDXComponent
+}
+
+func (n *nugetCollector) add(name, ver, scanner string) {
+	name = strings.TrimSpace(name)
+	ver = strings.TrimSpace(ver)
+	if name == "" || ver == "" || strings.ContainsAny(ver, "*$") {
+		return
+	}
+	key := strings.ToLower(name) + "@" + ver
+	if n.seen[key] {
+		return
+	}
+	n.seen[key] = true
+	n.comps = append(n.comps, model.CycloneDXComponent{
+		Type:    "library",
+		Name:    name,
+		Version: ver,
+		PURL:    fmt.Sprintf("pkg:nuget/%s@%s", name, ver),
+		Properties: []model.CycloneDXProperty{
+			{Name: "karon:source_dir", Value: n.logicalDir},
+			{Name: "karon:ecosystem", Value: "NuGet"},
+			{Name: "karon:scanner", Value: scanner},
+		},
+	})
 }
 
 // extractNuGetDeps extracts standard CycloneDX 1.5 pkg:nuget/... components from .NET deployments:
@@ -282,136 +324,133 @@ func detectDotnetRuntimeFromDir(dir string) (version string, runtimeKind string)
 //   - packages.config (legacy .NET Framework 4.x / IIS)
 //   - *.csproj PackageReference fallback
 func extractNuGetDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
-	var comps []model.CycloneDXComponent
-	seen := map[string]bool{}
-
-	addNuGet := func(name, ver, scanner string) {
-		name = strings.TrimSpace(name)
-		ver = strings.TrimSpace(ver)
-		if name == "" || ver == "" || strings.ContainsAny(ver, "*$") {
-			return
-		}
-		key := strings.ToLower(name) + "@" + ver
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		comps = append(comps, model.CycloneDXComponent{
-			Type:    "library",
-			Name:    name,
-			Version: ver,
-			PURL:    fmt.Sprintf("pkg:nuget/%s@%s", name, ver),
-			Properties: []model.CycloneDXProperty{
-				{Name: "karon:source_dir", Value: logicalDir},
-				{Name: "karon:ecosystem", Value: "NuGet"},
-				{Name: "karon:scanner", Value: scanner},
-			},
-		})
+	col := &nugetCollector{logicalDir: logicalDir, seen: make(map[string]bool)}
+	collectNuGetDepsJSON(col, accessDir)
+	collectNuGetPackagesLock(col, accessDir)
+	collectNuGetPackagesConfig(col, accessDir)
+	if len(col.comps) == 0 {
+		collectNuGetCsprojFallback(col, accessDir)
 	}
+	return col.comps
+}
 
-	// 1. *.deps.json (.NET Core / .NET 5-9 published apps)
-	if matches, err := filepath.Glob(filepath.Join(accessDir, "*.deps.json")); err == nil {
-		for _, p := range matches {
-			data, err := readFileCapped(p, maxManifestReadBytes)
-			if err != nil {
+func collectNuGetDepsJSON(col *nugetCollector, accessDir string) {
+	matches, err := filepath.Glob(filepath.Join(accessDir, "*.deps.json"))
+	if err != nil {
+		return
+	}
+	for _, p := range matches {
+		data, err := readFileCapped(p, maxManifestReadBytes)
+		if err != nil {
+			continue
+		}
+		var deps struct {
+			Libraries map[string]struct {
+				Type string `json:"type"`
+			} `json:"libraries"`
+		}
+		if json.Unmarshal(data, &deps) != nil {
+			continue
+		}
+		for key, lib := range deps.Libraries {
+			if !strings.EqualFold(lib.Type, "package") {
 				continue
 			}
-			var deps struct {
-				Libraries map[string]struct {
-					Type string `json:"type"`
-				} `json:"libraries"`
+			if name, ver, ok := strings.Cut(key, "/"); ok {
+				col.add(name, ver, "native-nuget-deps")
 			}
-			if json.Unmarshal(data, &deps) != nil {
+		}
+	}
+}
+
+func collectNuGetPackagesLock(col *nugetCollector, accessDir string) {
+	data, err := readFileCapped(filepath.Join(accessDir, "packages.lock.json"), maxManifestReadBytes)
+	if err != nil {
+		return
+	}
+	var lockDoc struct {
+		Dependencies map[string]map[string]struct {
+			Type     string `json:"type"`
+			Resolved string `json:"resolved"`
+		} `json:"dependencies"`
+	}
+	if json.Unmarshal(data, &lockDoc) != nil {
+		return
+	}
+	for _, tfmDeps := range lockDoc.Dependencies {
+		for pkgName, entry := range tfmDeps {
+			if strings.EqualFold(entry.Type, "Project") {
 				continue
 			}
-			for key, lib := range deps.Libraries {
-				if !strings.EqualFold(lib.Type, "package") {
-					continue
-				}
-				parts := strings.SplitN(key, "/", 2)
-				if len(parts) == 2 {
-					addNuGet(parts[0], parts[1], "native-nuget-deps")
-				}
-			}
+			col.add(pkgName, entry.Resolved, "native-nuget-lock")
 		}
 	}
+}
 
-	// 1b. packages.lock.json (NuGet lockfile for .NET Core / .NET 5-9 & modern Framework)
-	if data, err := readFileCapped(filepath.Join(accessDir, "packages.lock.json"), maxManifestReadBytes); err == nil {
-		var lockDoc struct {
-			Dependencies map[string]map[string]struct {
-				Type     string `json:"type"`
-				Resolved string `json:"resolved"`
-			} `json:"dependencies"`
-		}
-		if json.Unmarshal(data, &lockDoc) == nil {
-			for _, tfmDeps := range lockDoc.Dependencies {
-				for pkgName, entry := range tfmDeps {
-					if strings.EqualFold(entry.Type, "Project") {
-						continue
-					}
-					addNuGet(pkgName, entry.Resolved, "native-nuget-lock")
-				}
-			}
-		}
-	}
-
-	// 2. packages.config (classic .NET Framework 4.x / IIS apps)
+func collectNuGetPackagesConfig(col *nugetCollector, accessDir string) {
 	for _, cfgName := range []string{"packages.config", "Packages.config"} {
-		p := filepath.Join(accessDir, cfgName)
-		if data, err := readFileCapped(p, maxManifestReadBytes); err == nil {
-			var pkgCfg struct {
-				Packages []struct {
-					ID      string `xml:"id,attr"`
-					Version string `xml:"version,attr"`
-				} `xml:"package"`
-			}
-			if xml.Unmarshal(data, &pkgCfg) == nil {
-				for _, pkg := range pkgCfg.Packages {
-					addNuGet(pkg.ID, pkg.Version, "native-nuget-packages")
-				}
+		data, err := readFileCapped(filepath.Join(accessDir, cfgName), maxManifestReadBytes)
+		if err != nil {
+			continue
+		}
+		var pkgCfg struct {
+			Packages []struct {
+				ID      string `xml:"id,attr"`
+				Version string `xml:"version,attr"`
+			} `xml:"package"`
+		}
+		if xml.Unmarshal(data, &pkgCfg) != nil {
+			continue
+		}
+		for _, pkg := range pkgCfg.Packages {
+			col.add(pkg.ID, pkg.Version, "native-nuget-packages")
+		}
+	}
+}
+
+func collectNuGetCsprojFallback(col *nugetCollector, accessDir string) {
+	matches, err := filepath.Glob(filepath.Join(accessDir, "*.csproj"))
+	if err != nil {
+		return
+	}
+	for _, p := range matches {
+		data, err := readFileCapped(p, maxManifestReadBytes)
+		if err != nil {
+			continue
+		}
+		if parseCsprojXMLPackageRefs(col, data) {
+			continue
+		}
+		for _, m := range reCsprojPkgRef.FindAllSubmatch(data, -1) {
+			if len(m) >= 3 {
+				col.add(string(m[1]), string(m[2]), "native-nuget-csproj")
 			}
 		}
 	}
+}
 
-	// 3. *.csproj PackageReference fallback (XML parser handles any attribute order, child <Version>, and skips comments)
-	if len(comps) == 0 {
-		if matches, err := filepath.Glob(filepath.Join(accessDir, "*.csproj")); err == nil {
-			for _, p := range matches {
-				data, err := readFileCapped(p, maxManifestReadBytes)
-				if err != nil {
-					continue
-				}
-				var proj struct {
-					ItemGroups []struct {
-						PackageRefs []struct {
-							Include      string `xml:"Include,attr"`
-							Update       string `xml:"Update,attr"`
-							VersionAttr  string `xml:"Version,attr"`
-							VersionChild string `xml:"Version"`
-						} `xml:"PackageReference"`
-					} `xml:"ItemGroup"`
-				}
-				if xml.Unmarshal(data, &proj) == nil {
-					for _, ig := range proj.ItemGroups {
-						for _, pr := range ig.PackageRefs {
-							name := firstStr(pr.Include, pr.Update)
-							ver := firstStr(pr.VersionAttr, pr.VersionChild)
-							if name != "" && ver != "" {
-								addNuGet(name, ver, "native-nuget-csproj")
-							}
-						}
-					}
-					continue
-				}
-				for _, m := range reCsprojPkgRef.FindAllSubmatch(data, -1) {
-					if len(m) >= 3 {
-						addNuGet(string(m[1]), string(m[2]), "native-nuget-csproj")
-					}
-				}
+func parseCsprojXMLPackageRefs(col *nugetCollector, data []byte) bool {
+	var proj struct {
+		ItemGroups []struct {
+			PackageRefs []struct {
+				Include      string `xml:"Include,attr"`
+				Update       string `xml:"Update,attr"`
+				VersionAttr  string `xml:"Version,attr"`
+				VersionChild string `xml:"Version"`
+			} `xml:"PackageReference"`
+		} `xml:"ItemGroup"`
+	}
+	if xml.Unmarshal(data, &proj) != nil {
+		return false
+	}
+	for _, ig := range proj.ItemGroups {
+		for _, pr := range ig.PackageRefs {
+			name := firstStr(pr.Include, pr.Update)
+			ver := firstStr(pr.VersionAttr, pr.VersionChild)
+			if name != "" && ver != "" {
+				col.add(name, ver, "native-nuget-csproj")
 			}
 		}
 	}
-
-	return comps
+	return true
 }
