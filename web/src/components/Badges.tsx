@@ -1,3 +1,5 @@
+import { sumSeverityCounts } from '../utils/inventoryFilters';
+
 export function SeverityBadge({ severity, score }: { severity: string; score?: number }) {
   const s = (severity || 'UNKNOWN').toUpperCase();
   const styles: Record<string, string> = {
@@ -164,12 +166,9 @@ export function PlatformBadge({ platform }: { platform: string }) {
   );
 }
 
-export function VulnCountPills({ counts }: { counts: Record<string, number> }) {
-  const c = counts?.CRITICAL || 0;
-  const h = counts?.HIGH || 0;
-  const m = counts?.MEDIUM || 0;
-  const l = counts?.LOW || 0;
-  if (c + h + m + l === 0) {
+export function VulnCountPills({ counts }: { counts?: Record<string, number> | null }) {
+  const { critical: c, high: h, medium: m, low: l, total } = sumSeverityCounts(counts);
+  if (total === 0) {
     return (
       <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-300">
         Clean
@@ -370,6 +369,29 @@ export function GradeBadge({ grade, score }: { grade: string; score?: number }) 
     <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-xs font-bold ${cls}`}>
       {g}
       {score !== undefined && <span className="text-[11px] font-medium opacity-80">{score}</span>}
+    </span>
+  );
+}
+
+export function QuantumStatusBadge({ status }: { status?: string }) {
+  const s = (status || 'quantum_vulnerable').toLowerCase();
+  if (s === 'quantum_safe') {
+    return (
+      <span className="inline-flex items-center rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-emerald-300">
+        Quantum-Safe
+      </span>
+    );
+  }
+  if (s === 'weak_classic') {
+    return (
+      <span className="inline-flex items-center rounded border border-rose-500/50 bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-rose-200">
+        Weak Classic
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-amber-200">
+      Quantum-Vulnerable
     </span>
   );
 }

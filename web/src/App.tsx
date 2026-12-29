@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -27,22 +27,14 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { api, getDemoRoleHeader, setDemoRoleHeader } from './api';
-import type {
-  AppSummary,
-  AuthStatus,
-  ChangeEvent,
-  HostSummary,
-  OverviewResponse,
-  ProcessView,
-  RuntimeMatrixRow,
-  SyncStatus,
-  VulnerabilitySummary,
-} from './types';
+import { api } from './api';
 import { OverviewPage } from './components/OverviewPage';
 import { CommandPalette } from './components/CommandPalette';
 import { OnboardModal } from './components/OnboardModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { useKaronNavigation, VALID_TABS, type Tab } from './hooks/useKaronNavigation';
+import { useKaronInventory } from './hooks/useKaronInventory';
+import { HOME_URL, isDemoHost, withBase } from './routes';
 
 // Route-level & tab-level code splitting keeps initial JS chunk lean (<250 KB gzipped)
 const LandingPage = lazy(() => import('./components/LandingPage').then((m) => ({ default: m.LandingPage })));
@@ -60,283 +52,61 @@ const ComponentsPage = lazy(() => import('./components/ComponentsPage').then((m)
 const HostsPage = lazy(() => import('./components/HostsPage').then((m) => ({ default: m.HostsPage })));
 const ChangesPage = lazy(() => import('./components/ChangesPage').then((m) => ({ default: m.ChangesPage })));
 const CompliancePage = lazy(() => import('./components/CompliancePage').then((m) => ({ default: m.CompliancePage })));
+const CBOMPage = lazy(() => import('./components/CBOMPage').then((m) => ({ default: m.CBOMPage })));
+const AIRadarPage = lazy(() => import('./components/AIRadarPage').then((m) => ({ default: m.AIRadarPage })));
 const ScorecardsPage = lazy(() => import('./components/ScorecardsPage').then((m) => ({ default: m.ScorecardsPage })));
 const PoliciesPage = lazy(() => import('./components/PoliciesPage').then((m) => ({ default: m.PoliciesPage })));
 const LicensesPage = lazy(() => import('./components/LicensesPage').then((m) => ({ default: m.LicensesPage })));
 const PosturePage = lazy(() => import('./components/PosturePage').then((m) => ({ default: m.PosturePage })));
 const IntegrationsPage = lazy(() => import('./components/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })));
-import {
-  buildExternalDemoUrl,
-  HOME_URL,
-  IS_STATIC_SITE,
-  isDemoHost,
-  parseRoute,
-  stripBase,
-  withBase,
-  type AppView,
-} from './routes';
-
-type Tab =
-  | 'overview'
-  | 'scorecards'
-  | 'policies'
-  | 'posture'
-  | 'licenses'
-  | 'integrations'
-  | 'map'
-  | 'legacy'
-  | 'changes'
-  | 'compliance'
-  | 'apps'
-  | 'runtimes'
-  | 'vulnerabilities'
-  | 'components'
-  | 'hosts';
-
-const VALID_TABS = new Set<string>([
-  'overview',
-  'scorecards',
-  'policies',
-  'posture',
-  'licenses',
-  'integrations',
-  'map',
-  'legacy',
-  'changes',
-  'compliance',
-  'apps',
-  'runtimes',
-  'vulnerabilities',
-  'components',
-  'hosts',
-]);
-
-function readInitialAppId(): string | null {
-  try {
-    const a = new URLSearchParams(window.location.search).get('app');
-    return a && a.trim() ? a.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-function readInitialTab(): Tab {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const t = params.get('tab');
-    if (t && VALID_TABS.has(t)) return t as Tab;
-    if (params.get('app')?.trim()) return 'apps';
-  } catch {
-    // ignore
-  }
-  return 'overview';
-}
 
 export default function App() {
-  const [view, setView] = useState<AppView>(() => parseRoute(window.location.pathname));
-  const [tab, setTab] = useState<Tab>(() => readInitialTab());
-  const [selectedAppId, setSelectedAppId] = useState<string | null>(() => readInitialAppId());
-  const [onboardOpen, setOnboardOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [demoRole, setDemoRole] = useState<string>(() => getDemoRoleHeader());
+  const {
+    view,
+    tab,
+    selectedAppId,
+    onboardOpen,
+    setOnboardOpen,
+    searchOpen,
+    setSearchOpen,
+    navigateTab,
+    openApp,
+    closeApp,
+    clearSelectedAppOnRoleChange,
+    launchDemo,
+    openPlatform,
+    openPricing,
+    openInsights,
+    openDocs,
+    goHome,
+  } = useKaronNavigation();
 
-  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [overview, setOverview] = useState<OverviewResponse | null>(null);
-  const [apps, setApps] = useState<AppSummary[]>([]);
-  const [runtimes, setRuntimes] = useState<RuntimeMatrixRow[]>([]);
-  const [legacyItems, setLegacyItems] = useState<ProcessView[]>([]);
-  const [changes, setChanges] = useState<ChangeEvent[]>([]);
-  const [hosts, setHosts] = useState<HostSummary[]>([]);
-  const [vulns, setVulns] = useState<VulnerabilitySummary[]>([]);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState('');
-  const [error, setError] = useState('');
-  const [refreshTick, setRefreshTick] = useState(0);
-
-  const loadAll = useCallback(async (bumpChildren = false) => {
-    if (IS_STATIC_SITE) {
-      return;
-    }
-    try {
-      const auth = await api
-        .getAuthMe()
-        .catch((): AuthStatus => ({ sso_enabled: false, demo_mode: false, authenticated: true }));
-      setAuthStatus(auth);
-
-      if (auth.sso_enabled && !auth.authenticated) {
-        setOverview(null);
-        setApps([]);
-        setRuntimes([]);
-        setLegacyItems([]);
-        setHosts([]);
-        setVulns([]);
-        setChanges([]);
-        setError('');
-        return;
-      }
-
-      const [ov, ap, rt, lg, hs, vu, st, ch] = await Promise.all([
-        api.getOverview(),
-        api.listApps(),
-        api.listRuntimes(),
-        api.listLegacyRadar(),
-        api.listHosts(),
-        api.listVulnerabilities(),
-        api.getSyncStatus(),
-        api.listChanges().catch((): ChangeEvent[] => []),
-      ]);
-      setOverview(ov);
-      setApps(ap || []);
-      setRuntimes(rt || []);
-      setLegacyItems(lg || []);
-      setHosts(hs || []);
-      setVulns(vu || []);
-      setSyncStatus(st);
-      setChanges(ch || []);
-      setError('');
-      if (bumpChildren) {
-        setRefreshTick((n) => n + 1);
-      }
-    } catch (e) {
-      setError(String(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    loadAll();
-  }, [loadAll]);
-
-  const pushConsoleUrl = useCallback((nextTab: Tab, nextAppId: string | null) => {
-    const currentRel = stripBase(window.location.pathname);
-    const basePath =
-      isDemoHost() && (currentRel === '/' || currentRel === '')
-        ? withBase('/')
-        : currentRel === '/app' || currentRel.startsWith('/app/')
-          ? window.location.pathname
-          : withBase('/app');
-    const params = new URLSearchParams();
-    if (nextTab !== 'overview' || nextAppId) {
-      params.set('tab', nextTab);
-    }
-    if (nextAppId) {
-      params.set('app', nextAppId);
-    }
-    const qs = params.toString();
-    const targetUrl = qs ? `${basePath}?${qs}` : basePath;
-    const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (currentUrl !== targetUrl) {
-      window.history.pushState({}, '', targetUrl);
-    }
-  }, []);
-
-  const navigateTab = useCallback(
-    (nextTab: Tab) => {
-      setTab(nextTab);
-      setSelectedAppId(null);
-      pushConsoleUrl(nextTab, null);
-    },
-    [pushConsoleUrl]
-  );
-
-  useEffect(() => {
-    const onPopState = () => {
-      setView(parseRoute(window.location.pathname));
-      setTab(readInitialTab());
-      setSelectedAppId(readInitialAppId());
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  useEffect(() => {
-    if (view.kind !== 'app') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearchOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view.kind]);
-
-  useEffect(() => {
-    if (IS_STATIC_SITE && view.kind === 'app') {
-      window.location.assign(buildExternalDemoUrl(tab));
-    }
-  }, [view.kind, tab]);
-
-  const launchDemo = (initialTab?: string) => {
-    if (IS_STATIC_SITE) {
-      window.location.assign(buildExternalDemoUrl(initialTab));
-      return;
-    }
-    const nextTab: Tab = initialTab && VALID_TABS.has(initialTab) ? (initialTab as Tab) : tab;
-    if (initialTab && VALID_TABS.has(initialTab)) {
-      setTab(nextTab);
-      setSelectedAppId(null);
-    }
-    setView({ kind: 'app' });
-    const appPath = withBase('/app');
-    const qs = nextTab !== 'overview' ? `?tab=${encodeURIComponent(nextTab)}` : '';
-    const targetUrl = `${appPath}${qs}`;
-    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
-      window.history.pushState({}, '', targetUrl);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
-
-  const openPlatform = () => {
-    setView({ kind: 'platform' });
-    const p = withBase('/platform');
-    if (`${window.location.pathname}${window.location.search}` !== p) {
-      window.history.pushState({}, '', p);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
-
-  const openPricing = () => {
-    setView({ kind: 'pricing' });
-    const p = withBase('/pricing');
-    if (`${window.location.pathname}${window.location.search}` !== p) {
-      window.history.pushState({}, '', p);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
-
-  const openInsights = (slug?: string) => {
-    const cleanSlug = slug?.trim() || undefined;
-    setView({ kind: 'insights', slug: cleanSlug });
-    const p = cleanSlug ? withBase(`/insights/${cleanSlug}`) : withBase('/insights');
-    if (`${window.location.pathname}${window.location.search}` !== p) {
-      window.history.pushState({}, '', p);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
-
-  const openDocs = (slug = 'getting-started') => {
-    const cleanSlug = slug.trim() || 'getting-started';
-    setView({ kind: 'docs', slug: cleanSlug });
-    const docsPath = withBase(`/docs/${cleanSlug}`);
-    if (`${window.location.pathname}${window.location.search}` !== docsPath) {
-      window.history.pushState({}, '', docsPath);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
-
-  const goHome = () => {
-    if (isDemoHost()) {
-      window.location.assign(`${HOME_URL}/`);
-      return;
-    }
-    setView({ kind: 'home' });
-    const homePath = withBase('/');
-    if (`${window.location.pathname}${window.location.search}` !== homePath) {
-      window.history.pushState({}, '', homePath);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
+  const {
+    authStatus,
+    overview,
+    apps,
+    runtimes,
+    legacyItems,
+    changes,
+    hosts,
+    vulns,
+    syncStatus,
+    syncing,
+    syncMsg,
+    error,
+    demoRole,
+    effectiveRole,
+    canAdmin,
+    canWriteVEX,
+    allowedTeams,
+    previewTeams,
+    roleRenderKey,
+    contentKey,
+    loadAll,
+    handleLogout,
+    handleSyncCVEs,
+    handleRoleChange,
+  } = useKaronInventory(clearSelectedAppOnRoleChange);
 
   const appVersion = (
     overview?.server_version ||
@@ -493,91 +263,6 @@ export default function App() {
       </div>
     );
   }
-
-  const handleLogout = async () => {
-    await api.logout().catch(() => {});
-    setOverview(null);
-    setApps([]);
-    setRuntimes([]);
-    setLegacyItems([]);
-    setChanges([]);
-    setHosts([]);
-    setVulns([]);
-    setSelectedAppId(null);
-    setSyncMsg('');
-    await loadAll(true);
-  };
-
-  const handleSyncCVEs = async () => {
-    setSyncing(true);
-    setSyncMsg('');
-    try {
-      const res = await api.triggerCVESync();
-      setSyncMsg(
-        res.warning
-          ? `Sync finished with note: ${res.warning}`
-          : `Synced OSV.dev CVEs (${res.matched} matches)`
-      );
-      await loadAll(true);
-    } catch (e) {
-      setSyncMsg(`Sync error: ${String(e)}`);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const openApp = (id: string) => {
-    setSelectedAppId(id);
-    setTab('apps');
-    pushConsoleUrl('apps', id);
-  };
-
-  const closeApp = () => {
-    setSelectedAppId(null);
-    pushConsoleUrl('apps', null);
-  };
-
-  const handleRoleChange = (nextRole: string) => {
-    setDemoRole(nextRole);
-    setDemoRoleHeader(nextRole);
-    if (selectedAppId) {
-      setSelectedAppId(null);
-      pushConsoleUrl(tab, null);
-    }
-    setSyncMsg('');
-    loadAll();
-  };
-
-  const effectiveRole = authStatus?.sso_enabled
-    ? authStatus.role || 'anonymous'
-    : demoRole === 'security_auditor'
-      ? 'security_auditor'
-      : demoRole.startsWith('team:')
-        ? 'team_member'
-        : authStatus?.role || 'admin';
-  const canAdmin = authStatus?.sso_enabled
-    ? (authStatus.can_admin ?? effectiveRole === 'admin')
-    : effectiveRole === 'admin';
-  const canWriteVEX = authStatus?.sso_enabled
-    ? (authStatus.can_write_vex ?? effectiveRole !== 'security_auditor')
-    : effectiveRole !== 'security_auditor';
-  const allowedTeams = authStatus?.sso_enabled
-    ? authStatus.allowed_teams || []
-    : demoRole.startsWith('team:')
-      ? [demoRole.slice(5)]
-      : [];
-  const previewTeams = (() => {
-    if (authStatus?.available_teams && authStatus.available_teams.length > 0) {
-      return authStatus.available_teams;
-    }
-    const fromApps = Array.from(new Set(apps.map((a) => a.team).filter((t) => t && t !== 'unassigned'))).sort();
-    if (fromApps.length > 0) return fromApps;
-    return ['fulfilment-eng', 'supply-chain', 'digital-experience', 'store-systems'];
-  })();
-  const roleRenderKey = authStatus?.sso_enabled
-    ? `${authStatus.role || 'anon'}::${(authStatus.allowed_teams || []).join(',')}`
-    : demoRole || 'admin';
-  const contentKey = `${roleRenderKey}::${refreshTick}`;
 
   const navItems: { id: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
     { id: 'overview', label: 'Landscape Overview', icon: Activity },
@@ -742,7 +427,12 @@ export default function App() {
               <h1 className="text-base font-semibold text-white">
                 {selectedAppId
                   ? 'Application Deep Dive'
-                  : navItems.find((n) => n.id === tab)?.label}
+                  : navItems.find((n) => n.id === tab)?.label ||
+                    (tab === 'cbom'
+                      ? 'Cryptography & PQC CBOM'
+                      : tab === 'ai'
+                      ? 'Shadow AI & MCP Radar'
+                      : 'Landscape Overview')}
               </h1>
               {syncMsg && <p className="mt-0.5 text-xs text-indigo-300">{syncMsg}</p>}
             </div>
@@ -932,6 +622,10 @@ export default function App() {
               )}
 
               {tab === 'compliance' && <CompliancePage key={`compliance-${contentKey}`} />}
+
+              {tab === 'cbom' && <CBOMPage key={`cbom-${contentKey}`} onSelectApp={openApp} />}
+
+              {tab === 'ai' && <AIRadarPage key={`ai-${contentKey}`} onSelectApp={openApp} />}
 
               {tab === 'apps' &&
                 (selectedAppId ? (

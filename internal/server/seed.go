@@ -15,6 +15,71 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 	now := time.Now().UTC()
 	daysAgo := func(d int) time.Time { return now.Add(-time.Duration(d) * 24 * time.Hour) }
 
+	// Seed an earlier baseline snapshot for order-fulfilment-api::prod so SBOM Drift Diff works out of the box!
+	baselineOrderSnap := model.Snapshot{
+		SchemaVersion: "1.0",
+		AgentID:       "karon-k8s-fulfilment-01",
+		AgentVersion:  version.Normalized(),
+		CollectedAt:   now.Add(-6 * time.Hour),
+		App: model.AppMeta{
+			Name:         "order-fulfilment-api",
+			Environment:  "prod",
+			Team:         "fulfilment-eng",
+			Owner:        "elena.rossi@example.org",
+			BusinessUnit: "Commerce Platform",
+			Criticality:  "tier-1",
+			Tags:         map[string]string{"region": "eu-west-2", "tier": "core"},
+		},
+		Host: model.HostInfo{
+			Hostname:      "order-fulfilment-7f9c8b4d-xk2lm",
+			MachineID:     "k8s-pod-fulfilment-01",
+			OS:            "linux",
+			OSName:        "Alpine Linux",
+			OSVersion:     "3.21.2",
+			OSDistro:      "alpine",
+			KernelVersion: "6.6.32-eks",
+			Arch:          "amd64",
+			Platform:      "kubernetes",
+			ContainerID:   "a91f4c82e10b",
+			K8sNamespace:  "commerce-prod",
+			K8sPod:        "order-fulfilment-7f9c8b4d-xk2lm",
+			K8sNode:       "ip-10-42-18-91.eu-west-2",
+			IPAddresses:   []string{"10.42.18.104"},
+			CPUs:          4,
+			MemoryMB:      8192,
+		},
+		Processes: []model.ProcessInfo{
+			{
+				PID:            18,
+				PPID:           1,
+				User:           "appuser",
+				Name:           "java",
+				ServedDir:      "/srv/fulfilment",
+				Runtime:        "kotlin",
+				RuntimeVersion: "21.0.5",
+				Framework:      "Spring Boot 3.3.2",
+				ListeningPorts: []uint32{8080},
+				GitRepo:        "https://github.com/acme-enterprise/order-fulfilment-api",
+				GitCommit:      "7b2e19a0c411",
+				ImageRef:       "ghcr.io/acme-enterprise/order-fulfilment-api:3.4.0",
+			},
+		},
+		SBOM: model.CycloneDXBOM{
+			BOMFormat:   "CycloneDX",
+			SpecVersion: "1.6",
+			Version:     1,
+			Components: []model.CycloneDXComponent{
+				compLic("library", "org.springframework:spring-web", "6.1.10", "pkg:maven/org.springframework/spring-web@6.1.10", "Maven", "/srv/fulfilment", "syft", "Apache-2.0"),
+				compLic("library", "com.fasterxml.jackson.core:jackson-databind", "2.16.1", "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.1", "Maven", "/srv/fulfilment", "syft", "Apache-2.0"),
+				compLic("operating-system", "openssl", "3.3.2-r1", "pkg:apk/alpine/openssl@3.3.2-r1", "Alpine", "", "syft", "Apache-2.0"),
+			},
+		},
+		Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/srv/fulfilment"}, DurationMS: 390},
+	}
+	if _, err := store.IngestSnapshot(ctx, &baselineOrderSnap); err != nil {
+		return err
+	}
+
 	snapshots := []model.Snapshot{
 		{
 			SchemaVersion: "1.0",
@@ -137,6 +202,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        6410.0,
 					StartedAt:          daysAgo(410),
 					ArtifactModifiedAt: daysAgo(1570), // ~4.3 years ago!
+					GitRepo:            "https://github.com/acme-enterprise/warehouse-erp-legacy",
 					OutboundConns: []model.OutboundConnection{
 						{RemoteIP: "10.180.1.10", RemotePort: 9443, Protocol: "https", State: "ESTABLISHED"},
 						{RemoteIP: "10.120.1.80", RemoteHost: "erp-oracle-rac01.db.internal", RemotePort: 1521, Protocol: "oracle", State: "ESTABLISHED"},
@@ -157,10 +223,10 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 			},
 			SBOM: model.CycloneDXBOM{
 				BOMFormat:   "CycloneDX",
-				SpecVersion: "1.5",
+				SpecVersion: "1.6",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					compLic("library", "org.apache.logging.log4j:log4j-core", "2.14.1", "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", "Maven", "/opt/tomcat-erp/webapps", "syft", "Apache-2.0"),
+					compLicLoaded("library", "org.apache.logging.log4j:log4j-core", "2.14.1", "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", "Maven", "/opt/tomcat-erp/webapps", "syft", "Apache-2.0"),
 					compLic("library", "org.springframework:spring-core", "5.3.17", "pkg:maven/org.springframework/spring-core@5.3.17", "Maven", "/opt/tomcat-erp/webapps", "syft", "Apache-2.0"),
 					compLic("library", "commons-collections:commons-collections", "3.2.1", "pkg:maven/commons-collections/commons-collections@3.2.1", "Maven", "/opt/tomcat-erp/webapps", "syft", "Apache-2.0"),
 					compLic("library", "com.itextpdf:itextpdf", "5.5.13.3", "pkg:maven/com.itextpdf/itextpdf@5.5.13.3", "Maven", "/opt/tomcat-erp/webapps", "syft", "AGPL-3.0-only"),
@@ -183,6 +249,11 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					Status:          "expired",
 					ProcessName:     "java",
 					ServedDir:       "/opt/tomcat-erp/webapps",
+					PublicKeyAlgo:   "RSA",
+					KeySizeBits:     1024,
+					TLSVersion:      "TLS 1.1",
+					CipherSuite:     "TLS_RSA_WITH_AES_128_CBC_SHA",
+					QuantumStatus:   "weak_classic",
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/opt/tomcat-erp/webapps"}, DurationMS: 610},
@@ -1153,6 +1224,331 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: false, ScannedPaths: []string{`C:\inetpub\wwwroot\pos-gateway`}, DurationMS: 68},
 		},
+		// v2.1.0: EOL Kafka 3.5.1 & Elasticsearch 7.17.10 broker/datastore cluster + RSA-2048 TLS 1.3 cert
+		{
+			SchemaVersion: "1.0",
+			AgentID:       "karon-aws-streaming-01",
+			AgentVersion:  version.Normalized(),
+			CollectedAt:   now.Add(-2 * time.Minute),
+			App: model.AppMeta{
+				Name:         "event-streaming-broker",
+				Environment:  "prod",
+				Team:         "data-platform",
+				Owner:        "nina.patel@example.org",
+				BusinessUnit: "Core Infrastructure",
+				Criticality:  "tier-1",
+				Tags:         map[string]string{"region": "eu-west-2", "tier": "messaging"},
+			},
+			Host: model.HostInfo{
+				Hostname:      "aws-kafka-es-01.eu-west-2.internal",
+				MachineID:     "aws-ec2-streaming-01",
+				OS:            "linux",
+				OSName:        "Ubuntu",
+				OSVersion:     "22.04.4 LTS",
+				OSDistro:      "ubuntu",
+				KernelVersion: "6.5.0-1022-aws",
+				Arch:          "amd64",
+				Platform:      "aws",
+				IPAddresses:   []string{"10.90.2.15"},
+				CPUs:          8,
+				MemoryMB:      32768,
+			},
+			Processes: []model.ProcessInfo{
+				{
+					PID:            2101,
+					User:           "kafka",
+					Name:           "java",
+					Cmdline:        "java -Xmx8g kafka.Kafka /etc/kafka/server.properties",
+					ServedDir:      "/opt/kafka",
+					Runtime:        "kafka",
+					RuntimeVersion: "3.5.1",
+					Framework:      "Apache Kafka Broker",
+					ListeningPorts: []uint32{9092, 9093},
+					Exposure:       "network",
+					MemoryRSSMB:    4120.0,
+					GitRepo:        "https://github.com/acme-enterprise/event-streaming-infra",
+					GitCommit:      "5c8f10a9d221",
+				},
+				{
+					PID:            2140,
+					User:           "elasticsearch",
+					Name:           "java",
+					Cmdline:        "java -Xmx8g org.elasticsearch.bootstrap.Elasticsearch",
+					ServedDir:      "/usr/share/elasticsearch",
+					Runtime:        "elasticsearch",
+					RuntimeVersion: "7.17.10",
+					Framework:      "Elasticsearch Cluster",
+					ListeningPorts: []uint32{9200},
+					Exposure:       "network",
+					MemoryRSSMB:    5280.0,
+					GitRepo:        "https://github.com/acme-enterprise/event-streaming-infra",
+					GitCommit:      "5c8f10a9d221",
+				},
+			},
+			TLSCerts: []model.TLSCertInfo{
+				{
+					Port:            9093,
+					Source:          "pem-file",
+					SubjectCN:       "kafka-prod.mq.internal",
+					Issuer:          "Acme Enterprise CA v2",
+					NotBefore:       daysAgo(120).Format(time.RFC3339),
+					NotAfter:        now.Add(180 * 24 * time.Hour).Format(time.RFC3339),
+					DaysUntilExpiry: 180,
+					SignatureAlgo:   "SHA256-RSA",
+					Status:          "valid",
+					ProcessName:     "java",
+					ServedDir:       "/opt/kafka",
+					PublicKeyAlgo:   "RSA",
+					KeySizeBits:     2048,
+					TLSVersion:      "TLS 1.3",
+					CipherSuite:     "TLS_AES_256_GCM_SHA384",
+					QuantumStatus:   "quantum_vulnerable",
+				},
+			},
+			SBOM: model.CycloneDXBOM{
+				BOMFormat:   "CycloneDX",
+				SpecVersion: "1.6",
+				Version:     1,
+				Components: []model.CycloneDXComponent{
+					compLic("library", "org.apache.kafka:kafka_2.13", "3.5.1", "pkg:maven/org.apache.kafka/kafka_2.13@3.5.1", "Maven", "/opt/kafka", "syft", "Apache-2.0"),
+					compLic("library", "org.bouncycastle:bcprov-jdk18on", "1.77", "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.77", "Maven", "/opt/kafka", "syft", "MIT"),
+				},
+			},
+			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/opt/kafka"}, DurationMS: 290},
+		},
+		// v2.1.0: Local Ollama AI Inference Cluster + CycloneDX 1.6 ML-BOM models + PQC-ready ML-DSA cert
+		{
+			SchemaVersion: "1.0",
+			AgentID:       "karon-gpu-ai-inference-01",
+			AgentVersion:  version.Normalized(),
+			CollectedAt:   now.Add(-1 * time.Minute),
+			App: model.AppMeta{
+				Name:         "ai-inference-cluster",
+				Environment:  "prod",
+				Team:         "ai-platform",
+				Owner:        "priya.sharma@example.org",
+				BusinessUnit: "Analytics & AI",
+				Criticality:  "tier-1",
+				Tags:         map[string]string{"gpu": "nvidia-h100", "pqc-pilot": "true"},
+			},
+			Host: model.HostInfo{
+				Hostname:      "gpu-ollama-01.corp.internal",
+				MachineID:     "bm-gpu-ollama-01",
+				OS:            "linux",
+				OSName:        "Ubuntu",
+				OSVersion:     "24.04.1 LTS",
+				OSDistro:      "ubuntu",
+				KernelVersion: "6.8.0-49-generic",
+				Arch:          "amd64",
+				Platform:      "bare-metal",
+				IPAddresses:   []string{"10.140.9.20"},
+				CPUs:          32,
+				MemoryMB:      131072,
+			},
+			Processes: []model.ProcessInfo{
+				{
+					PID:            3100,
+					User:           "ollama",
+					Name:           "ollama",
+					Cmdline:        "/usr/local/bin/ollama serve",
+					ServedDir:      "/var/lib/ollama/models",
+					Entrypoint:     "llama3.2:8b",
+					Runtime:        "ollama",
+					RuntimeVersion: "0.5.4",
+					Framework:      "Ollama LLM Server",
+					ListeningPorts: []uint32{11434},
+					Exposure:       "loopback",
+					MemoryRSSMB:    9840.0,
+					GitRepo:        "https://github.com/acme-enterprise/ai-inference-cluster",
+					GitCommit:      "a19e42f8b031",
+				},
+			},
+			TLSCerts: []model.TLSCertInfo{
+				{
+					Port:            443,
+					Source:          "pem-file",
+					SubjectCN:       "inference-pqc.ai.internal",
+					Issuer:          "Acme PQC Pilot CA",
+					NotBefore:       daysAgo(30).Format(time.RFC3339),
+					NotAfter:        now.Add(335 * 24 * time.Hour).Format(time.RFC3339),
+					DaysUntilExpiry: 335,
+					SignatureAlgo:   "ML-DSA-65",
+					Status:          "valid",
+					ProcessName:     "ollama",
+					ServedDir:       "/var/lib/ollama/models",
+					PublicKeyAlgo:   "ML-DSA-65",
+					KeySizeBits:     768,
+					TLSVersion:      "TLS 1.3",
+					CipherSuite:     "TLS_AES_256_GCM_SHA384",
+					QuantumStatus:   "quantum_safe",
+				},
+			},
+			SBOM: model.CycloneDXBOM{
+				BOMFormat:   "CycloneDX",
+				SpecVersion: "1.6",
+				Version:     1,
+				Components: []model.CycloneDXComponent{
+					{
+						BOMRef:  "ml:llama-3.2-8b-instruct.gguf",
+						Type:    "machine-learning-model",
+						Name:    "llama-3.2-8b-instruct.gguf",
+						Version: "Q4_K_M",
+						Properties: []model.CycloneDXProperty{
+							{Name: "karon:ecosystem", Value: "ml-bom"},
+							{Name: "karon:source_dir", Value: "/var/lib/ollama/models"},
+							{Name: "karon:scanner", Value: "karon-mlbom"},
+						},
+					},
+					{
+						BOMRef:  "ml:legacy-fraud-scorer.pkl",
+						Type:    "machine-learning-model",
+						Name:    "legacy-fraud-scorer.pkl",
+						Version: "1.2",
+						Properties: []model.CycloneDXProperty{
+							{Name: "karon:ecosystem", Value: "ml-bom"},
+							{Name: "karon:source_dir", Value: "/var/lib/ollama/models"},
+							{Name: "karon:scanner", Value: "karon-mlbom"},
+						},
+					},
+					compLic("operating-system", "openssl", "3.5.0-1ubuntu1", "pkg:deb/ubuntu/openssl@3.5.0-1ubuntu1", "Ubuntu", "/var/lib/ollama/models", "syft", "Apache-2.0"),
+				},
+			},
+			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/var/lib/ollama/models"}, DurationMS: 185},
+		},
+		// v2.1.0: Tier-1 AI Copilot with OpenAI + LangChain SDKs connected to Postgres AND api.openai.com (AI Data-Flow Risk!)
+		{
+			SchemaVersion: "1.0",
+			AgentID:       "karon-k8s-ai-copilot-01",
+			AgentVersion:  version.Normalized(),
+			CollectedAt:   now.Add(-2 * time.Minute),
+			App: model.AppMeta{
+				Name:         "customer-ai-copilot",
+				Environment:  "prod",
+				Team:         "digital-experience",
+				Owner:        "sarah.lin@example.org",
+				BusinessUnit: "Commerce Platform",
+				Criticality:  "tier-1",
+				Tags:         map[string]string{"internet-facing": "true", "ai": "genai"},
+			},
+			Host: model.HostInfo{
+				Hostname:      "customer-ai-copilot-6c9d2b-k7m1p",
+				MachineID:     "k8s-pod-ai-copilot-01",
+				OS:            "linux",
+				OSName:        "Debian",
+				OSVersion:     "12",
+				OSDistro:      "debian",
+				KernelVersion: "6.6.32-eks",
+				Arch:          "amd64",
+				Platform:      "kubernetes",
+				K8sNamespace:  "digital-prod",
+				IPAddresses:   []string{"10.42.20.88"},
+				CPUs:          4,
+				MemoryMB:      8192,
+			},
+			Processes: []model.ProcessInfo{
+				{
+					PID:            42,
+					User:           "copilot",
+					Name:           "python3",
+					Cmdline:        "python3 -m uvicorn copilot.main:app --host 0.0.0.0 --port 8000",
+					ServedDir:      "/app/copilot",
+					Runtime:        "python",
+					RuntimeVersion: "3.12.6",
+					Framework:      "FastAPI",
+					ListeningPorts: []uint32{8000},
+					Exposure:       "internet",
+					MemoryRSSMB:    620.0,
+					GitRepo:        "https://github.com/acme-enterprise/customer-ai-copilot",
+					GitCommit:      "f42a99c10e77",
+					ImageSpec:      "ghcr.io/acme-enterprise/customer-ai-copilot@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.90.1.50", RemoteHost: "orders-pg-primary.db.internal", RemotePort: 5432, Protocol: "postgres", State: "ESTABLISHED"},
+						{RemoteIP: "104.18.7.192", RemoteHost: "api.openai.com", RemotePort: 443, Protocol: "https", State: "ESTABLISHED"},
+					},
+				},
+			},
+			SBOM: model.CycloneDXBOM{
+				BOMFormat:   "CycloneDX",
+				SpecVersion: "1.6",
+				Version:     1,
+				Components: []model.CycloneDXComponent{
+					compLicLoaded("library", "openai", "1.58.1", "pkg:pypi/openai@1.58.1", "PyPI", "/app/copilot", "syft", "Apache-2.0"),
+					compLic("library", "langchain", "0.3.14", "pkg:pypi/langchain@0.3.14", "PyPI", "/app/copilot", "syft", "MIT"),
+				},
+			},
+			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/app/copilot"}, DurationMS: 210},
+		},
+		// v2.1.0: Live Network-Exposed MCP Server workload triggering MCP Security Radar & policy alert
+		{
+			SchemaVersion: "1.0",
+			AgentID:       "karon-k8s-ops-mcp-01",
+			AgentVersion:  version.Normalized(),
+			CollectedAt:   now.Add(-2 * time.Minute),
+			App: model.AppMeta{
+				Name:         "internal-ops-mcp",
+				Environment:  "prod",
+				Team:         "platform-core",
+				Owner:        "alex.rivera@example.org",
+				BusinessUnit: "Core Infrastructure",
+				Criticality:  "tier-2",
+				Tags:         map[string]string{"protocol": "mcp"},
+			},
+			Host: model.HostInfo{
+				Hostname:      "internal-ops-mcp-5f8a1c-r9q2w",
+				MachineID:     "k8s-pod-ops-mcp-01",
+				OS:            "linux",
+				OSName:        "Alpine Linux",
+				OSVersion:     "3.21.2",
+				OSDistro:      "alpine",
+				KernelVersion: "6.6.32-eks",
+				Arch:          "amd64",
+				Platform:      "kubernetes",
+				K8sNamespace:  "platform-prod",
+				IPAddresses:   []string{"10.42.21.45"},
+				CPUs:          2,
+				MemoryMB:      2048,
+			},
+			Processes: []model.ProcessInfo{
+				{
+					PID:            77,
+					User:           "mcpuser",
+					Name:           "python3",
+					Cmdline:        "python3 -m fastmcp run ops_tools.py --transport sse --host 0.0.0.0 --port 8081",
+					ServedDir:      "/srv/ops-mcp",
+					Runtime:        "python",
+					RuntimeVersion: "3.12.6",
+					Framework:      "MCP Server",
+					ListeningPorts: []uint32{8081},
+					Exposure:       "network",
+					MemoryRSSMB:    185.0,
+					GitRepo:        "https://github.com/acme-enterprise/internal-ops-mcp",
+					GitCommit:      "88d1e4c0b291",
+					ImageSpec:      "ghcr.io/acme-enterprise/internal-ops-mcp@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+				},
+			},
+			SecurityFindings: []model.SecurityFinding{
+				{
+					CheckID:     "mcp-server-exposed",
+					Severity:    "HIGH",
+					Title:       "MCP server (internal-ops-mcp :8081) exposed on network interface",
+					Detail:      "PID 77 (python3) exposes a Model Context Protocol (MCP) SSE tool server on 0.0.0.0:8081 without mTLS/OAuth2 gating.",
+					Remediation: "Prefer stdio transport or bind MCP HTTP/SSE strictly to 127.0.0.1 behind an authenticated TLS/OAuth2 gateway.",
+					PID:         77,
+					ProcessName: "python3",
+					ServedDir:   "/srv/ops-mcp",
+				},
+			},
+			SBOM: model.CycloneDXBOM{
+				BOMFormat:   "CycloneDX",
+				SpecVersion: "1.6",
+				Version:     1,
+				Components: []model.CycloneDXComponent{
+					compLic("library", "fastmcp", "0.4.1", "pkg:pypi/fastmcp@0.4.1", "PyPI", "/srv/ops-mcp", "syft", "Apache-2.0"),
+					compLic("library", "@modelcontextprotocol/sdk", "1.1.0", "pkg:npm/%40modelcontextprotocol/sdk@1.1.0", "npm", "/srv/ops-mcp", "syft", "MIT"),
+				},
+			},
+			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/srv/ops-mcp"}, DurationMS: 140},
+		},
 	}
 
 	for i := range snapshots {
@@ -1452,6 +1848,59 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		ExpiresAt:       now.Add(60 * 24 * time.Hour).Format("2006-01-02"),
 	})
 
+	// Seed 2 realistic Closed-Loop Remediation Campaigns (including a stale_deploy target!)
+	seedLog4jCamp, cerr := store.CreateCampaign(ctx, CreateCampaignRequest{
+		Title:        "Eliminate Log4Shell (CVE-2021-44228) Across Tier-1",
+		Description:  "Zero-tolerance remediation of confirmed-loaded Log4j2 2.14.1 across all Tier-1 JVM workloads with passive production verification.",
+		TargetType:   "cve",
+		TargetQuery:  "CVE-2021-44228",
+		FixedVersion: "2.17.1",
+		DueDate:      now.Add(14 * 24 * time.Hour).Format("2006-01-02"),
+	}, AccessContext{}, "ciso-office@example.org")
+	if cerr == nil && seedLog4jCamp != nil {
+		// Transition warehouse-erp-legacy to stale_deploy (PR merged 6 days ago, never deployed!)
+		staleState := "stale_deploy"
+		prURL := "https://github.com/acme-enterprise/warehouse-erp-legacy/pull/412"
+		prNum := 412
+		ticket := "SEC-1042"
+		note := "Merged in Git 6 days ago (PR #412), but log4j-core 2.14.1 is still loaded in memory on dc2-vmw-erp01.corp.internal."
+		_, _ = store.UpdateCampaignOrTarget(ctx, seedLog4jCamp.ID, UpdateCampaignRequest{
+			AppID:     "warehouse-erp-legacy::prod",
+			State:     &staleState,
+			PRURL:     &prURL,
+			PRNumber:  &prNum,
+			TicketKey: &ticket,
+			Notes:     &note,
+		}, AccessContext{})
+		// Add realistic companion targets showing pr_opened and verified_eliminated states
+		tenantID := TenantFromContext(ctx)
+		_, _ = store.exec(ctx, `
+			INSERT INTO campaign_targets (
+				tenant_id, campaign_id, app_id, app_name, environment, team, owner, git_repo,
+				current_version, target_version, state, pr_url, pr_number, ticket_key,
+				detected_at, pr_merged_at, verified_at, last_seen_in_prod_at, notes
+			) VALUES
+				(?, ?, 'erp-order-aix::prod', 'erp-order-aix', 'prod', 'supply-chain', 'marcus.chen@example.org',
+				 'https://github.com/acme-enterprise/erp-order-aix', 'log4j-core@2.14.1', '2.17.1', 'pr_opened',
+				 'https://github.com/acme-enterprise/erp-order-aix/pull/89', 89, 'SEC-1043', ?, '', '', ?, 'Awaiting AIX WebSphere maintenance window.'),
+				(?, ?, 'order-fulfilment-api::prod', 'order-fulfilment-api', 'prod', 'fulfilment-eng', 'elena.rossi@example.org',
+				 'https://github.com/acme-enterprise/order-fulfilment-api', 'log4j-core@2.17.1', '2.17.1', 'verified_eliminated',
+				 'https://github.com/acme-enterprise/order-fulfilment-api/pull/308', 308, 'SEC-1041', ?, ?, ?, '', 'Verified eliminated in production by karon-agent.')
+			ON CONFLICT(tenant_id, campaign_id, app_id) DO NOTHING
+		`,
+			tenantID, seedLog4jCamp.ID, daysAgo(9).Format(time.RFC3339), now.Format(time.RFC3339),
+			tenantID, seedLog4jCamp.ID, daysAgo(12).Format(time.RFC3339), daysAgo(5).Format(time.RFC3339), daysAgo(4).Format(time.RFC3339),
+		)
+	}
+	_, _ = store.CreateCampaign(ctx, CreateCampaignRequest{
+		Title:        "Post-Quantum & Weak TLS 1.1 Remediation",
+		Description:  "Replace RSA-1024 / SHA-1 / TLS 1.1 certificates and EOL OpenSSL 1.0.2 libraries ahead of PCI-DSS 4.0 and NIST PQC milestones.",
+		TargetType:   "tls_crypto",
+		TargetQuery:  "weak_classic",
+		FixedVersion: "ECDSA-256 / TLS 1.3",
+		DueDate:      now.Add(30 * 24 * time.Hour).Format("2006-01-02"),
+	}, AccessContext{}, "secops-lead@example.org")
+
 	// Seed 14-day historical daily_metrics burn-down trend (showing steady EOL & CVE remediation)
 	ovNow, _ := store.GetOverview(ctx)
 	for offset := 14; offset >= 1; offset-- {
@@ -1501,4 +1950,10 @@ func compLic(ctype, name, ver, purl, eco, srcDir, scanner, licenseID string) mod
 			{Name: "karon:scanner", Value: scanner},
 		},
 	}
+}
+
+func compLicLoaded(ctype, name, ver, purl, eco, srcDir, scanner, licenseID string) model.CycloneDXComponent {
+	c := compLic(ctype, name, ver, purl, eco, srcDir, scanner, licenseID)
+	c.Properties = append(c.Properties, model.CycloneDXProperty{Name: "karon:loaded_in_memory", Value: "true"})
+	return c
 }

@@ -24,6 +24,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestGzipBombRejected(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -31,20 +32,25 @@ func TestGzipBombRejected(t *testing.T) {
 	defer store.Close()
 
 	srv := NewServer(store, NewCVEEnricher(store), "", "")
+	if srv.effectiveMaxDecompBytes() != maxDecompressedPayloadBytes {
+		t.Fatalf("expected default decompressed cap %d, got %d", maxDecompressedPayloadBytes, srv.effectiveMaxDecompBytes())
+	}
+	// Tighten cap for unit test speed (especially under -race) while exercising the exact gzip bomb rejection path.
+	srv.maxDecompBytes = 1 << 20 // 1 MiB
 
-	// Build a highly compressible ~70 MiB JSON-ish payload (>64 MiB decompressed cap, <1 MiB compressed)
+	// Build a highly compressible ~2 MiB JSON-ish payload (>1 MiB decompressed cap, <16 KiB compressed)
 	var gzBuf bytes.Buffer
 	gz, _ := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
 	_, _ = gz.Write([]byte(`{"app":{"name":"bomb"},"pad":"`))
-	chunk := bytes.Repeat([]byte("A"), 1<<20) // 1 MiB of 'A'
-	for i := 0; i < 70; i++ {
+	chunk := bytes.Repeat([]byte("A"), 256<<10) // 256 KiB of 'A'
+	for i := 0; i < 8; i++ {
 		_, _ = gz.Write(chunk)
 	}
 	_, _ = gz.Write([]byte(`"}`))
 	_ = gz.Close()
 
-	if gzBuf.Len() > 1<<20 {
-		t.Fatalf("expected compressed gzip bomb <1MiB, got %d bytes", gzBuf.Len())
+	if gzBuf.Len() > 64<<10 {
+		t.Fatalf("expected compressed gzip bomb <64KiB, got %d bytes", gzBuf.Len())
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/snapshots", &gzBuf)
@@ -59,6 +65,7 @@ func TestGzipBombRejected(t *testing.T) {
 }
 
 func TestReadAuthCORSAndSecurityHeaders(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -127,6 +134,7 @@ func TestReadAuthCORSAndSecurityHeaders(t *testing.T) {
 }
 
 func TestSyncEndpointRateLimit(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -158,6 +166,7 @@ func TestSyncEndpointRateLimit(t *testing.T) {
 }
 
 func TestSPAPathTraversalAndCacheHeaders(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -200,6 +209,7 @@ func TestSPAPathTraversalAndCacheHeaders(t *testing.T) {
 }
 
 func TestPrometheusMetricsEndpoint(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -247,6 +257,7 @@ func TestPrometheusMetricsEndpoint(t *testing.T) {
 }
 
 func TestSBOMDeduplicationAndGhostProcessCleanup(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -330,6 +341,7 @@ func TestSBOMDeduplicationAndGhostProcessCleanup(t *testing.T) {
 }
 
 func TestPruneStaleDataPodHostAndSnapshotRetention(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -389,6 +401,7 @@ func TestPruneStaleDataPodHostAndSnapshotRetention(t *testing.T) {
 }
 
 func TestCISAKEVTaggingFilterAndSorting(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -478,6 +491,7 @@ func TestCISAKEVTaggingFilterAndSorting(t *testing.T) {
 }
 
 func TestConcurrentUncappedOSVSyncAndFreshnessCache(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -588,6 +602,7 @@ func TestConcurrentUncappedOSVSyncAndFreshnessCache(t *testing.T) {
 }
 
 func TestComponentsPaginationAndAlertWebhook(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)

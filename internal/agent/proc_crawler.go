@@ -701,6 +701,9 @@ func (c *ProcessCrawler) inspectNode(pi *model.ProcessInfo, runtimeName string, 
 	} else {
 		pi.ServedDir = searchStart
 	}
+	if IsMCPServerCommand(filepath.Base(pi.Exe), pi.Name, pi.Cmdline, pi.Entrypoint) {
+		pi.Framework = "MCP Server"
+	}
 }
 
 func detectNodeFramework(pkgJSONPath string) string {
@@ -723,6 +726,8 @@ func detectNodeFramework(pkgJSONPath string) string {
 		return ok
 	}
 	switch {
+	case has("@modelcontextprotocol/sdk"):
+		return "MCP Server"
 	case has("next"):
 		return "Next.js"
 	case has("@nestjs/core"):
@@ -802,6 +807,9 @@ func (c *ProcessCrawler) inspectPython(pi *model.ProcessInfo, args []string) {
 	}
 	if pi.ServedDir == "" {
 		pi.ServedDir = startDir
+	}
+	if IsMCPServerCommand(filepath.Base(pi.Exe), pi.Name, pi.Cmdline, pi.Entrypoint) {
+		pi.Framework = "MCP Server"
 	}
 }
 
@@ -947,17 +955,28 @@ func (c *ProcessCrawler) inspectGoBinary(pi *model.ProcessInfo, bi *buildinfo.Bu
 	}
 	for _, dep := range bi.Deps {
 		switch {
+		case strings.Contains(dep.Path, "mcp-go") || strings.Contains(dep.Path, "modelcontextprotocol"):
+			pi.Framework = "MCP Server"
 		case strings.Contains(dep.Path, "gin-gonic/gin"):
-			pi.Framework = "Gin"
+			if pi.Framework == "" {
+				pi.Framework = "Gin"
+			}
 		case strings.Contains(dep.Path, "labstack/echo"):
-			pi.Framework = "Echo"
+			if pi.Framework == "" {
+				pi.Framework = "Echo"
+			}
 		case strings.Contains(dep.Path, "gofiber/fiber"):
-			pi.Framework = "Fiber"
+			if pi.Framework == "" {
+				pi.Framework = "Fiber"
+			}
 		case strings.Contains(dep.Path, "google.golang.org/grpc"):
 			if pi.Framework == "" {
 				pi.Framework = "gRPC"
 			}
 		}
+	}
+	if IsMCPServerCommand(filepath.Base(pi.Exe), pi.Name, pi.Cmdline, pi.Entrypoint) {
+		pi.Framework = "MCP Server"
 	}
 }
 
@@ -1022,11 +1041,15 @@ type pidPortBinding struct {
 }
 
 func collectListeningPorts() map[int32]pidPortBinding {
-	out := make(map[int32]pidPortBinding)
 	conns, err := gnet.Connections("tcp")
 	if err != nil {
-		return out
+		return make(map[int32]pidPortBinding)
 	}
+	return indexTCPConnections(conns)
+}
+
+func indexTCPConnections(conns []gnet.ConnectionStat) map[int32]pidPortBinding {
+	out := make(map[int32]pidPortBinding)
 	seenPort := make(map[int32]map[uint32]bool)
 	seenBind := make(map[int32]map[string]bool)
 	seenOut := make(map[int32]map[string]bool)
@@ -1075,31 +1098,29 @@ func collectListeningPorts() map[int32]pidPortBinding {
 		if conn.Raddr.Port >= 32768 && conn.Raddr.Port != 50000 && conn.Raddr.Port != 50051 {
 			continue
 		}
-		{
-			rip := strings.TrimSpace(conn.Raddr.IP)
-			if rip == "" || rip == "0.0.0.0" || rip == "::" {
-				continue
-			}
-			if seenOut[conn.Pid] == nil {
-				seenOut[conn.Pid] = make(map[string]bool)
-			}
-			key := fmt.Sprintf("%s:%d", rip, conn.Raddr.Port)
-			if seenOut[conn.Pid][key] {
-				continue
-			}
-			entry := out[conn.Pid]
-			if len(entry.outbound) >= 25 {
-				continue
-			}
-			seenOut[conn.Pid][key] = true
-			entry.outbound = append(entry.outbound, model.OutboundConnection{
-				RemoteIP:   rip,
-				RemotePort: conn.Raddr.Port,
-				Protocol:   InferServiceProtocol(conn.Raddr.Port),
-				State:      "ESTABLISHED",
-			})
-			out[conn.Pid] = entry
+		rip := strings.TrimSpace(conn.Raddr.IP)
+		if rip == "" || rip == "0.0.0.0" || rip == "::" {
+			continue
 		}
+		if seenOut[conn.Pid] == nil {
+			seenOut[conn.Pid] = make(map[string]bool)
+		}
+		key := fmt.Sprintf("%s:%d", rip, conn.Raddr.Port)
+		if seenOut[conn.Pid][key] {
+			continue
+		}
+		entry := out[conn.Pid]
+		if len(entry.outbound) >= 25 {
+			continue
+		}
+		seenOut[conn.Pid][key] = true
+		entry.outbound = append(entry.outbound, model.OutboundConnection{
+			RemoteIP:   rip,
+			RemotePort: conn.Raddr.Port,
+			Protocol:   InferServiceProtocol(conn.Raddr.Port),
+			State:      "ESTABLISHED",
+		})
+		out[conn.Pid] = entry
 	}
 	return out
 }

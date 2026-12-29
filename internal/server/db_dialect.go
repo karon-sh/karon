@@ -32,6 +32,31 @@ func rebindSQL(dialect dbDialect, query string) string {
 	n := len(query)
 	for i := 0; i < n; {
 		ch := query[i]
+		// PostgreSQL escape string literal (E'...' / e'...' with \' and '' escapes)
+		if (ch == 'E' || ch == 'e') && i+1 < n && query[i+1] == '\'' && (i == 0 || !isSQLIdentChar(query[i-1])) {
+			b.WriteByte(ch)
+			b.WriteByte('\'')
+			i += 2
+			for i < n {
+				b.WriteByte(query[i])
+				if query[i] == '\\' && i+1 < n {
+					b.WriteByte(query[i+1])
+					i += 2
+					continue
+				}
+				if query[i] == '\'' {
+					if i+1 < n && query[i+1] == '\'' {
+						b.WriteByte(query[i+1])
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
 		// Single-quoted string literal ('...' with '' escapes)
 		if ch == '\'' {
 			b.WriteByte(ch)
@@ -125,6 +150,10 @@ func rebindSQL(dialect dbDialect, query string) string {
 		i++
 	}
 	return b.String()
+}
+
+func isSQLIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
 func matchDollarQuoteTag(s string) (string, bool) {
@@ -293,6 +322,11 @@ func schemaStatements(dialect dbDialect) []string {
 			status TEXT NOT NULL DEFAULT 'valid',
 			process_name TEXT NOT NULL DEFAULT '',
 			served_dir TEXT NOT NULL DEFAULT '',
+			public_key_algo TEXT NOT NULL DEFAULT '',
+			key_size_bits INTEGER NOT NULL DEFAULT 0,
+			tls_version TEXT NOT NULL DEFAULT '',
+			cipher_suite TEXT NOT NULL DEFAULT '',
+			quantum_status TEXT NOT NULL DEFAULT '',
 			last_seen_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS change_events (
@@ -457,6 +491,55 @@ func schemaStatements(dialect dbDialect) []string {
 			user_id TEXT NOT NULL,
 			PRIMARY KEY(tenant_id, group_id, user_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS intel_bundle_imports (
+			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			imported_at TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT '',
+			source_version TEXT NOT NULL DEFAULT '',
+			payload_sha256 TEXT NOT NULL DEFAULT '',
+			signature_verified INTEGER NOT NULL DEFAULT 0,
+			counts_json TEXT NOT NULL DEFAULT '{}',
+			actor TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE TABLE IF NOT EXISTS remediation_campaigns (
+			id TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			title TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			target_type TEXT NOT NULL,
+			target_query TEXT NOT NULL,
+			fixed_version TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'active',
+			due_date TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS campaign_targets (
+			id ` + autoPK + `,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			campaign_id TEXT NOT NULL,
+			app_id TEXT NOT NULL,
+			app_name TEXT NOT NULL DEFAULT '',
+			environment TEXT NOT NULL DEFAULT '',
+			team TEXT NOT NULL DEFAULT '',
+			owner TEXT NOT NULL DEFAULT '',
+			git_repo TEXT NOT NULL DEFAULT '',
+			current_version TEXT NOT NULL DEFAULT '',
+			target_version TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL DEFAULT 'detected',
+			pr_url TEXT NOT NULL DEFAULT '',
+			pr_number INTEGER NOT NULL DEFAULT 0,
+			ticket_key TEXT NOT NULL DEFAULT '',
+			detected_at TEXT NOT NULL,
+			pr_merged_at TEXT NOT NULL DEFAULT '',
+			verified_at TEXT NOT NULL DEFAULT '',
+			last_seen_in_prod_at TEXT NOT NULL DEFAULT '',
+			notes TEXT NOT NULL DEFAULT '',
+			UNIQUE(tenant_id, campaign_id, app_id)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(tenant_id, app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(tenant_id, runtime, runtime_version)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(tenant_id, host_id)`,
@@ -477,5 +560,9 @@ func schemaStatements(dialect dbDialect) []string {
 		`CREATE INDEX IF NOT EXISTS idx_security_findings_app ON security_findings(tenant_id, app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_vex_cve_app ON vex_statements(tenant_id, cve_id, app_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_agents_last_seen ON agents(tenant_id, last_seen_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_intel_bundle_imports_time ON intel_bundle_imports(tenant_id, imported_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_remediation_campaigns_status ON remediation_campaigns(tenant_id, status, updated_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_campaign_targets_campaign ON campaign_targets(tenant_id, campaign_id, state)`,
+		`CREATE INDEX IF NOT EXISTS idx_campaign_targets_app ON campaign_targets(tenant_id, app_id)`,
 	}
 }

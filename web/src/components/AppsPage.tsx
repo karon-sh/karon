@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Search, ChevronRight } from 'lucide-react';
 import type { AppSummary } from '../types';
+import { extractDistinctEnvs, filterApps } from '../utils/inventoryFilters';
 import { AgeBadge, EnvBadge, PlatformBadge, RuntimeBadge, ShadowBadge, VulnCountPills } from './Badges';
 
 interface Props {
@@ -12,21 +13,8 @@ export function AppsPage({ apps, onSelectApp }: Props) {
   const [search, setSearch] = useState('');
   const [envFilter, setEnvFilter] = useState('all');
 
-  const envs = Array.from(new Set(apps.map((a) => a.environment))).sort();
-
-  const filtered = apps.filter((a) => {
-    if (envFilter !== 'all' && a.environment !== envFilter) return false;
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      return (
-        (a.name || '').toLowerCase().includes(q) ||
-        (a.team || '').toLowerCase().includes(q) ||
-        (a.business_unit || '').toLowerCase().includes(q) ||
-        (a.runtimes || []).some((r) => (r || '').toLowerCase().includes(q))
-      );
-    }
-    return true;
-  });
+  const envs = extractDistinctEnvs(apps);
+  const filtered = filterApps(apps, envFilter, search);
 
   return (
     <div className="space-y-4">

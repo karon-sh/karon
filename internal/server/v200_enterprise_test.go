@@ -24,6 +24,7 @@ import (
 )
 
 func TestMultiTenantScopingAndPostgresRLSDDL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "tenant.db"))
 	if err != nil {
@@ -88,6 +89,7 @@ func TestMultiTenantScopingAndPostgresRLSDDL(t *testing.T) {
 }
 
 func TestAgentEnrollmentTokensAndZeroRestartRotation(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "enroll.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
@@ -175,6 +177,7 @@ func TestAgentEnrollmentTokensAndZeroRestartRotation(t *testing.T) {
 }
 
 func TestMultiEnclaveFederationSignedRollup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	spokeStore, err := OpenStore(filepath.Join(t.TempDir(), "spoke.db"))
 	if err != nil {
@@ -256,6 +259,7 @@ func TestMultiEnclaveFederationSignedRollup(t *testing.T) {
 }
 
 func TestSCIMProvisioningDynamicRBACAndInstantDeprovisioning(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "scim.db"))
 	if err != nil {
 		t.Fatal(err)

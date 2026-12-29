@@ -18,6 +18,7 @@ import (
 )
 
 func TestIngestAndLandscapeQueries(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open in-memory store: %v", err)
@@ -134,6 +135,7 @@ func TestIngestAndLandscapeQueries(t *testing.T) {
 }
 
 func TestAgentEndToEndGzipAndSPA(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -144,6 +146,11 @@ func TestAgentEndToEndGzipAndSPA(t *testing.T) {
 	cfg.App.Name = "live-local-app"
 	cfg.App.Environment = "dev"
 	cfg.App.Team = "core-eng"
+	// Avoid spawning external syft/OS package managers across the entire host filesystem during server unit tests.
+	cfg.Scan.UseSyft = false
+	cfg.Scan.ScanOSPackages = false
+	cfg.Scan.ScanServedDirs = false
+	cfg.Scan.MaxSBOMDirs = 1
 
 	hostInfo := agent.CollectHostInfo()
 	crawler := agent.NewProcessCrawler(cfg)
@@ -218,6 +225,7 @@ func TestAgentEndToEndGzipAndSPA(t *testing.T) {
 }
 
 func TestMultiAppHostAttributionAndStaleReplacement(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -359,6 +367,7 @@ func TestMultiAppHostAttributionAndStaleReplacement(t *testing.T) {
 }
 
 func TestAllSeededAppsHaveNonNullArrays(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)

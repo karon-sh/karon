@@ -21,6 +21,7 @@ func (f v130RoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestMutableContainerTagPolicyLiveAndCandidate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "karon.db"))
 	if err != nil {
@@ -76,6 +77,7 @@ func TestMutableContainerTagPolicyLiveAndCandidate(t *testing.T) {
 }
 
 func TestDriftAndExpiryAlertsWithCooldownAndScheduledSyncs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	var received []OperationalAlertPayload
@@ -173,6 +175,7 @@ func TestDriftAndExpiryAlertsWithCooldownAndScheduledSyncs(t *testing.T) {
 }
 
 func TestBidirectionalServiceNowCMDBPullAndAutoClose(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "karon.db"))
 	if err != nil {

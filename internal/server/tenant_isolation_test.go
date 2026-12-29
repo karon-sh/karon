@@ -22,6 +22,7 @@ import (
 )
 
 func TestFullMultiTenantEndToEndIsolation(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "mt_isolation.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)

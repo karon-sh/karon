@@ -111,3 +111,43 @@ func (k *KEVCatalog) Refresh(ctx context.Context, client *http.Client) (int, err
 	k.mu.Unlock()
 	return total, nil
 }
+
+// ExportKEVList returns all CISA KEV CVE IDs currently loaded in the catalog (sorted deterministically).
+func (k *KEVCatalog) ExportKEVList() []string {
+	if k == nil {
+		return nil
+	}
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	out := make([]string, 0, len(k.cves))
+	for id := range k.cves {
+		out = append(out, id)
+	}
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j] < out[i] {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
+}
+
+// ImportKEVList merges CVE IDs from an offline intel bundle into the in-memory CISA KEV catalog.
+func (k *KEVCatalog) ImportKEVList(ids []string) int {
+	if k == nil || len(ids) == 0 {
+		return 0
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	count := 0
+	for _, raw := range ids {
+		id := strings.ToUpper(strings.TrimSpace(raw))
+		if id == "" {
+			continue
+		}
+		k.cves[id] = true
+		count++
+	}
+	return count
+}

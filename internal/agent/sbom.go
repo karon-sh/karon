@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/karon-sh/karon/internal/model"
@@ -73,12 +74,12 @@ func (s *SBOMCollector) detectSyft() {
 	}
 }
 
-// Collect builds a CycloneDX 1.5 SBOM scoped to the host OS and all discovered live process served folders/binaries.
+// Collect builds a CycloneDX 1.6 SBOM (+ ML-BOM / CBOM) scoped to the host OS and all discovered live process served folders/binaries.
 func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) (model.CycloneDXBOM, model.ScannerInfo) {
 	start := time.Now()
 	bom := model.CycloneDXBOM{
 		BOMFormat:    "CycloneDX",
-		SpecVersion:  "1.5",
+		SpecVersion:  "1.6",
 		SerialNumber: "urn:uuid:" + uuid.NewString(),
 		Version:      1,
 		Metadata: model.CycloneDXMetadata{
@@ -107,7 +108,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		if c.Name == "" {
 			return
 		}
-		key := c.PURL + "|" + c.Name + "|" + c.Version + "|" + c.GetProperty("karon:source_dir") + "|" + c.GetProperty("karon:app")
+		key := c.Type + "|" + c.PURL + "|" + c.Name + "|" + c.Version + "|" + c.GetProperty("karon:source_dir") + "|" + c.GetProperty("karon:app")
 		if seen[key] {
 			return
 		}
@@ -269,6 +270,9 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 	if loaded := CollectLoadedArtifactsForPIDs(procs); len(loaded) > 0 {
 		MarkLoadedSBOMComponents(bom.Components, loaded)
 	}
+
+	// 7. Append CycloneDX 1.6 CBOM cryptographic-asset components for detected cryptographic libraries
+	AppendCBOMComponents(&bom, nil)
 
 	info := model.ScannerInfo{
 		SyftAvailable: s.syftAvailable,
@@ -497,7 +501,9 @@ func extractPackageLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 	seen := make(map[string]bool)
 
 	addNpm := func(name, ver, lic string) {
-		if name == "" || ver == "" {
+		name = strings.TrimSpace(name)
+		ver = strings.TrimSpace(ver)
+		if !isValidNpmPackageName(name) || hasInvalidPURLToken(ver) || strings.Contains(ver, "@") {
 			return
 		}
 		k := name + "@" + ver
@@ -551,6 +557,10 @@ func extractPackageJSON(pkgPath, sourceDir string) []model.CycloneDXComponent {
 	}
 	var comps []model.CycloneDXComponent
 	for name, rawVer := range pkg.Dependencies {
+		name = strings.TrimSpace(name)
+		if !isValidNpmPackageName(name) {
+			continue
+		}
 		ver := strings.TrimPrefix(strings.TrimLeft(strings.TrimSpace(rawVer), "^~>=< "), "v")
 		if !reExactSemver.MatchString(ver) {
 			continue
@@ -623,7 +633,9 @@ func extractPomXML(pomPath, sourceDir string) []model.CycloneDXComponent {
 		grp := strings.TrimSpace(d.GroupID)
 		art := strings.TrimSpace(d.ArtifactID)
 		ver := strings.TrimSpace(d.Version)
-		if grp == "" || art == "" || ver == "" || strings.HasPrefix(ver, "${") {
+		if grp == "" || art == "" || ver == "" || strings.HasPrefix(ver, "${") ||
+			hasInvalidPURLToken(grp) || hasInvalidPURLToken(art) || hasInvalidPURLToken(ver) ||
+			strings.Contains(grp, "@") || strings.Contains(art, "@") || strings.Contains(ver, "@") {
 			continue
 		}
 		comps = append(comps, model.CycloneDXComponent{
@@ -708,6 +720,9 @@ func extractGoMod(gomodPath, sourceDir string) []model.CycloneDXComponent {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && strings.HasPrefix(fields[1], "v") {
 			ver := strings.TrimPrefix(fields[1], "v")
+			if hasInvalidPURLToken(fields[0]) || hasInvalidPURLToken(ver) || strings.Contains(fields[0], "@") || strings.Contains(ver, "@") {
+				continue
+			}
 			comps = append(comps, model.CycloneDXComponent{
 				Type:    "library",
 				Name:    fields[0],
@@ -870,6 +885,35 @@ func parseRpmPackages(rpmBin, distro string) []model.CycloneDXComponent {
 		}
 	}
 	return comps
+}
+
+func hasInvalidPURLToken(s string) bool {
+	if s == "" {
+		return true
+	}
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidNpmPackageName(name string) bool {
+	if hasInvalidPURLToken(name) {
+		return false
+	}
+	if strings.HasPrefix(name, "@") {
+		parts := strings.SplitN(name, "/", 2)
+		if len(parts) != 2 || len(parts[0]) <= 1 || parts[1] == "" {
+			return false
+		}
+		if strings.Contains(parts[0][1:], "@") || strings.Contains(parts[1], "@") || strings.Contains(parts[1], "/") {
+			return false
+		}
+		return true
+	}
+	return !strings.Contains(name, "@")
 }
 
 func npmPURL(name, ver string) string {

@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentSchemaVersion tracks the audited database schema revision for safe zero-downtime upgrades.
-const CurrentSchemaVersion = 12
+const CurrentSchemaVersion = 14
 
 // Stable 64-bit PostgreSQL advisory lock IDs coordinating multi-replica karon-server HA deployments.
 const (
@@ -62,7 +62,7 @@ func (s *Store) recordSchemaMigration(ctx context.Context) {
 		INSERT INTO schema_migrations (version, name, applied_at)
 		VALUES (?, ?, ?)
 		ON CONFLICT(version) DO NOTHING
-	`, CurrentSchemaVersion, "v1.0.0_ha_agents_fleet_health", nowStr)
+	`, CurrentSchemaVersion, "v2.1.0_intel_bundles_remediation_campaigns", nowStr)
 }
 
 // SchemaVersion returns the highest applied migration version recorded in schema_migrations.

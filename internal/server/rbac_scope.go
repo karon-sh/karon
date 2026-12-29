@@ -925,7 +925,7 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 		return out
 	}
 
-	return &OverviewResponse{
+	ov := &OverviewResponse{
 		ServerVersion:      version.Normalized(),
 		TotalApps:          len(scope.apps),
 		TotalHosts:         len(hosts),
@@ -951,48 +951,22 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 		PlatformBreakdown:  toCountItems(platCounts),
 		EnvBreakdown:       toCountItems(envCounts),
 		TopVulnerableApps:  topApps,
-	}, nil
+	}
+	if cbom, err := s.getCBOMReportWithData(ctx, acc, scope.apps, scope.processes, hosts); err == nil && cbom != nil {
+		ov.QuantumVulnerableAssets = cbom.Summary.QuantumVulnerableCount
+		ov.WeakCryptoAssets = cbom.Summary.WeakClassicCount
+	}
+	if ai, err := s.getAIRadarWithData(ctx, acc, scope.apps, scope.processes, hosts); err == nil && ai != nil {
+		ov.AIAppsCount = ai.Summary.TotalAIApps
+		ov.MCPServersCount = len(ai.MCPServers)
+	}
+	ov.ActiveCampaigns, ov.StaleDeployTargets = s.CampaignOverviewCounts(ctx, acc)
+	return ov, nil
 }
 
 // EvaluateComplianceForAccess evaluates compliance controls strictly over acc.AllowedTeams.
 func (s *Store) EvaluateComplianceForAccess(ctx context.Context, framework string, acc AccessContext) (*ComplianceReport, error) {
-	if !acc.IsTeamScoped() {
-		return s.EvaluateCompliance(ctx, framework)
-	}
-	fw := strings.ToLower(strings.TrimSpace(framework))
-	if fw == "" {
-		fw = "dora"
-	}
-	ov, err := s.GetOverviewForAccess(ctx, acc)
-	if err != nil {
-		return nil, err
-	}
-	scope, err := s.resolveScopeSets(ctx, acc)
-	if err != nil {
-		return nil, err
-	}
-	allHosts, err := s.ListHosts(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	hosts, err := s.FilterHostsForAccess(ctx, allHosts, acc)
-	if err != nil {
-		return nil, err
-	}
-	allVulns, err := s.ListVulnerabilities(ctx, "", "", "")
-	if err != nil {
-		return nil, err
-	}
-	vulns := FilterVulnerabilitiesForAccess(allVulns, acc)
-	allCerts, err := s.ListTLSCerts(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	certs, err := s.FilterCertificatesForAccess(ctx, allCerts, acc)
-	if err != nil {
-		return nil, err
-	}
-	return evaluateComplianceFromData(fw, ov, scope.apps, hosts, vulns, certs), nil
+	return s.EvaluateComplianceWithPacksForAccess(ctx, framework, nil, acc)
 }
 
 // BuildSlackDigestForAccess builds a Slack digest scoped to acc.AllowedTeams when team-scoped.

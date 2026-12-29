@@ -26,10 +26,10 @@ jobs:
           cache: "npm"
           cache-dependency-path: web/package-lock.json
 
-      - name: Go vet & unit/integration tests (race)
+      - name: Go vet & unit/integration tests with coverage gate (race, >=75%)
         run: |
           go vet ./...
-          go test -v -race ./...
+          make cover-go GO_COVER_MIN=75
 
       - name: Security self-scan (govulncheck + npm audit)
         run: |
@@ -37,9 +37,9 @@ jobs:
           npm --prefix web ci
           npm --prefix web audit --audit-level=high
 
-      - name: Frontend tests & production build
+      - name: Frontend tests with coverage gate (>=60%) & production build
         run: |
-          npm --prefix web test
+          npm --prefix web run test:coverage -- --coverage.thresholds.statements=60
           npm --prefix web run build
 
       - name: Build binaries

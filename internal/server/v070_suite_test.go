@@ -17,6 +17,7 @@ import (
 )
 
 func TestServiceTopologyAndAttackPaths(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func TestServiceTopologyAndAttackPaths(t *testing.T) {
 }
 
 func TestPostureSummaryAndVEXSuppressionWorkflow(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +125,7 @@ func TestPostureSummaryAndVEXSuppressionWorkflow(t *testing.T) {
 }
 
 func TestRBACDemoPreviewAndYAMLConfig(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +189,7 @@ rules:
 }
 
 func TestSlackDigestServiceNowBriefingAndPreDeployCIGate(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)

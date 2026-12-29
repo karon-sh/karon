@@ -1,11 +1,18 @@
 import type {
   AIFixKit,
+  AIRadarReport,
   AgentFleetSummary,
   AppDetailResponse,
   AppSummary,
   AuditLogResponse,
   AuthStatus,
+  CBOMReport,
+  CampaignCreateRequest,
+  CampaignPRResponse,
+  CampaignPatchRequest,
+  CampaignsListResponse,
   ChangeEvent,
+  ComplianceFrameworksResponse,
   ComplianceReport,
   ComponentView,
   DXSyncResponse,
@@ -13,15 +20,19 @@ import type {
   FederationEnclavesResponse,
   GlobalSearchResponse,
   HostSummary,
+  IntelBundleImportResponse,
+  IntelBundleStatusResponse,
   JiraPreviewResponse,
   LicenseSummaryResponse,
   MCPResponse,
   OverviewResponse,
   PagerDutyPreviewResponse,
   PolicyEvaluationReport,
+  PolicySchemaResponse,
   PostureSummaryResponse,
   ProcessView,
   RemediationBrief,
+  RemediationCampaign,
   RemediationImpactResponse,
   RuntimeMatrixRow,
   SBOMDiffResponse,
@@ -33,6 +44,7 @@ import type {
   TeamsCardResponse,
   TLSCertView,
   VEXStatement,
+  VerifyCampaignResult,
   VulnerabilitySummary,
 } from './types';
 
@@ -70,7 +82,7 @@ async function getJSON<T>(url: string): Promise<T> {
   return res.json();
 }
 
-async function sendJSON<T>(url: string, method: 'POST' | 'DELETE', body?: unknown): Promise<T> {
+async function sendJSON<T>(url: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
   const headers = authHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : undefined);
   const res = await fetch(url, {
     method,
@@ -131,6 +143,65 @@ export const api = {
   getCompliance: (framework = 'dora') =>
     getJSON<ComplianceReport>(`/api/v1/compliance?framework=${encodeURIComponent(framework)}`),
 
+  listComplianceFrameworks: () =>
+    getJSON<ComplianceFrameworksResponse>('/api/v1/compliance/frameworks'),
+
+  getCBOM: () => getJSON<CBOMReport>('/api/v1/cbom'),
+
+  getCBOMExportUrl: () => withDemoRoleParam('/api/v1/cbom/export'),
+
+  getAIRadar: () => getJSON<AIRadarReport>('/api/v1/ai-radar'),
+
+  getIntelBundleStatus: () =>
+    getJSON<IntelBundleStatusResponse>('/api/v1/admin/intel-bundle/status'),
+
+  getIntelBundleExportUrl: () => withDemoRoleParam('/api/v1/admin/intel-bundle/export'),
+
+  importIntelBundle: async (file: File): Promise<IntelBundleImportResponse> => {
+    const form = new FormData();
+    form.append('bundle', file);
+    const headers = authHeaders();
+    const res = headers
+      ? await fetch('/api/v1/admin/intel-bundle/import', { method: 'POST', headers, body: form })
+      : await fetch('/api/v1/admin/intel-bundle/import', { method: 'POST', body: form });
+    if (!res.ok) {
+      let msg = `Import failed (${res.status})`;
+      try {
+        const body = await res.json();
+        if (body?.error) msg = body.error;
+      } catch {
+        // keep status fallback
+      }
+      throw new Error(msg);
+    }
+    return res.json();
+  },
+
+  listCampaigns: () => getJSON<CampaignsListResponse>('/api/v1/campaigns'),
+
+  createCampaign: (req: CampaignCreateRequest) =>
+    sendJSON<RemediationCampaign>('/api/v1/campaigns', 'POST', req),
+
+  getCampaign: (id: string) =>
+    getJSON<RemediationCampaign>(`/api/v1/campaigns/${encodeURIComponent(id)}`),
+
+  patchCampaign: (id: string, req: CampaignPatchRequest) =>
+    sendJSON<RemediationCampaign>(`/api/v1/campaigns/${encodeURIComponent(id)}`, 'PATCH', req),
+
+  deleteCampaign: (id: string) =>
+    sendJSON<{ status: string }>(`/api/v1/campaigns/${encodeURIComponent(id)}`, 'DELETE'),
+
+  verifyCampaign: (id: string) =>
+    sendJSON<VerifyCampaignResult>(`/api/v1/campaigns/${encodeURIComponent(id)}/verify`, 'POST'),
+
+  openCampaignTargetPR: (campaignId: string, targetId: number, dryRun = false) =>
+    sendJSON<CampaignPRResponse>(
+      `/api/v1/campaigns/${encodeURIComponent(campaignId)}/targets/${encodeURIComponent(String(targetId))}/pr${
+        dryRun ? '?dry_run=1' : ''
+      }`,
+      'POST'
+    ),
+
   getAppSBOMUrl: (id: string) =>
     withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/sbom`),
 
@@ -184,6 +255,8 @@ export const api = {
     const qs = sp.toString();
     return getJSON<PolicyEvaluationReport>(`/api/v1/policies/evaluate${qs ? '?' + qs : ''}`);
   },
+
+  getPolicySchema: () => getJSON<PolicySchemaResponse>('/api/v1/policies/schema'),
 
   getTopology: () => getJSON<ServiceTopologyResponse>('/api/v1/topology'),
 

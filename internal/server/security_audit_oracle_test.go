@@ -39,6 +39,7 @@ Laws:
 */
 
 func TestOracleSecurity_AuditLogChainAndClamping(t *testing.T) {
+	t.Parallel()
 	// L1: Limit clamping > capacity must clamp to capacity, not 100
 	alCap, err := NewAuditLogger("")
 	if err != nil {
@@ -113,6 +114,7 @@ func TestOracleSecurity_AuditLogChainAndClamping(t *testing.T) {
 }
 
 func TestOracleSecurity_CSVInjectionAndAuthHelpers(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		// L2: OWASP CSV injection vectors (including leading spaces/tabs/CR/LF before formula trigger)
 		ws := rapid.SampledFrom([]string{"", " ", "  ", "\t", "\r", "\n", " \t\r\n", "  \r", "\r\n"}).Draw(t, "ws")

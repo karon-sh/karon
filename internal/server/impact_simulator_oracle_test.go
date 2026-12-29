@@ -64,6 +64,7 @@ func itoa(n int) string {
 }
 
 func TestOracleImpact_SemverAndHelpers(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		a := genSemver(t, "a")
 		b := genSemver(t, "b")
@@ -185,6 +186,7 @@ func TestOracleImpact_SemverAndHelpers(t *testing.T) {
 }
 
 func TestOracleImpact_SimulationVEXAndDeterminism(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestInMemoryLoadedReachabilityPersistenceAndRBAC(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := OpenStore(filepath.Join(t.TempDir(), "v220.db"))
 	if err != nil {

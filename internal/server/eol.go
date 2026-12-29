@@ -857,3 +857,86 @@ func RefreshEOLCatalogFromAPI(ctx context.Context, baseURL string, products []st
 	}
 	return updated, nil
 }
+
+// EOLCycleExport is the portable JSON representation of one product release cycle for offline intel bundles.
+type EOLCycleExport struct {
+	Cycle   string `json:"cycle"`
+	EOLDate string `json:"eol_date"`
+}
+
+// EOLProductExport is the portable JSON representation of a product's EOL lifecycle catalog entry.
+type EOLProductExport struct {
+	Product string           `json:"product"`
+	Latest  string           `json:"latest"`
+	Cycles  []EOLCycleExport `json:"cycles"`
+}
+
+// ExportEOLCatalog returns a deterministic snapshot of Karon's in-memory endoflife.date catalog.
+func ExportEOLCatalog() []EOLProductExport {
+	eolCatalogMu.RLock()
+	defer eolCatalogMu.RUnlock()
+	keys := make([]string, 0, len(eolCatalog))
+	for k := range eolCatalog {
+		keys = append(keys, k)
+	}
+	// Deterministic ordering for reproducible bundle SHA-256 hashes
+	for i := 0; i < len(keys); i++ {
+		for j := i + 1; j < len(keys); j++ {
+			if keys[j] < keys[i] {
+				keys[i], keys[j] = keys[j], keys[i]
+			}
+		}
+	}
+	out := make([]EOLProductExport, 0, len(keys))
+	for _, k := range keys {
+		p := eolCatalog[k]
+		cycles := make([]EOLCycleExport, 0, len(p.cycles))
+		for _, c := range p.cycles {
+			cycles = append(cycles, EOLCycleExport{Cycle: c.cycle, EOLDate: c.eolDate})
+		}
+		out = append(out, EOLProductExport{
+			Product: k,
+			Latest:  p.latest,
+			Cycles:  cycles,
+		})
+	}
+	return out
+}
+
+// ImportEOLCatalog merges portable EOL lifecycle entries from an offline intel bundle into memory.
+func ImportEOLCatalog(products []EOLProductExport) int {
+	if len(products) == 0 {
+		return 0
+	}
+	eolCatalogMu.Lock()
+	defer eolCatalogMu.Unlock()
+	imported := 0
+	for _, p := range products {
+		key := strings.ToLower(strings.TrimSpace(p.Product))
+		if key == "" || len(p.Cycles) == 0 {
+			continue
+		}
+		cycles := make([]eolCycle, 0, len(p.Cycles))
+		for _, c := range p.Cycles {
+			cyc := strings.TrimSpace(c.Cycle)
+			dt := strings.TrimSpace(c.EOLDate)
+			if cyc == "" || len(dt) != 10 {
+				continue
+			}
+			if _, err := time.Parse("2006-01-02", dt); err != nil {
+				continue
+			}
+			cycles = append(cycles, eolCycle{cycle: cyc, eolDate: dt})
+		}
+		if len(cycles) == 0 {
+			continue
+		}
+		latest := strings.TrimSpace(p.Latest)
+		if latest == "" {
+			latest = cycles[len(cycles)-1].cycle
+		}
+		eolCatalog[key] = eolProduct{latest: latest, cycles: cycles}
+		imported++
+	}
+	return imported
+}

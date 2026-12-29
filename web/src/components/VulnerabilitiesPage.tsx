@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, FolderOpen, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import type { RemediationImpactResponse, VEXStatement, VulnerabilitySummary } from '../types';
+import { countVulnerabilitySignals, filterVulnerabilities } from '../utils/inventoryFilters';
 import { EnvBadge, EPSSBadge, KEVBadge, PlatformBadge, ReachabilityBadge, SeverityBadge } from './Badges';
 
 interface Props {
@@ -127,36 +128,8 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
     }
   };
 
-  const kevCount = vulns.filter((v) => v.is_kev).length;
-  const exploitableCount = vulns.filter((v) => v.is_kev || (v.epss_score || 0) >= 0.1).length;
-  const loadedCount = vulns.filter((v) => v.confirmed_loaded).length;
-
-  const filtered = vulns.filter((v) => {
-    if (sevFilter === 'KEV') {
-      if (!v.is_kev) return false;
-    } else if (sevFilter === 'EXPLOITABLE') {
-      if (!v.is_kev && (v.epss_score || 0) < 0.1) return false;
-    } else if (sevFilter === 'LOADED') {
-      if (!v.confirmed_loaded) return false;
-    } else if (sevFilter !== 'ALL' && (v.severity || '').toUpperCase() !== sevFilter) {
-      return false;
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      return (
-        (v.id || '').toLowerCase().includes(q) ||
-        (v.summary || '').toLowerCase().includes(q) ||
-        (v.aliases || []).some((a) => (a || '').toLowerCase().includes(q)) ||
-        (v.blast_radius || []).some(
-          (b) =>
-            (b.package_name || '').toLowerCase().includes(q) ||
-            (b.app_name || '').toLowerCase().includes(q) ||
-            (b.hostname || '').toLowerCase().includes(q)
-        )
-      );
-    }
-    return true;
-  });
+  const { kevCount, exploitableCount, loadedCount } = countVulnerabilitySignals(vulns);
+  const filtered = filterVulnerabilities(vulns, sevFilter, search);
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 

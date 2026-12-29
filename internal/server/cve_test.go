@@ -18,6 +18,7 @@ type rtFunc func(*http.Request) (*http.Response, error)
 func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestCVEEnricherOSVBatchAndBlastRadius(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -128,6 +129,7 @@ func TestCVEEnricherOSVBatchAndBlastRadius(t *testing.T) {
 }
 
 func TestNormalizeSeverity(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw   string
 		score float64
@@ -148,6 +150,7 @@ func TestNormalizeSeverity(t *testing.T) {
 }
 
 func TestParseGrypeJSONAndToggle(t *testing.T) {
+	t.Parallel()
 	sample := `{
 		"matches": [
 			{
@@ -200,6 +203,7 @@ func TestParseGrypeJSONAndToggle(t *testing.T) {
 }
 
 func TestIngestServerlessNoPhantomParentApp(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)

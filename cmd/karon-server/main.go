@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -16,8 +18,66 @@ import (
 	"github.com/karon-sh/karon/internal/version"
 )
 
-func envDuration(key string, fallback time.Duration) time.Duration {
-	if raw := os.Getenv(key); raw != "" {
+type serverConfig struct {
+	showVersion       bool
+	addr              string
+	dbPath            string
+	apiKey            string
+	readAPIKey        string
+	corsOrigin        string
+	webhookURL        string
+	policyFile        string
+	complianceFile    string
+	rbacFile          string
+	auditLog          string
+	tlsCert           string
+	tlsKey            string
+	tlsClientCA       string
+	mtlsRequireAgent  bool
+	mcpStdio          bool
+	backupPath        string
+	oidcIssuer        string
+	oidcProvider      string
+	oidcClientID      string
+	oidcClientSecret  string
+	oidcRedirectURL   string
+	oidcAllowedDom    string
+	otlpEndpoint      string
+	otlpHeaders       string
+	otlpInterval      time.Duration
+	digestInterval    time.Duration
+	dxSyncInterval    time.Duration
+	snowSyncInterval  time.Duration
+	alertCooldown     time.Duration
+	enrollCACert      string
+	enrollCAKey       string
+	scimToken         string
+	hubURL            string
+	hubEnclaveID      string
+	hubRegion         string
+	hubAPIKey         string
+	hubSigningSecret  string
+	hubSyncInterval   time.Duration
+	enablePostgresRLS bool
+	offline           bool
+	intelKeygenDir    string
+	exportIntelBundle string
+	importIntelBundle string
+	importIntelOnly   bool
+	intelSigningKey   string
+	intelVerifyPubKey string
+	webDir            string
+	seedDemo          bool
+	enableGrype       bool
+	cveSyncInterval   time.Duration
+	eolSyncInterval   time.Duration
+	podTTL            time.Duration
+	hostTTL           time.Duration
+	snapshotRetention time.Duration
+}
+
+func envDurationFrom(getenv func(string) string, key string, fallback time.Duration) time.Duration {
+	if raw := getenv(key); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil {
 			return d
 		}
@@ -25,27 +85,78 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-func firstEnv(keys ...string) string {
+func firstEnvFrom(getenv func(string) string, keys ...string) string {
 	for _, k := range keys {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		if v := strings.TrimSpace(getenv(k)); v != "" {
 			return v
 		}
 	}
 	return ""
 }
 
-func main() {
+func parseAllowedDomains(raw string) []string {
+	var allowedDomains []string
+	if raw == "" {
+		return nil
+	}
+	for _, d := range strings.Split(raw, ",") {
+		if clean := strings.TrimSpace(d); clean != "" {
+			allowedDomains = append(allowedDomains, clean)
+		}
+	}
+	return allowedDomains
+}
+
+func buildLLMConfig(getenv func(string) string) server.LLMConfig {
+	llmAPIKey := getenv("KARON_LLM_API_KEY")
+	llmProvider := getenv("KARON_LLM_PROVIDER")
+	if llmAPIKey == "" {
+		if k := getenv("GEMINI_API_KEY"); k != "" {
+			llmAPIKey = k
+			if llmProvider == "" {
+				llmProvider = "gemini"
+			}
+		} else if k := getenv("OPENAI_API_KEY"); k != "" {
+			llmAPIKey = k
+			if llmProvider == "" {
+				llmProvider = "openai"
+			}
+		}
+	}
+	return server.LLMConfig{
+		Provider: llmProvider,
+		APIKey:   llmAPIKey,
+		Endpoint: getenv("KARON_LLM_ENDPOINT"),
+		Model:    getenv("KARON_LLM_MODEL"),
+	}
+}
+
+func formatListenURL(addr string, tlsEnabled bool) string {
+	scheme := "http"
+	if tlsEnabled {
+		scheme = "https"
+	}
+	if len(addr) > 0 && addr[0] == ':' {
+		return scheme + "://localhost" + addr
+	}
+	return scheme + "://" + addr
+}
+
+func parseServerConfig(args []string, getenv func(string) string) (*serverConfig, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
 	defaultAddr := ":8080"
-	if p := os.Getenv("PORT"); p != "" {
+	if p := getenv("PORT"); p != "" {
 		defaultAddr = ":" + p
 	}
 	defaultDB := "karon.db"
-	if v := os.Getenv("KARON_DB"); v != "" {
+	if v := getenv("KARON_DB"); v != "" {
 		defaultDB = v
 	}
-	defaultSeed := os.Getenv("KARON_SEED_DEMO") == "true" || os.Getenv("KARON_SEED_DEMO") == "1"
+	defaultSeed := getenv("KARON_SEED_DEMO") == "true" || getenv("KARON_SEED_DEMO") == "1"
 	defaultGrype := true
-	if v := os.Getenv("KARON_ENABLE_GRYPE"); v == "false" || v == "0" {
+	if v := getenv("KARON_ENABLE_GRYPE"); v == "false" || v == "0" {
 		defaultGrype = false
 	}
 
@@ -57,65 +168,74 @@ func main() {
 		defaultHostTTL = 0
 	}
 
-	var (
-		showVersion       = flag.Bool("version", false, "Print karon-server version and exit")
-		addr              = flag.String("addr", defaultAddr, "HTTP listen address (defaults to :$PORT or :8080)")
-		dbPath            = flag.String("db", defaultDB, "SQLite file path or PostgreSQL DSN (postgres://user:pass@host:5432/karon)")
-		apiKey            = flag.String("api-key", os.Getenv("KARON_API_KEY"), "Optional Bearer token required for agent ingestion")
-		readAPIKey        = flag.String("read-api-key", os.Getenv("KARON_READ_API_KEY"), "Optional Bearer token required for read APIs, /metrics, and manual CVE sync")
-		corsOrigin        = flag.String("cors-origin", os.Getenv("KARON_CORS_ORIGIN"), "Optional Access-Control-Allow-Origin value (empty disables cross-origin CORS)")
-		webhookURL        = flag.String("webhook-url", os.Getenv("KARON_WEBHOOK_URL"), "Optional Slack/Teams/JSON webhook URL for new CRITICAL & CISA KEV alerts")
-		policyFile        = flag.String("policy-file", os.Getenv("KARON_POLICY_FILE"), "Optional YAML file defining custom runtime governance policy rules")
-		rbacFile          = flag.String("rbac-file", os.Getenv("KARON_RBAC_FILE"), "Optional YAML file mapping Google SSO users/domains to RBAC roles & teams")
-		auditLog          = flag.String("audit-log", os.Getenv("KARON_AUDIT_LOG"), "Optional path for append-only SHA-256 hash-chained JSONL SIEM audit log")
-		tlsCert           = flag.String("tls-cert", os.Getenv("KARON_TLS_CERT"), "Optional server TLS certificate PEM path (enables HTTPS)")
-		tlsKey            = flag.String("tls-key", os.Getenv("KARON_TLS_KEY"), "Optional server TLS private key PEM path (enables HTTPS)")
-		tlsClientCA       = flag.String("tls-client-ca", os.Getenv("KARON_TLS_CLIENT_CA"), "Optional CA certificate PEM path to verify agent mTLS client certificates")
-		mtlsRequireAgent  = flag.Bool("mtls-require-agent", os.Getenv("KARON_MTLS_REQUIRE_AGENT") == "true" || os.Getenv("KARON_MTLS_REQUIRE_AGENT") == "1", "Require a valid mTLS client certificate on agent ingest & CI gate endpoints")
-		mcpStdio          = flag.Bool("mcp-stdio", false, "Run read-only Model Context Protocol (MCP) JSON-RPC server over stdin/stdout and exit")
-		backupPath        = flag.String("backup", "", "Write a consistent SQLite hot backup (VACUUM INTO) to this path and exit")
-		oidcIssuer        = flag.String("oidc-issuer", os.Getenv("KARON_OIDC_ISSUER"), "Optional OIDC Discovery issuer URL (Google, Microsoft Entra ID, Okta, Keycloak)")
-		oidcProvider      = flag.String("oidc-provider", os.Getenv("KARON_OIDC_PROVIDER"), "Optional OIDC provider label override (google, entra, okta, oidc)")
-		oidcClientID      = flag.String("oidc-client-id", firstEnv("KARON_OIDC_CLIENT_ID", "KARON_GOOGLE_CLIENT_ID"), "Optional OIDC client ID")
-		oidcClientSecret  = flag.String("oidc-client-secret", firstEnv("KARON_OIDC_CLIENT_SECRET", "KARON_GOOGLE_CLIENT_SECRET"), "Optional OIDC client secret")
-		oidcRedirectURL   = flag.String("oidc-redirect-url", firstEnv("KARON_OIDC_REDIRECT_URL", "KARON_GOOGLE_REDIRECT_URL"), "Optional OIDC callback redirect URL")
-		oidcAllowedDom    = flag.String("oidc-allowed-domains", firstEnv("KARON_OIDC_ALLOWED_DOMAINS", "KARON_GOOGLE_ALLOWED_DOMAINS"), "Optional comma-separated allowed OIDC email domains")
-		otlpEndpoint      = flag.String("otlp-endpoint", os.Getenv("KARON_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint (e.g. http://otel-collector:4318/v1/metrics)")
-		otlpHeaders       = flag.String("otlp-headers", os.Getenv("KARON_OTLP_HEADERS"), "Optional comma-separated OTLP HTTP headers (e.g. Authorization=Bearer xxx)")
-		otlpInterval      = flag.Duration("otlp-interval", envDuration("KARON_OTLP_INTERVAL", 60*time.Second), "OpenTelemetry OTLP metrics export interval")
-		digestInterval    = flag.Duration("digest-interval", envDuration("KARON_DIGEST_INTERVAL", 0), "Optional scheduled Slack executive digest interval (e.g. 168h for weekly; 0 disabled)")
-		dxSyncInterval    = flag.Duration("dx-sync-interval", envDuration("KARON_DX_SYNC_INTERVAL", 0), "Optional scheduled GetDX catalog sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
-		snowSyncInterval  = flag.Duration("servicenow-sync-interval", envDuration("KARON_SERVICENOW_SYNC_INTERVAL", 0), "Optional scheduled ServiceNow CMDB/Incident sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
-		alertCooldown     = flag.Duration("alert-cooldown", envDuration("KARON_ALERT_COOLDOWN", 6*time.Hour), "Per-finding deduplication cooldown for real-time KEV, shadow drift, TLS & mTLS webhook alerts")
-		enrollCACert      = flag.String("enroll-ca-cert", os.Getenv("KARON_ENROLL_CA_CERT"), "Optional CA cert PEM path for 1-click agent enrollment & automated mTLS cert rotation (auto-generated if missing)")
-		enrollCAKey       = flag.String("enroll-ca-key", os.Getenv("KARON_ENROLL_CA_KEY"), "Optional CA private key PEM path for 1-click agent enrollment & automated mTLS cert rotation")
-		scimToken         = flag.String("scim-token", os.Getenv("KARON_SCIM_TOKEN"), "Optional Bearer token enabling SCIM 2.0 /scim/v2/Users & /Groups dynamic RBAC sync")
-		hubURL            = flag.String("hub-url", os.Getenv("KARON_HUB_URL"), "Optional central Karon hub URL for multi-enclave spoke relay delta rollups")
-		hubEnclaveID      = flag.String("hub-enclave-id", os.Getenv("KARON_HUB_ENCLAVE_ID"), "Unique enclave identifier when relaying signed rollups to a central hub")
-		hubRegion         = flag.String("hub-region", os.Getenv("KARON_HUB_REGION"), "Optional enclave region/zone label (e.g. pci-cde-eu, mainframe-dmz)")
-		hubAPIKey         = flag.String("hub-api-key", os.Getenv("KARON_HUB_API_KEY"), "Optional Bearer API key when shipping rollups to central hub")
-		hubSigningSecret  = flag.String("hub-signing-secret", os.Getenv("KARON_HUB_SIGNING_SECRET"), "HMAC-SHA256 shared secret signing/verifying multi-enclave federation rollups")
-		hubSyncInterval   = flag.Duration("hub-sync-interval", envDuration("KARON_HUB_SYNC_INTERVAL", 5*time.Minute), "Spoke-to-hub signed delta rollup interval when --hub-url is set")
-		enablePostgresRLS = flag.Bool("enable-postgres-rls", os.Getenv("KARON_ENABLE_POSTGRES_RLS") == "true" || os.Getenv("KARON_ENABLE_POSTGRES_RLS") == "1", "Enable PostgreSQL Row-Level Security (RLS) tenant_id isolation policies on startup")
-		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
-		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
-		enableGrype       = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
-		cveSyncInterval   = flag.Duration("cve-sync-interval", envDuration("KARON_CVE_SYNC_INTERVAL", 6*time.Hour), "Periodic OSV.dev/Grype/CISA KEV refresh interval (0 to disable)")
-		eolSyncInterval   = flag.Duration("eol-sync-interval", envDuration("KARON_EOL_SYNC_INTERVAL", 0), "Optional periodic endoflife.date EOL catalog refresh interval (e.g. 24h; 0 uses embedded offline catalog)")
-		podTTL            = flag.Duration("pod-ttl", envDuration("KARON_POD_TTL", defaultPodTTL), "TTL before stale ephemeral kubernetes/docker pods are pruned (0 to disable)")
-		hostTTL           = flag.Duration("host-ttl", envDuration("KARON_HOST_TTL", defaultHostTTL), "TTL before stale VMs/bare-metal hosts are pruned (0 to disable)")
-		snapshotRetention = flag.Duration("snapshot-retention", envDuration("KARON_SNAPSHOT_RETENTION", 168*time.Hour), "Retention duration for historical snapshots (always keeps latest per app/host)")
-	)
-	flag.Parse()
-	if *showVersion {
-		fmt.Printf("karon-server v%s\n", version.Normalized())
-		return
+	fs := flag.NewFlagSet("karon-server", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	cfg := &serverConfig{}
+	fs.BoolVar(&cfg.showVersion, "version", false, "Print karon-server version and exit")
+	fs.StringVar(&cfg.addr, "addr", defaultAddr, "HTTP listen address (defaults to :$PORT or :8080)")
+	fs.StringVar(&cfg.dbPath, "db", defaultDB, "SQLite file path or PostgreSQL DSN (postgres://user:pass@host:5432/karon)")
+	fs.StringVar(&cfg.apiKey, "api-key", getenv("KARON_API_KEY"), "Optional Bearer token required for agent ingestion")
+	fs.StringVar(&cfg.readAPIKey, "read-api-key", getenv("KARON_READ_API_KEY"), "Optional Bearer token required for read APIs, /metrics, and manual CVE sync")
+	fs.StringVar(&cfg.corsOrigin, "cors-origin", getenv("KARON_CORS_ORIGIN"), "Optional Access-Control-Allow-Origin value (empty disables cross-origin CORS)")
+	fs.StringVar(&cfg.webhookURL, "webhook-url", getenv("KARON_WEBHOOK_URL"), "Optional Slack/Teams/JSON webhook URL for new CRITICAL & CISA KEV alerts")
+	fs.StringVar(&cfg.policyFile, "policy-file", getenv("KARON_POLICY_FILE"), "Optional YAML file defining custom runtime governance policy rules")
+	fs.StringVar(&cfg.complianceFile, "compliance-file", getenv("KARON_COMPLIANCE_FILE"), "Optional YAML file defining custom compliance frameworks and controls")
+	fs.StringVar(&cfg.rbacFile, "rbac-file", getenv("KARON_RBAC_FILE"), "Optional YAML file mapping Google SSO users/domains to RBAC roles & teams")
+	fs.StringVar(&cfg.auditLog, "audit-log", getenv("KARON_AUDIT_LOG"), "Optional path for append-only SHA-256 hash-chained JSONL SIEM audit log")
+	fs.StringVar(&cfg.tlsCert, "tls-cert", getenv("KARON_TLS_CERT"), "Optional server TLS certificate PEM path (enables HTTPS)")
+	fs.StringVar(&cfg.tlsKey, "tls-key", getenv("KARON_TLS_KEY"), "Optional server TLS private key PEM path (enables HTTPS)")
+	fs.StringVar(&cfg.tlsClientCA, "tls-client-ca", getenv("KARON_TLS_CLIENT_CA"), "Optional CA certificate PEM path to verify agent mTLS client certificates")
+	fs.BoolVar(&cfg.mtlsRequireAgent, "mtls-require-agent", getenv("KARON_MTLS_REQUIRE_AGENT") == "true" || getenv("KARON_MTLS_REQUIRE_AGENT") == "1", "Require a valid mTLS client certificate on agent ingest & CI gate endpoints")
+	fs.BoolVar(&cfg.mcpStdio, "mcp-stdio", false, "Run read-only Model Context Protocol (MCP) JSON-RPC server over stdin/stdout and exit")
+	fs.StringVar(&cfg.backupPath, "backup", "", "Write a consistent SQLite hot backup (VACUUM INTO) to this path and exit")
+	fs.StringVar(&cfg.oidcIssuer, "oidc-issuer", getenv("KARON_OIDC_ISSUER"), "Optional OIDC Discovery issuer URL (Google, Microsoft Entra ID, Okta, Keycloak)")
+	fs.StringVar(&cfg.oidcProvider, "oidc-provider", getenv("KARON_OIDC_PROVIDER"), "Optional OIDC provider label override (google, entra, okta, oidc)")
+	fs.StringVar(&cfg.oidcClientID, "oidc-client-id", firstEnvFrom(getenv, "KARON_OIDC_CLIENT_ID", "KARON_GOOGLE_CLIENT_ID"), "Optional OIDC client ID")
+	fs.StringVar(&cfg.oidcClientSecret, "oidc-client-secret", firstEnvFrom(getenv, "KARON_OIDC_CLIENT_SECRET", "KARON_GOOGLE_CLIENT_SECRET"), "Optional OIDC client secret")
+	fs.StringVar(&cfg.oidcRedirectURL, "oidc-redirect-url", firstEnvFrom(getenv, "KARON_OIDC_REDIRECT_URL", "KARON_GOOGLE_REDIRECT_URL"), "Optional OIDC callback redirect URL")
+	fs.StringVar(&cfg.oidcAllowedDom, "oidc-allowed-domains", firstEnvFrom(getenv, "KARON_OIDC_ALLOWED_DOMAINS", "KARON_GOOGLE_ALLOWED_DOMAINS"), "Optional comma-separated allowed OIDC email domains")
+	fs.StringVar(&cfg.otlpEndpoint, "otlp-endpoint", getenv("KARON_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint (e.g. http://otel-collector:4318/v1/metrics)")
+	fs.StringVar(&cfg.otlpHeaders, "otlp-headers", getenv("KARON_OTLP_HEADERS"), "Optional comma-separated OTLP HTTP headers (e.g. Authorization=Bearer xxx)")
+	fs.DurationVar(&cfg.otlpInterval, "otlp-interval", envDurationFrom(getenv, "KARON_OTLP_INTERVAL", 60*time.Second), "OpenTelemetry OTLP metrics export interval")
+	fs.DurationVar(&cfg.digestInterval, "digest-interval", envDurationFrom(getenv, "KARON_DIGEST_INTERVAL", 0), "Optional scheduled Slack executive digest interval (e.g. 168h for weekly; 0 disabled)")
+	fs.DurationVar(&cfg.dxSyncInterval, "dx-sync-interval", envDurationFrom(getenv, "KARON_DX_SYNC_INTERVAL", 0), "Optional scheduled GetDX catalog sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
+	fs.DurationVar(&cfg.snowSyncInterval, "servicenow-sync-interval", envDurationFrom(getenv, "KARON_SERVICENOW_SYNC_INTERVAL", 0), "Optional scheduled ServiceNow CMDB/Incident sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
+	fs.DurationVar(&cfg.alertCooldown, "alert-cooldown", envDurationFrom(getenv, "KARON_ALERT_COOLDOWN", 6*time.Hour), "Per-finding deduplication cooldown for real-time KEV, shadow drift, TLS & mTLS webhook alerts")
+	fs.StringVar(&cfg.enrollCACert, "enroll-ca-cert", getenv("KARON_ENROLL_CA_CERT"), "Optional CA cert PEM path for 1-click agent enrollment & automated mTLS cert rotation (auto-generated if missing)")
+	fs.StringVar(&cfg.enrollCAKey, "enroll-ca-key", getenv("KARON_ENROLL_CA_KEY"), "Optional CA private key PEM path for 1-click agent enrollment & automated mTLS cert rotation")
+	fs.StringVar(&cfg.scimToken, "scim-token", getenv("KARON_SCIM_TOKEN"), "Optional Bearer token enabling SCIM 2.0 /scim/v2/Users & /Groups dynamic RBAC sync")
+	fs.StringVar(&cfg.hubURL, "hub-url", getenv("KARON_HUB_URL"), "Optional central Karon hub URL for multi-enclave spoke relay delta rollups")
+	fs.StringVar(&cfg.hubEnclaveID, "hub-enclave-id", getenv("KARON_HUB_ENCLAVE_ID"), "Unique enclave identifier when relaying signed rollups to a central hub")
+	fs.StringVar(&cfg.hubRegion, "hub-region", getenv("KARON_HUB_REGION"), "Optional enclave region/zone label (e.g. pci-cde-eu, mainframe-dmz)")
+	fs.StringVar(&cfg.hubAPIKey, "hub-api-key", getenv("KARON_HUB_API_KEY"), "Optional Bearer API key when shipping rollups to central hub")
+	fs.StringVar(&cfg.hubSigningSecret, "hub-signing-secret", getenv("KARON_HUB_SIGNING_SECRET"), "HMAC-SHA256 shared secret signing/verifying multi-enclave federation rollups")
+	fs.DurationVar(&cfg.hubSyncInterval, "hub-sync-interval", envDurationFrom(getenv, "KARON_HUB_SYNC_INTERVAL", 5*time.Minute), "Spoke-to-hub signed delta rollup interval when --hub-url is set")
+	fs.BoolVar(&cfg.enablePostgresRLS, "enable-postgres-rls", getenv("KARON_ENABLE_POSTGRES_RLS") == "true" || getenv("KARON_ENABLE_POSTGRES_RLS") == "1", "Enable PostgreSQL Row-Level Security (RLS) tenant_id isolation policies on startup")
+	fs.BoolVar(&cfg.offline, "offline", getenv("KARON_OFFLINE") == "true" || getenv("KARON_OFFLINE") == "1", "Strict air-gapped mode: disable all outbound OSV.dev, CISA KEV, EPSS, endoflife.date, and Grype DB network fetches")
+	fs.StringVar(&cfg.intelKeygenDir, "intel-keygen", "", "Generate an Ed25519 signing/verification keypair for offline intel bundles in this directory and exit")
+	fs.StringVar(&cfg.exportIntelBundle, "export-intel-bundle", "", "Export a gzipped offline intel bundle (OSV, KEV, EPSS, EOL) to this file path and exit")
+	fs.StringVar(&cfg.importIntelBundle, "import-intel-bundle", "", "Import a gzipped offline intel bundle file into the database on startup")
+	fs.BoolVar(&cfg.importIntelOnly, "import-intel-only", false, "Exit immediately after completing --import-intel-bundle")
+	fs.StringVar(&cfg.intelSigningKey, "intel-signing-key", getenv("KARON_INTEL_SIGNING_KEY"), "Optional Ed25519 private key PEM path for signing exported offline intel bundles")
+	fs.StringVar(&cfg.intelVerifyPubKey, "intel-verify-pubkey", getenv("KARON_INTEL_VERIFY_PUBKEY"), "Optional Ed25519 public key PEM path requiring verified signatures on imported offline intel bundles")
+	fs.StringVar(&cfg.webDir, "web-dir", "", "Path to built frontend directory (e.g. web/dist)")
+	fs.BoolVar(&cfg.seedDemo, "seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
+	fs.BoolVar(&cfg.enableGrype, "enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
+	fs.DurationVar(&cfg.cveSyncInterval, "cve-sync-interval", envDurationFrom(getenv, "KARON_CVE_SYNC_INTERVAL", 6*time.Hour), "Periodic OSV.dev/Grype/CISA KEV refresh interval (0 to disable)")
+	fs.DurationVar(&cfg.eolSyncInterval, "eol-sync-interval", envDurationFrom(getenv, "KARON_EOL_SYNC_INTERVAL", 0), "Optional periodic endoflife.date EOL catalog refresh interval (e.g. 24h; 0 uses embedded offline catalog)")
+	fs.DurationVar(&cfg.podTTL, "pod-ttl", envDurationFrom(getenv, "KARON_POD_TTL", defaultPodTTL), "TTL before stale ephemeral kubernetes/docker pods are pruned (0 to disable)")
+	fs.DurationVar(&cfg.hostTTL, "host-ttl", envDurationFrom(getenv, "KARON_HOST_TTL", defaultHostTTL), "TTL before stale VMs/bare-metal hosts are pruned (0 to disable)")
+	fs.DurationVar(&cfg.snapshotRetention, "snapshot-retention", envDurationFrom(getenv, "KARON_SNAPSHOT_RETENTION", 168*time.Hour), "Retention duration for historical snapshots (always keeps latest per app/host)")
+
+	if err := fs.Parse(args); err != nil {
+		return nil, err
 	}
 
 	// If --seed-demo was passed on CLI (not env), disable automatic host/pod pruning unless explicitly overridden
-	if *seedDemo && !defaultSeed {
+	if cfg.seedDemo && !defaultSeed {
 		explicitPodTTL, explicitHostTTL := false, false
-		flag.Visit(func(f *flag.Flag) {
+		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "pod-ttl" {
 				explicitPodTTL = true
 			}
@@ -123,31 +243,106 @@ func main() {
 				explicitHostTTL = true
 			}
 		})
-		if !explicitPodTTL && os.Getenv("KARON_POD_TTL") == "" {
-			*podTTL = 0
+		if !explicitPodTTL && getenv("KARON_POD_TTL") == "" {
+			cfg.podTTL = 0
 		}
-		if !explicitHostTTL && os.Getenv("KARON_HOST_TTL") == "" {
-			*hostTTL = 0
+		if !explicitHostTTL && getenv("KARON_HOST_TTL") == "" {
+			cfg.hostTTL = 0
 		}
 	}
 
-	store, err := server.OpenStore(*dbPath)
+	return cfg, nil
+}
+
+// validateServerConfig enforces fail-fast security configuration checks
+// so karon-server never silently downgrades to open admin or plaintext HTTP.
+func validateServerConfig(cfg *serverConfig) error {
+	if (cfg.oidcClientID != "" || cfg.oidcClientSecret != "" || cfg.oidcIssuer != "") && (cfg.oidcClientID == "" || cfg.oidcClientSecret == "") {
+		return fmt.Errorf("partial OIDC/Google SSO config detected — both --oidc-client-id and --oidc-client-secret are required")
+	}
+	if cfg.rbacFile != "" {
+		if _, err := server.LoadRBACStrict(cfg.rbacFile); err != nil {
+			return fmt.Errorf("invalid --rbac-file %q: %w", cfg.rbacFile, err)
+		}
+	}
+	if cfg.policyFile != "" {
+		if _, _, err := server.LoadPolicyRulesStrict(cfg.policyFile); err != nil {
+			return fmt.Errorf("invalid --policy-file %q: %w", cfg.policyFile, err)
+		}
+	}
+	if cfg.complianceFile != "" {
+		if _, err := server.LoadCompliancePacksStrict(cfg.complianceFile); err != nil {
+			return fmt.Errorf("invalid --compliance-file %q: %w", cfg.complianceFile, err)
+		}
+	}
+	if (cfg.tlsCert != "" && cfg.tlsKey == "") || (cfg.tlsKey != "" && cfg.tlsCert == "") {
+		return fmt.Errorf("partial TLS config detected — both --tls-cert and --tls-key are required")
+	}
+	if cfg.tlsClientCA != "" && (cfg.tlsCert == "" || cfg.tlsKey == "") {
+		return fmt.Errorf("--tls-client-ca requires both --tls-cert and --tls-key")
+	}
+	return nil
+}
+
+type serverRuntime struct {
+	cfg           *serverConfig
+	store         *server.Store
+	enricher      *server.CVEEnricher
+	advisor       *server.RemediationAdvisor
+	otlpExporter  *server.OTLPExporter
+	tlsSettings   server.ServerTLSConfig
+	tlsCfg        *tls.Config
+	serviceNowCfg server.ServiceNowConfig
+	dxCfg         server.DXConfig
+	srv           *server.Server
+	httpServer    *http.Server
+	eolAPIURL     string
+}
+
+func (rt *serverRuntime) Close() {
+	if rt.srv != nil {
+		_ = rt.srv.Close()
+	}
+	if rt.store != nil {
+		_ = rt.store.Close()
+	}
+}
+
+func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverRuntime, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if err := validateServerConfig(cfg); err != nil {
+		return nil, err
+	}
+
+	tlsSettings := server.ServerTLSConfig{
+		CertFile:        cfg.tlsCert,
+		KeyFile:         cfg.tlsKey,
+		ClientCAFile:    cfg.tlsClientCA,
+		RequireAgentTLS: cfg.mtlsRequireAgent,
+	}
+	tlsCfg, err := server.BuildServerTLSConfig(tlsSettings)
 	if err != nil {
-		log.Fatalf("karon-server: %v", err)
+		return nil, fmt.Errorf("tls config error: %w", err)
 	}
-	defer store.Close()
+	if tlsSettings.RequireAgentTLS && !tlsSettings.MTLSEnabled() {
+		return nil, fmt.Errorf("--mtls-require-agent requires --tls-cert, --tls-key, and --tls-client-ca")
+	}
 
-	if *backupPath != "" {
-		bCtx, bCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer bCancel()
-		if err := store.BackupSQLite(bCtx, *backupPath); err != nil {
-			log.Fatalf("karon-server --backup: %v", err)
+	store, err := server.OpenStore(cfg.dbPath)
+	if err != nil {
+		return nil, err
+	}
+
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = store.Close()
 		}
-		log.Printf("[karon-server] consistent SQLite backup written to %s", *backupPath)
-		return
-	}
+	}()
 
-	if *seedDemo {
+	if cfg.seedDemo {
 		ov, err := store.GetOverview(context.Background())
 		if err == nil && ov.TotalApps == 0 {
 			log.Printf("[karon-server] database is empty; seeding demo enterprise landscape...")
@@ -158,142 +353,89 @@ func main() {
 	}
 
 	enricher := server.NewCVEEnricher(store)
-	enricher.SetGrypeEnabled(*enableGrype)
+	enricher.SetGrypeEnabled(cfg.enableGrype)
+	if cfg.offline {
+		enricher.SetOfflineMode(true)
+		log.Printf("[karon-server] strict air-gapped --offline mode enabled (all outbound OSV/KEV/EPSS/EOL fetches disabled)")
+	}
 	var notifier *server.AlertNotifier
-	if *webhookURL != "" {
-		notifier = server.NewAlertNotifier(*webhookURL)
-		notifier.SetCooldown(*alertCooldown)
+	if cfg.webhookURL != "" {
+		notifier = server.NewAlertNotifier(cfg.webhookURL)
+		notifier.SetCooldown(cfg.alertCooldown)
 		enricher.SetNotifier(notifier)
-		log.Printf("[karon-server] real-time KEV, shadow drift, TLS & mTLS webhook alerting enabled (cooldown=%s)", alertCooldown.String())
+		log.Printf("[karon-server] real-time KEV, shadow drift, TLS & mTLS webhook alerting enabled (cooldown=%s)", cfg.alertCooldown.String())
 	}
 
-	llmAPIKey := os.Getenv("KARON_LLM_API_KEY")
-	llmProvider := os.Getenv("KARON_LLM_PROVIDER")
-	if llmAPIKey == "" {
-		if k := os.Getenv("GEMINI_API_KEY"); k != "" {
-			llmAPIKey = k
-			if llmProvider == "" {
-				llmProvider = "gemini"
-			}
-		} else if k := os.Getenv("OPENAI_API_KEY"); k != "" {
-			llmAPIKey = k
-			if llmProvider == "" {
-				llmProvider = "openai"
-			}
-		}
-	}
-	advisor := server.NewRemediationAdvisor(server.LLMConfig{
-		Provider: llmProvider,
-		APIKey:   llmAPIKey,
-		Endpoint: os.Getenv("KARON_LLM_ENDPOINT"),
-		Model:    os.Getenv("KARON_LLM_MODEL"),
-	})
-
-	var allowedDomains []string
-	if rawDom := *oidcAllowedDom; rawDom != "" {
-		for _, d := range strings.Split(rawDom, ",") {
-			if clean := strings.TrimSpace(d); clean != "" {
-				allowedDomains = append(allowedDomains, clean)
-			}
-		}
-	}
-	// Fail-fast security configuration validation (never silently downgrade to open admin or plaintext HTTP)
-	if (*oidcClientID != "" || *oidcClientSecret != "" || *oidcIssuer != "") && (*oidcClientID == "" || *oidcClientSecret == "") {
-		log.Fatalf("karon-server: partial OIDC/Google SSO config detected — both --oidc-client-id and --oidc-client-secret are required")
-	}
-	if *rbacFile != "" {
-		if _, err := server.LoadRBACStrict(*rbacFile); err != nil {
-			log.Fatalf("karon-server: invalid --rbac-file %q: %v", *rbacFile, err)
-		}
-	}
-	if *policyFile != "" {
-		if _, _, err := server.LoadPolicyRulesStrict(*policyFile); err != nil {
-			log.Fatalf("karon-server: invalid --policy-file %q: %v", *policyFile, err)
-		}
-	}
-	if (*tlsCert != "" && *tlsKey == "") || (*tlsKey != "" && *tlsCert == "") {
-		log.Fatalf("karon-server: partial TLS config detected — both --tls-cert and --tls-key are required")
-	}
-	if *tlsClientCA != "" && (*tlsCert == "" || *tlsKey == "") {
-		log.Fatalf("karon-server: --tls-client-ca requires both --tls-cert and --tls-key")
-	}
-
+	advisor := server.NewRemediationAdvisor(buildLLMConfig(getenv))
 	authMgr := server.NewAuthManager(server.GoogleAuthConfig{
-		IssuerURL:      *oidcIssuer,
-		ProviderName:   *oidcProvider,
-		ClientID:       *oidcClientID,
-		ClientSecret:   *oidcClientSecret,
-		RedirectURL:    *oidcRedirectURL,
-		AllowedDomains: allowedDomains,
-		SessionSecret:  os.Getenv("KARON_SESSION_SECRET"),
-		DemoMode:       *seedDemo,
+		IssuerURL:      cfg.oidcIssuer,
+		ProviderName:   cfg.oidcProvider,
+		ClientID:       cfg.oidcClientID,
+		ClientSecret:   cfg.oidcClientSecret,
+		RedirectURL:    cfg.oidcRedirectURL,
+		AllowedDomains: parseAllowedDomains(cfg.oidcAllowedDom),
+		SessionSecret:  getenv("KARON_SESSION_SECRET"),
+		DemoMode:       cfg.seedDemo,
 	})
 
-	otlpExporter := server.NewOTLPExporter(*otlpEndpoint, *otlpHeaders)
-
-	tlsSettings := server.ServerTLSConfig{
-		CertFile:        *tlsCert,
-		KeyFile:         *tlsKey,
-		ClientCAFile:    *tlsClientCA,
-		RequireAgentTLS: *mtlsRequireAgent,
-	}
-	tlsCfg, err := server.BuildServerTLSConfig(tlsSettings)
-	if err != nil {
-		log.Fatalf("karon-server: tls config error: %v", err)
-	}
-	if tlsSettings.RequireAgentTLS && !tlsSettings.MTLSEnabled() {
-		log.Fatalf("karon-server: --mtls-require-agent requires --tls-cert, --tls-key, and --tls-client-ca")
-	}
+	otlpExporter := server.NewOTLPExporter(cfg.otlpEndpoint, cfg.otlpHeaders)
 
 	serviceNowCfg := server.ServiceNowConfig{
-		InstanceURL: os.Getenv("KARON_SERVICENOW_INSTANCE"),
-		Username:    os.Getenv("KARON_SERVICENOW_USER"),
-		Password:    os.Getenv("KARON_SERVICENOW_PASSWORD"),
+		InstanceURL: getenv("KARON_SERVICENOW_INSTANCE"),
+		Username:    getenv("KARON_SERVICENOW_USER"),
+		Password:    getenv("KARON_SERVICENOW_PASSWORD"),
 	}
 	dxCfg := server.DXConfig{
-		BaseURL:  os.Getenv("KARON_DX_API_URL"),
-		APIToken: os.Getenv("KARON_DX_API_TOKEN"),
+		BaseURL:  getenv("KARON_DX_API_URL"),
+		APIToken: getenv("KARON_DX_API_TOKEN"),
 	}
 	teamsCfg := server.TeamsConfig{
-		WebhookURL:     os.Getenv("KARON_TEAMS_WEBHOOK_URL"),
-		ConsoleBaseURL: os.Getenv("KARON_CONSOLE_URL"),
+		WebhookURL:     getenv("KARON_TEAMS_WEBHOOK_URL"),
+		ConsoleBaseURL: getenv("KARON_CONSOLE_URL"),
 	}
 	jiraCfg := server.JiraConfig{
-		BaseURL:    os.Getenv("KARON_JIRA_URL"),
-		Email:      os.Getenv("KARON_JIRA_EMAIL"),
-		APIToken:   os.Getenv("KARON_JIRA_TOKEN"),
-		ProjectKey: os.Getenv("KARON_JIRA_PROJECT"),
-		IssueType:  os.Getenv("KARON_JIRA_ISSUE_TYPE"),
+		BaseURL:    getenv("KARON_JIRA_URL"),
+		Email:      getenv("KARON_JIRA_EMAIL"),
+		APIToken:   getenv("KARON_JIRA_TOKEN"),
+		ProjectKey: getenv("KARON_JIRA_PROJECT"),
+		IssueType:  getenv("KARON_JIRA_ISSUE_TYPE"),
 	}
 	pagerDutyCfg := server.PagerDutyConfig{
-		RoutingKey: os.Getenv("KARON_PAGERDUTY_ROUTING_KEY"),
-		EventsURL:  os.Getenv("KARON_PAGERDUTY_EVENTS_URL"),
+		RoutingKey: getenv("KARON_PAGERDUTY_ROUTING_KEY"),
+		EventsURL:  getenv("KARON_PAGERDUTY_EVENTS_URL"),
 	}
-	if *enablePostgresRLS {
+	gitCfg := server.GitConfig{
+		GitHubToken:  getenv("KARON_GITHUB_TOKEN"),
+		GitHubAPIURL: getenv("KARON_GITHUB_API_URL"),
+		GitLabToken:  getenv("KARON_GITLAB_TOKEN"),
+		GitLabAPIURL: getenv("KARON_GITLAB_API_URL"),
+	}
+	if cfg.enablePostgresRLS {
 		if err := store.EnsurePostgresRLS(context.Background()); err != nil {
-			log.Fatalf("karon-server --enable-postgres-rls: %v", err)
+			return nil, fmt.Errorf("--enable-postgres-rls: %w", err)
 		}
 		log.Printf("[karon-server] PostgreSQL Row-Level Security (RLS) tenant isolation policies verified")
 	}
 	var enrollCA *server.EnrollmentCA
-	if *enrollCACert != "" || *enrollCAKey != "" {
+	if cfg.enrollCACert != "" || cfg.enrollCAKey != "" {
 		var caErr error
-		enrollCA, caErr = server.LoadOrCreateEnrollmentCA(*enrollCACert, *enrollCAKey)
+		enrollCA, caErr = server.LoadOrCreateEnrollmentCA(cfg.enrollCACert, cfg.enrollCAKey)
 		if caErr != nil {
-			log.Fatalf("karon-server enrollment CA error: %v", caErr)
+			return nil, fmt.Errorf("enrollment CA error: %w", caErr)
 		}
 		log.Printf("[karon-server] 1-click agent mTLS enrollment CA ready (cn=%s)", enrollCA.Cert.Subject.CommonName)
 	}
 
 	srv := server.NewServerWithOptions(store, enricher, server.ServerOptions{
-		APIKey:           *apiKey,
-		ReadAPIKey:       *readAPIKey,
-		CORSOrigin:       *corsOrigin,
-		WebDir:           *webDir,
-		PolicyFile:       *policyFile,
-		RBACFile:         *rbacFile,
-		WebhookURL:       *webhookURL,
-		AuditLogPath:     *auditLog,
+		APIKey:           cfg.apiKey,
+		ReadAPIKey:       cfg.readAPIKey,
+		CORSOrigin:       cfg.corsOrigin,
+		WebDir:           cfg.webDir,
+		PolicyFile:       cfg.policyFile,
+		ComplianceFile:   cfg.complianceFile,
+		RBACFile:         cfg.rbacFile,
+		WebhookURL:       cfg.webhookURL,
+		AuditLogPath:     cfg.auditLog,
 		RequireAgentMTLS: tlsSettings.RequireAgentTLS,
 		TLSEnabled:       tlsSettings.Enabled(),
 		MTLSEnabled:      tlsSettings.MTLSEnabled(),
@@ -306,33 +448,56 @@ func main() {
 		Advisor:          advisor,
 		Auth:             authMgr,
 		Notifier:         notifier,
-		EnrollmentCA:     enrollCA,
-		HubSigningSecret: *hubSigningSecret,
-		SCIMToken:        *scimToken,
+		EnrollmentCA:      enrollCA,
+		HubSigningSecret:  cfg.hubSigningSecret,
+		SCIMToken:         cfg.scimToken,
+		OfflineMode:       cfg.offline,
+		IntelSigningKey:   cfg.intelSigningKey,
+		IntelVerifyPubKey: cfg.intelVerifyPubKey,
+		Git:               gitCfg,
 	})
-	defer srv.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	// Optional stdio Model Context Protocol (MCP) mode for local/air-gapped Claude Code & Copilot
-	if *mcpStdio {
-		if err := server.RunMCPStdio(ctx, srv, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
-			log.Fatalf("karon-server --mcp-stdio: %v", err)
-		}
-		return
+	httpServer := &http.Server{
+		Addr:              cfg.addr,
+		Handler:           srv,
+		TLSConfig:         tlsCfg,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
-	// Warm up Anchore Grype vulnerability DB asynchronously on startup (if installed & enabled)
-	enricher.WarmupGrypeDB(ctx)
+	cleanup = false
+	return &serverRuntime{
+		cfg:           cfg,
+		store:         store,
+		enricher:      enricher,
+		advisor:       advisor,
+		otlpExporter:  otlpExporter,
+		tlsSettings:   tlsSettings,
+		tlsCfg:        tlsCfg,
+		serviceNowCfg: serviceNowCfg,
+		dxCfg:         dxCfg,
+		srv:           srv,
+		httpServer:    httpServer,
+		eolAPIURL:     getenv("KARON_EOL_API_URL"),
+	}, nil
+}
 
-	// Optional periodic endoflife.date lifecycle refresh (graceful offline fallback to embedded catalog)
-	if *eolSyncInterval > 0 {
-		log.Printf("[karon-server] periodic endoflife.date EOL catalog refresh enabled (every %s)", eolSyncInterval.String())
+func (rt *serverRuntime) startBackgroundJobs(ctx context.Context) {
+	cfg := rt.cfg
+	// Warm up Anchore Grype vulnerability DB asynchronously on startup (skipped in strict --offline mode)
+	if !cfg.offline {
+		rt.enricher.WarmupGrypeDB(ctx)
+	}
+
+	// Optional periodic endoflife.date lifecycle refresh (disabled in strict --offline mode)
+	if !cfg.offline && cfg.eolSyncInterval > 0 {
+		log.Printf("[karon-server] periodic endoflife.date EOL catalog refresh enabled (every %s)", cfg.eolSyncInterval.String())
 		go func() {
 			refresh := func() {
 				eCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-				n, err := server.RefreshEOLCatalogFromAPI(eCtx, os.Getenv("KARON_EOL_API_URL"), nil, nil)
+				n, err := server.RefreshEOLCatalogFromAPI(eCtx, rt.eolAPIURL, nil, nil)
 				cancel()
 				if err != nil {
 					log.Printf("[karon-server] EOL catalog refresh warning: %v", err)
@@ -341,7 +506,7 @@ func main() {
 				}
 			}
 			refresh()
-			ticker := time.NewTicker(*eolSyncInterval)
+			ticker := time.NewTicker(cfg.eolSyncInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -355,21 +520,21 @@ func main() {
 	}
 
 	// Background periodic CVE + CISA KEV sync (coordinated via PostgreSQL advisory lock in multi-replica HA)
-	if *cveSyncInterval > 0 {
+	if cfg.cveSyncInterval > 0 {
 		go func() {
-			ticker := time.NewTicker(*cveSyncInterval)
+			ticker := time.NewTicker(cfg.cveSyncInterval)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDPeriodicCVESync)
+					unlock, ok := rt.store.TryAdvisoryLock(ctx, server.LockIDPeriodicCVESync)
 					if !ok {
 						continue
 					}
 					syncCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-					n, err := enricher.SyncAll(syncCtx)
+					n, err := rt.enricher.SyncAll(syncCtx)
 					cancel()
 					unlock()
 					if err != nil {
@@ -383,7 +548,7 @@ func main() {
 	}
 
 	// Background retention janitor (prunes stale ephemeral pods, decommissioned hosts, and expired snapshots)
-	if *podTTL > 0 || *hostTTL > 0 || *snapshotRetention > 0 {
+	if cfg.podTTL > 0 || cfg.hostTTL > 0 || cfg.snapshotRetention > 0 {
 		go func() {
 			ticker := time.NewTicker(15 * time.Minute)
 			defer ticker.Stop()
@@ -392,12 +557,12 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDPeriodicPrune)
+					unlock, ok := rt.store.TryAdvisoryLock(ctx, server.LockIDPeriodicPrune)
 					if !ok {
 						continue
 					}
 					pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-					res, err := store.PruneStaleData(pruneCtx, *hostTTL, *podTTL, *snapshotRetention)
+					res, err := rt.store.PruneStaleData(pruneCtx, cfg.hostTTL, cfg.podTTL, cfg.snapshotRetention)
 					cancel()
 					unlock()
 					if err != nil {
@@ -412,21 +577,21 @@ func main() {
 	}
 
 	// Optional scheduled Slack / Teams Executive Digest webhook (e.g. --digest-interval=168h)
-	if *digestInterval > 0 && *webhookURL != "" {
+	if cfg.digestInterval > 0 && cfg.webhookURL != "" {
 		go func() {
-			ticker := time.NewTicker(*digestInterval)
+			ticker := time.NewTicker(cfg.digestInterval)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDSlackDigest)
+					unlock, ok := rt.store.TryAdvisoryLock(ctx, server.LockIDSlackDigest)
 					if !ok {
 						continue
 					}
 					dCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-					res, err := store.SendSlackDigest(dCtx, *webhookURL)
+					res, err := rt.store.SendSlackDigest(dCtx, cfg.webhookURL)
 					cancel()
 					unlock()
 					if err != nil {
@@ -440,10 +605,10 @@ func main() {
 	}
 
 	// Optional scheduled GetDX catalog sync (coordinated via PostgreSQL advisory lock in multi-replica HA)
-	if *dxSyncInterval > 0 && dxCfg.APIToken != "" {
-		log.Printf("[karon-server] scheduled GetDX catalog sync enabled (every %s, HA advisory lock)", dxSyncInterval.String())
+	if cfg.dxSyncInterval > 0 && rt.dxCfg.APIToken != "" {
+		log.Printf("[karon-server] scheduled GetDX catalog sync enabled (every %s, HA advisory lock)", cfg.dxSyncInterval.String())
 		go func() {
-			ticker := time.NewTicker(*dxSyncInterval)
+			ticker := time.NewTicker(cfg.dxSyncInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -451,7 +616,7 @@ func main() {
 					return
 				case <-ticker.C:
 					sCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-					res, ran, err := store.RunScheduledDXSync(sCtx, dxCfg)
+					res, ran, err := rt.store.RunScheduledDXSync(sCtx, rt.dxCfg)
 					cancel()
 					if !ran {
 						continue
@@ -467,10 +632,10 @@ func main() {
 	}
 
 	// Optional scheduled ServiceNow CMDB/Incident sync (coordinated via PostgreSQL advisory lock in multi-replica HA)
-	if *snowSyncInterval > 0 && serviceNowCfg.InstanceURL != "" && serviceNowCfg.Username != "" && serviceNowCfg.Password != "" {
-		log.Printf("[karon-server] scheduled ServiceNow CMDB/Incident sync enabled (every %s, HA advisory lock)", snowSyncInterval.String())
+	if cfg.snowSyncInterval > 0 && rt.serviceNowCfg.InstanceURL != "" && rt.serviceNowCfg.Username != "" && rt.serviceNowCfg.Password != "" {
+		log.Printf("[karon-server] scheduled ServiceNow CMDB/Incident sync enabled (every %s, HA advisory lock)", cfg.snowSyncInterval.String())
 		go func() {
-			ticker := time.NewTicker(*snowSyncInterval)
+			ticker := time.NewTicker(cfg.snowSyncInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -478,7 +643,7 @@ func main() {
 					return
 				case <-ticker.C:
 					sCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-					res, ran, err := store.RunScheduledServiceNowSync(sCtx, serviceNowCfg)
+					res, ran, err := rt.store.RunScheduledServiceNowSync(sCtx, rt.serviceNowCfg)
 					cancel()
 					if !ran {
 						continue
@@ -494,17 +659,17 @@ func main() {
 	}
 
 	// Optional Multi-Enclave Spoke-to-Hub signed delta rollup relay
-	if *hubURL != "" && *hubEnclaveID != "" && *hubSyncInterval > 0 {
+	if cfg.hubURL != "" && cfg.hubEnclaveID != "" && cfg.hubSyncInterval > 0 {
 		hubCfg := server.FederationHubConfig{
-			HubURL:        *hubURL,
-			EnclaveID:     *hubEnclaveID,
-			Region:        *hubRegion,
-			APIKey:        *hubAPIKey,
-			SigningSecret: *hubSigningSecret,
+			HubURL:        cfg.hubURL,
+			EnclaveID:     cfg.hubEnclaveID,
+			Region:        cfg.hubRegion,
+			APIKey:        cfg.hubAPIKey,
+			SigningSecret: cfg.hubSigningSecret,
 		}
-		log.Printf("[karon-server] multi-enclave spoke relay enabled (enclave=%s -> %s every %s)", hubCfg.EnclaveID, hubCfg.HubURL, hubSyncInterval.String())
+		log.Printf("[karon-server] multi-enclave spoke relay enabled (enclave=%s -> %s every %s)", hubCfg.EnclaveID, hubCfg.HubURL, cfg.hubSyncInterval.String())
 		go func() {
-			ticker := time.NewTicker(*hubSyncInterval)
+			ticker := time.NewTicker(cfg.hubSyncInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -512,7 +677,7 @@ func main() {
 					return
 				case <-ticker.C:
 					fCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-					b, err := store.ShipEnclaveRollup(fCtx, hubCfg, nil)
+					b, err := rt.store.ShipEnclaveRollup(fCtx, hubCfg, nil)
 					cancel()
 					if err != nil {
 						log.Printf("[karon-server] enclave rollup ship warning: %v", err)
@@ -525,22 +690,22 @@ func main() {
 	}
 
 	// Optional OpenTelemetry OTLP/HTTP JSON metrics exporter (Datadog, Dynatrace, New Relic, Grafana Cloud, OTel Collector)
-	if otlpExporter != nil && *otlpInterval > 0 {
-		log.Printf("[karon-server] OpenTelemetry OTLP metrics export enabled -> %s (every %s)", otlpExporter.Endpoint, otlpInterval.String())
+	if rt.otlpExporter != nil && cfg.otlpInterval > 0 {
+		log.Printf("[karon-server] OpenTelemetry OTLP metrics export enabled -> %s (every %s)", rt.otlpExporter.Endpoint, cfg.otlpInterval.String())
 		go func() {
-			ticker := time.NewTicker(*otlpInterval)
+			ticker := time.NewTicker(cfg.otlpInterval)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDOTLPExport)
+					unlock, ok := rt.store.TryAdvisoryLock(ctx, server.LockIDOTLPExport)
 					if !ok {
 						continue
 					}
 					oCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-					err := otlpExporter.PushOnce(oCtx, store)
+					err := rt.otlpExporter.PushOnce(oCtx, rt.store)
 					cancel()
 					unlock()
 					if err != nil {
@@ -550,43 +715,133 @@ func main() {
 			}
 		}()
 	}
+}
 
-	httpServer := &http.Server{
-		Addr:              *addr,
-		Handler:           srv,
-		TLSConfig:         tlsCfg,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      120 * time.Second,
-		IdleTimeout:       120 * time.Second,
+// runCLI executes one-shot modes (--version, --backup, --mcp-stdio) or starts the HTTP/HTTPS server until ctx is cancelled.
+func runCLI(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout io.Writer) error {
+	cfg, err := parseServerConfig(args, getenv)
+	if err != nil {
+		return err
+	}
+	if cfg.showVersion {
+		_, err := fmt.Fprintf(stdout, "karon-server v%s\n", version.Normalized())
+		return err
+	}
+	if cfg.intelKeygenDir != "" {
+		privPath, pubPath, keyID, err := server.GenerateIntelKeypair(cfg.intelKeygenDir)
+		if err != nil {
+			return fmt.Errorf("--intel-keygen: %w", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "Generated Ed25519 intel bundle keypair (key_id=%s)\n  private_key: %s\n  public_key:  %s\n", keyID, privPath, pubPath)
+		return nil
+	}
+	if cfg.exportIntelBundle != "" {
+		store, err := server.OpenStore(cfg.dbPath)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		eCtx, eCancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer eCancel()
+		raw, manifest, err := server.ExportIntelBundle(eCtx, store, cfg.intelSigningKey)
+		if err != nil {
+			return fmt.Errorf("--export-intel-bundle: %w", err)
+		}
+		if err := os.WriteFile(cfg.exportIntelBundle, raw, 0o600); err != nil {
+			return fmt.Errorf("--export-intel-bundle write %s: %w", cfg.exportIntelBundle, err)
+		}
+		_, _ = fmt.Fprintf(stdout, "Exported intel bundle to %s (sha256=%s, advisories=%d, kevs=%d, epss=%d, eol=%d, signed=%v)\n",
+			cfg.exportIntelBundle, manifest.PayloadSHA256, manifest.Counts.OSVAdvisories, manifest.Counts.KEVEntries,
+			manifest.Counts.EPSSScores, manifest.Counts.EOLProducts, manifest.SignatureEd25519 != "")
+		return nil
+	}
+	if cfg.importIntelBundle != "" {
+		raw, err := os.ReadFile(cfg.importIntelBundle)
+		if err != nil {
+			return fmt.Errorf("--import-intel-bundle read %s: %w", cfg.importIntelBundle, err)
+		}
+		store, err := server.OpenStore(cfg.dbPath)
+		if err != nil {
+			return err
+		}
+		iCtx, iCancel := context.WithTimeout(ctx, 3*time.Minute)
+		rec, ierr := server.ImportIntelBundle(iCtx, store, raw, cfg.intelVerifyPubKey, "cli")
+		iCancel()
+		_ = store.Close()
+		if ierr != nil {
+			return fmt.Errorf("--import-intel-bundle: %w", ierr)
+		}
+		_, _ = fmt.Fprintf(stdout, "Imported intel bundle from %s (sha256=%s, signature_verified=%v, advisories=%d, kevs=%d, epss=%d, eol=%d)\n",
+			cfg.importIntelBundle, rec.PayloadSHA256, rec.SignatureVerified, rec.Counts.OSVAdvisories,
+			rec.Counts.KEVEntries, rec.Counts.EPSSScores, rec.Counts.EOLProducts)
+		if cfg.importIntelOnly || strings.TrimSpace(cfg.addr) == "" {
+			return nil
+		}
+	}
+	if cfg.backupPath != "" {
+		store, err := server.OpenStore(cfg.dbPath)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		bCtx, bCancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer bCancel()
+		if err := store.BackupSQLite(bCtx, cfg.backupPath); err != nil {
+			return fmt.Errorf("--backup: %w", err)
+		}
+		log.Printf("[karon-server] consistent SQLite backup written to %s", cfg.backupPath)
+		return nil
 	}
 
-	scheme := "http"
-	if tlsSettings.Enabled() {
-		scheme = "https"
+	rt, err := buildServerRuntime(cfg, getenv)
+	if err != nil {
+		return err
 	}
-	displayURL := scheme + "://" + *addr
-	if len(*addr) > 0 && (*addr)[0] == ':' {
-		displayURL = scheme + "://localhost" + *addr
+	defer rt.Close()
+
+	// Optional stdio Model Context Protocol (MCP) mode for local/air-gapped Claude Code & Copilot
+	if cfg.mcpStdio {
+		if err := server.RunMCPStdio(ctx, rt.srv, stdin, stdout); err != nil && ctx.Err() == nil {
+			return fmt.Errorf("--mcp-stdio: %w", err)
+		}
+		return nil
 	}
+
+	rt.startBackgroundJobs(ctx)
+
+	displayURL := formatListenURL(cfg.addr, rt.tlsSettings.Enabled())
+	listenErrCh := make(chan error, 1)
 	go func() {
 		log.Printf("[karon-server] v%s listening on %s (backend=%s, tls=%v, mtls=%v, audit_log=%v, web=%q, grype=%v, ai_llm=%v, read_auth=%v, pod_ttl=%s, host_ttl=%s, snap_retention=%s)",
-			version.Normalized(), displayURL, store.Dialect(), tlsSettings.Enabled(), tlsSettings.MTLSEnabled(), *auditLog != "", *webDir, enricher.Status().GrypeAvailable, advisor.Enabled(), *readAPIKey != "",
-			podTTL.String(), hostTTL.String(), snapshotRetention.String())
+			version.Normalized(), displayURL, rt.store.Dialect(), rt.tlsSettings.Enabled(), rt.tlsSettings.MTLSEnabled(), cfg.auditLog != "", cfg.webDir, rt.enricher.Status().GrypeAvailable, rt.advisor.Enabled(), cfg.readAPIKey != "",
+			cfg.podTTL.String(), cfg.hostTTL.String(), cfg.snapshotRetention.String())
 		var err error
-		if tlsSettings.Enabled() {
-			err = httpServer.ListenAndServeTLS("", "")
+		if rt.tlsSettings.Enabled() {
+			err = rt.httpServer.ListenAndServeTLS("", "")
 		} else {
-			err = httpServer.ListenAndServe()
+			err = rt.httpServer.ListenAndServe()
 		}
 		if err != nil && err != http.ErrServerClosed {
-			log.Fatalf("karon-server: listen error: %v", err)
+			listenErrCh <- fmt.Errorf("listen error: %w", err)
 		}
 	}()
 
-	<-ctx.Done()
-	log.Printf("[karon-server] shutting down...")
-	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = httpServer.Shutdown(shutCtx)
+	select {
+	case err := <-listenErrCh:
+		return err
+	case <-ctx.Done():
+		log.Printf("[karon-server] shutting down...")
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rt.httpServer.Shutdown(shutCtx)
+		return nil
+	}
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := runCLI(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout); err != nil {
+		log.Fatalf("karon-server: %v", err)
+	}
 }

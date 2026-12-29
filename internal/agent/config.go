@@ -119,36 +119,7 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("parse config %s: %w", path, err)
 		}
 		// Expand ${ENV_VAR} syntax safely across top-level & remote target credentials in agent.yaml
-		cfg.APIKey = expandBracedEnv(cfg.APIKey)
-		cfg.ServerURL = expandBracedEnv(cfg.ServerURL)
-		for i := range cfg.ZOSMFTargets {
-			cfg.ZOSMFTargets[i].URL = expandBracedEnv(cfg.ZOSMFTargets[i].URL)
-			cfg.ZOSMFTargets[i].Username = expandBracedEnv(cfg.ZOSMFTargets[i].Username)
-			cfg.ZOSMFTargets[i].Password = expandBracedEnv(cfg.ZOSMFTargets[i].Password)
-			cfg.ZOSMFTargets[i].Token = expandBracedEnv(cfg.ZOSMFTargets[i].Token)
-		}
-		for i := range cfg.VCenterTargets {
-			cfg.VCenterTargets[i].URL = expandBracedEnv(cfg.VCenterTargets[i].URL)
-			cfg.VCenterTargets[i].Username = expandBracedEnv(cfg.VCenterTargets[i].Username)
-			cfg.VCenterTargets[i].Password = expandBracedEnv(cfg.VCenterTargets[i].Password)
-		}
-		for i := range cfg.AWSLambdaTargets {
-			cfg.AWSLambdaTargets[i].AccessKeyID = expandBracedEnv(cfg.AWSLambdaTargets[i].AccessKeyID)
-			cfg.AWSLambdaTargets[i].SecretAccessKey = expandBracedEnv(cfg.AWSLambdaTargets[i].SecretAccessKey)
-			cfg.AWSLambdaTargets[i].SessionToken = expandBracedEnv(cfg.AWSLambdaTargets[i].SessionToken)
-		}
-		for i := range cfg.GCPServerlessTargets {
-			cfg.GCPServerlessTargets[i].AccessToken = expandBracedEnv(cfg.GCPServerlessTargets[i].AccessToken)
-		}
-		for i := range cfg.AzureFunctionsTargets {
-			cfg.AzureFunctionsTargets[i].AccessToken = expandBracedEnv(cfg.AzureFunctionsTargets[i].AccessToken)
-		}
-		for i := range cfg.CloudPaaSTargets {
-			cfg.CloudPaaSTargets[i].AccessKeyID = expandBracedEnv(cfg.CloudPaaSTargets[i].AccessKeyID)
-			cfg.CloudPaaSTargets[i].SecretAccessKey = expandBracedEnv(cfg.CloudPaaSTargets[i].SecretAccessKey)
-			cfg.CloudPaaSTargets[i].SessionToken = expandBracedEnv(cfg.CloudPaaSTargets[i].SessionToken)
-			cfg.CloudPaaSTargets[i].AccessToken = expandBracedEnv(cfg.CloudPaaSTargets[i].AccessToken)
-		}
+		expandConfigEnvs(cfg)
 	}
 
 	// Environment variable overrides (convenient for Docker / Kubernetes Downward API)
@@ -170,7 +141,7 @@ func LoadConfig(path string) (*Config, error) {
 	if v := os.Getenv("KARON_CLIENT_KEY"); v != "" {
 		cfg.TLS.ClientKey = v
 	}
-	if strings.EqualFold(os.Getenv("KARON_TLS_INSECURE"), "true") || os.Getenv("KARON_TLS_INSECURE") == "1" {
+	if envBool("KARON_TLS_INSECURE") {
 		cfg.TLS.InsecureSkipVerify = true
 	}
 	if v := os.Getenv("KARON_INTERVAL"); v != "" {
@@ -199,7 +170,7 @@ func LoadConfig(path string) (*Config, error) {
 	if v := strings.TrimSpace(os.Getenv("KARON_SPOOL_DIR")); v != "" {
 		cfg.SpoolDir = v
 	}
-	if strings.EqualFold(os.Getenv("KARON_NET_CONNTRACK"), "true") || os.Getenv("KARON_NET_CONNTRACK") == "1" {
+	if envBool("KARON_NET_CONNTRACK") {
 		cfg.Scan.NetConntrack = true
 	}
 	if v := strings.TrimSpace(os.Getenv("KARON_ZOSMF_URL")); v != "" {
@@ -213,12 +184,12 @@ func LoadConfig(path string) (*Config, error) {
 			Username:           os.Getenv("KARON_ZOSMF_USER"),
 			Password:           os.Getenv("KARON_ZOSMF_PASSWORD"),
 			Token:              os.Getenv("KARON_ZOSMF_TOKEN"),
-			InsecureSkipVerify: strings.EqualFold(os.Getenv("KARON_ZOSMF_INSECURE"), "true") || os.Getenv("KARON_ZOSMF_INSECURE") == "1",
+			InsecureSkipVerify: envBool("KARON_ZOSMF_INSECURE"),
 			App:                zosApp,
 		}
 		cfg.ZOSMFTargets = append(cfg.ZOSMFTargets, target)
 	}
-	if strings.EqualFold(os.Getenv("KARON_ZOSMF_ONLY"), "true") || os.Getenv("KARON_ZOSMF_ONLY") == "1" {
+	if envBool("KARON_ZOSMF_ONLY") {
 		cfg.ZOSMFOnly = true
 	}
 	if v := strings.TrimSpace(os.Getenv("KARON_VCENTER_URL")); v != "" {
@@ -231,11 +202,11 @@ func LoadConfig(path string) (*Config, error) {
 			URL:                v,
 			Username:           os.Getenv("KARON_VCENTER_USER"),
 			Password:           os.Getenv("KARON_VCENTER_PASSWORD"),
-			InsecureSkipVerify: strings.EqualFold(os.Getenv("KARON_VCENTER_INSECURE"), "true") || os.Getenv("KARON_VCENTER_INSECURE") == "1",
+			InsecureSkipVerify: envBool("KARON_VCENTER_INSECURE"),
 			App:                vcApp,
 		})
 	}
-	if strings.EqualFold(os.Getenv("KARON_VCENTER_ONLY"), "true") || os.Getenv("KARON_VCENTER_ONLY") == "1" {
+	if envBool("KARON_VCENTER_ONLY") {
 		cfg.VCenterOnly = true
 	}
 	if v := strings.TrimSpace(os.Getenv("KARON_AWS_LAMBDA_REGIONS")); v != "" {
@@ -251,7 +222,7 @@ func LoadConfig(path string) (*Config, error) {
 			})
 		}
 	}
-	if strings.EqualFold(os.Getenv("KARON_AWS_LAMBDA_ONLY"), "true") || os.Getenv("KARON_AWS_LAMBDA_ONLY") == "1" {
+	if envBool("KARON_AWS_LAMBDA_ONLY") {
 		cfg.AWSLambdaOnly = true
 	}
 	if proj := strings.TrimSpace(os.Getenv("KARON_GCP_PROJECT")); proj != "" {
@@ -272,7 +243,7 @@ func LoadConfig(path string) (*Config, error) {
 			})
 		}
 	}
-	if strings.EqualFold(os.Getenv("KARON_GCP_ONLY"), "true") || os.Getenv("KARON_GCP_ONLY") == "1" {
+	if envBool("KARON_GCP_ONLY") {
 		cfg.GCPOnly = true
 	}
 	if sub := strings.TrimSpace(os.Getenv("KARON_AZURE_SUBSCRIPTION_ID")); sub != "" {
@@ -282,7 +253,7 @@ func LoadConfig(path string) (*Config, error) {
 			App:            cfg.App,
 		})
 	}
-	if strings.EqualFold(os.Getenv("KARON_AZURE_ONLY"), "true") || os.Getenv("KARON_AZURE_ONLY") == "1" {
+	if envBool("KARON_AZURE_ONLY") {
 		cfg.AzureOnly = true
 	}
 	if v := strings.TrimSpace(os.Getenv("KARON_AWS_PAAS_REGIONS")); v != "" {
@@ -299,7 +270,7 @@ func LoadConfig(path string) (*Config, error) {
 	if sub := strings.TrimSpace(os.Getenv("KARON_AZURE_PAAS_SUBSCRIPTION_ID")); sub != "" {
 		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "azure", SubscriptionID: sub, AccessToken: os.Getenv("AZURE_ACCESS_TOKEN"), App: cfg.App})
 	}
-	if strings.EqualFold(os.Getenv("KARON_CLOUD_PAAS_ONLY"), "true") || os.Getenv("KARON_CLOUD_PAAS_ONLY") == "1" {
+	if envBool("KARON_CLOUD_PAAS_ONLY") {
 		cfg.CloudPaaSOnly = true
 	}
 
@@ -315,6 +286,44 @@ func LoadConfig(path string) (*Config, error) {
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
 
 	return cfg, nil
+}
+
+func envBool(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	return strings.EqualFold(v, "true") || v == "1"
+}
+
+func expandConfigEnvs(cfg *Config) {
+	cfg.APIKey = expandBracedEnv(cfg.APIKey)
+	cfg.ServerURL = expandBracedEnv(cfg.ServerURL)
+	for i := range cfg.ZOSMFTargets {
+		cfg.ZOSMFTargets[i].URL = expandBracedEnv(cfg.ZOSMFTargets[i].URL)
+		cfg.ZOSMFTargets[i].Username = expandBracedEnv(cfg.ZOSMFTargets[i].Username)
+		cfg.ZOSMFTargets[i].Password = expandBracedEnv(cfg.ZOSMFTargets[i].Password)
+		cfg.ZOSMFTargets[i].Token = expandBracedEnv(cfg.ZOSMFTargets[i].Token)
+	}
+	for i := range cfg.VCenterTargets {
+		cfg.VCenterTargets[i].URL = expandBracedEnv(cfg.VCenterTargets[i].URL)
+		cfg.VCenterTargets[i].Username = expandBracedEnv(cfg.VCenterTargets[i].Username)
+		cfg.VCenterTargets[i].Password = expandBracedEnv(cfg.VCenterTargets[i].Password)
+	}
+	for i := range cfg.AWSLambdaTargets {
+		cfg.AWSLambdaTargets[i].AccessKeyID = expandBracedEnv(cfg.AWSLambdaTargets[i].AccessKeyID)
+		cfg.AWSLambdaTargets[i].SecretAccessKey = expandBracedEnv(cfg.AWSLambdaTargets[i].SecretAccessKey)
+		cfg.AWSLambdaTargets[i].SessionToken = expandBracedEnv(cfg.AWSLambdaTargets[i].SessionToken)
+	}
+	for i := range cfg.GCPServerlessTargets {
+		cfg.GCPServerlessTargets[i].AccessToken = expandBracedEnv(cfg.GCPServerlessTargets[i].AccessToken)
+	}
+	for i := range cfg.AzureFunctionsTargets {
+		cfg.AzureFunctionsTargets[i].AccessToken = expandBracedEnv(cfg.AzureFunctionsTargets[i].AccessToken)
+	}
+	for i := range cfg.CloudPaaSTargets {
+		cfg.CloudPaaSTargets[i].AccessKeyID = expandBracedEnv(cfg.CloudPaaSTargets[i].AccessKeyID)
+		cfg.CloudPaaSTargets[i].SecretAccessKey = expandBracedEnv(cfg.CloudPaaSTargets[i].SecretAccessKey)
+		cfg.CloudPaaSTargets[i].SessionToken = expandBracedEnv(cfg.CloudPaaSTargets[i].SessionToken)
+		cfg.CloudPaaSTargets[i].AccessToken = expandBracedEnv(cfg.CloudPaaSTargets[i].AccessToken)
+	}
 }
 
 // expandBracedEnv expands ${VAR} references (valid POSIX env names) without disturbing literal $ characters in passwords.

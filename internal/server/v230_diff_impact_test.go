@@ -14,6 +14,7 @@ import (
 )
 
 func TestSBOMDriftDiffAndHTTPHandler(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := OpenStore(filepath.Join(t.TempDir(), "v230_diff.db"))
 	if err != nil {
@@ -99,6 +100,7 @@ func TestSBOMDriftDiffAndHTTPHandler(t *testing.T) {
 }
 
 func TestTopFixesBlastRadiusImpactSimulator(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, err := OpenStore(filepath.Join(t.TempDir(), "v230_impact.db"))
 	if err != nil {

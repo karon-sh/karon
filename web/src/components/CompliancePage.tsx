@@ -1,22 +1,151 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, AlertTriangle, XCircle, Download, FileCheck2, Lock } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Copy,
+  Download,
+  FileCheck2,
+  Lock,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../api';
-import type { ComplianceReport, TLSCertView } from '../types';
-import { CertStatusBadge } from './Badges';
+import type { ComplianceFrameworkInfo, ComplianceReport, TLSCertView } from '../types';
+import { CertStatusBadge, QuantumStatusBadge } from './Badges';
 
-const FRAMEWORKS = [
-  { id: 'dora', label: 'EU DORA' },
-  { id: 'pci-dss', label: 'PCI-DSS 4.0' },
-  { id: 'iso27001', label: 'ISO 27001:2022' },
-  { id: 'nis2', label: 'EU NIS2' },
+const SHORT_LABELS: Record<string, string> = {
+  dora: 'EU DORA',
+  'pci-dss': 'PCI-DSS 4.0',
+  iso27001: 'ISO 27001:2022',
+  nis2: 'EU NIS2',
+  soc2: 'SOC 2 Type II',
+  'fca-pra': 'UK FCA / PRA',
+  'eu-ai-act': 'EU AI Act',
+};
+
+const FALLBACK_FRAMEWORKS: ComplianceFrameworkInfo[] = [
+  {
+    id: 'dora',
+    title: 'EU DORA — Digital Operational Resilience Act (ICT Risk & Legacy Governance)',
+    source: 'builtin',
+    description:
+      'Continuous ICT asset identification, shadow IT mapping, EOL risk governance, CycloneDX SBOMs, CISA KEVs, and TLS hygiene.',
+    control_count: 6,
+  },
+  {
+    id: 'pci-dss',
+    title: 'PCI-DSS v4.0 — Software Inventory, SBOM & Vulnerability Controls',
+    source: 'builtin',
+    description:
+      'System component inventory (Req. 2.4), SBOM tracking (Req. 6.3.2), CISA KEV/Critical CVE SLAs (Req. 6.3.3), EOL (Req. 6.2), and TLS (Req. 4.2.1).',
+    control_count: 6,
+  },
+  {
+    id: 'iso27001',
+    title: 'ISO/IEC 27001:2022 — Asset Inventory & Technical Vulnerability Management',
+    source: 'builtin',
+    description:
+      'Live ICT asset inventory & ownership (A.5.9), SBOM/KEV/EOL vulnerability lifecycle (A.8.8), and cryptographic key hygiene (A.8.24).',
+    control_count: 6,
+  },
+  {
+    id: 'nis2',
+    title: 'EU NIS2 Directive — Supply-Chain Security & Vulnerability Handling',
+    source: 'builtin',
+    description:
+      'ICT risk visibility, supply-chain SBOM tracking, rapid KEV handling, legacy elimination, cyber hygiene, and encryption controls (Art. 21).',
+    control_count: 6,
+  },
+  {
+    id: 'soc2',
+    title: 'SOC 2 Type II — Trust Services Criteria (Security & Availability)',
+    source: 'builtin',
+    description:
+      'CC6.1 logical access & runtime hardening, CC6.6 encryption/TLS & crypto hygiene, CC7.1 vulnerability & KEV management, CC8.1 change/provenance governance, A1.2 EOL & availability.',
+    control_count: 5,
+  },
+  {
+    id: 'fca-pra',
+    title: 'UK FCA / PRA Operational Resilience (PS21/3 & SS1/21)',
+    source: 'builtin',
+    description:
+      'Important Business Service mapping & ownership, third-party supply-chain SBOM transparency, legacy/EOL obsolescence, cyber resilience/KEV exposure, and cryptographic continuity.',
+    control_count: 5,
+  },
+  {
+    id: 'eu-ai-act',
+    title: 'EU AI Act (Regulation (EU) 2024/1689) — AI Inventory, Security & Governance',
+    source: 'builtin',
+    description:
+      'Art. 11/53 AI system & ML-BOM inventory, Art. 15 AI cybersecurity & exposed MCP/inference controls, Shadow AI SDK governance, Tier-1 data-to-AI protection, and unsafe pickle model prevention.',
+    control_count: 5,
+  },
 ];
 
+const FALLBACK_STARTER_YAML = `# Karon Custom Compliance Pack (pass via --compliance-file or KARON_COMPLIANCE_FILE)
+frameworks:
+  - id: internal-security-baseline
+    title: Internal Production Security & AI Governance Baseline
+    description: Custom organizational control pack combining live SBOM, crypto hygiene, and declarative predicates.
+    controls:
+      - id: BASE-01
+        article: Sec. 1.1
+        title: Zero Actively Exploited CISA KEV Vulnerabilities
+        metric_check: kev_zero
+
+      - id: BASE-02
+        article: Sec. 2.1
+        title: Production Java Workloads Must Run Java 17+
+        fail_threshold: 1
+        match:
+          environment: prod
+          runtime: java
+          runtime_version_lt: "17"
+
+      - id: BASE-03
+        article: Sec. 3.1
+        title: Zero Weak Classical Cryptography (RSA < 2048, SHA-1, TLS 1.0/1.1)
+        metric_check: weak_crypto_zero
+`;
+
+function frameworkButtonLabel(fw: ComplianceFrameworkInfo): string {
+  return SHORT_LABELS[fw.id] || fw.title || fw.id;
+}
+
 export function CompliancePage() {
+  const [frameworks, setFrameworks] = useState<ComplianceFrameworkInfo[]>(FALLBACK_FRAMEWORKS);
+  const [starterYaml, setStarterYaml] = useState<string>(FALLBACK_STARTER_YAML);
   const [framework, setFramework] = useState('dora');
   const [report, setReport] = useState<ComplianceReport | null>(null);
   const [certs, setCerts] = useState<TLSCertView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [yamlDrawerOpen, setYamlDrawerOpen] = useState(false);
+  const [copiedYaml, setCopiedYaml] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listComplianceFrameworks()
+      .then((res) => {
+        if (cancelled) return;
+        if (Array.isArray(res?.frameworks) && res.frameworks.length > 0) {
+          setFrameworks(res.frameworks);
+        }
+        if (res?.starter_yaml && res.starter_yaml.trim()) {
+          setStarterYaml(res.starter_yaml);
+        }
+      })
+      .catch(() => {
+        // Gracefully retain built-in fallback list on older servers or offline mocks
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,55 +181,122 @@ export function CompliancePage() {
     URL.revokeObjectURL(url);
   };
 
+  const copyYaml = () => {
+    navigator.clipboard?.writeText(starterYaml);
+    setCopiedYaml(true);
+    setTimeout(() => setCopiedYaml(false), 1800);
+  };
+
+  const activeFwMeta = frameworks.find((f) => f.id === framework);
+  const activeSource = report?.source || activeFwMeta?.source || 'builtin';
+  const isCustomSource = activeSource === 'custom';
+
   return (
     <div className="space-y-6">
       {/* Framework Switcher + Export */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          {FRAMEWORKS.map((fw) => (
-            <button
-              key={fw.id}
-              onClick={() => setFramework(fw.id)}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                framework === fw.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              {fw.label}
-            </button>
-          ))}
+          {frameworks.map((fw) => {
+            const label = frameworkButtonLabel(fw);
+            const isCustom = fw.source === 'custom';
+            return (
+              <button
+                key={fw.id}
+                aria-label={label}
+                onClick={() => setFramework(fw.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  framework === fw.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <span>{label}</span>
+                <span
+                  aria-hidden="true"
+                  className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                    isCustom
+                      ? framework === fw.id
+                        ? 'bg-fuchsia-400/25 text-fuchsia-100'
+                        : 'border border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200'
+                      : framework === fw.id
+                      ? 'bg-white/15 text-indigo-100'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {isCustom ? 'Custom YAML' : 'Built-in'}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        {report && (
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setYamlDrawerOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-950/25 px-3 py-1.5 text-xs font-medium text-fuchsia-200 transition hover:bg-fuchsia-950/45"
+          >
+            <Code2 className="h-3.5 w-3.5" />
+            <span>Custom Compliance YAML Template</span>
+            {yamlDrawerOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+
+          {report && (
+            <>
+              <button
+                onClick={() =>
+                  downloadFile(
+                    `karon-audit-${report.framework}.md`,
+                    report.markdown_report,
+                    'text/markdown;charset=utf-8'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" /> Audit Brief (.md)
+              </button>
+              <button
+                onClick={() =>
+                  downloadFile(
+                    `karon-audit-${report.framework}.json`,
+                    JSON.stringify(report, null, 2),
+                    'application/json;charset=utf-8'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-600/30"
+              >
+                <FileCheck2 className="h-3.5 w-3.5" /> Signed Evidence (.json)
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Collapsible Custom Compliance YAML Template Drawer */}
+      {yamlDrawerOpen && (
+        <div className="rounded-xl border border-fuchsia-500/35 bg-slate-900/80 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Custom Compliance Pack YAML Template</h3>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Load your own organizational control frameworks by passing{' '}
+                <code className="text-fuchsia-200">--compliance-file /etc/karon/compliance.yaml</code> or{' '}
+                <code className="text-fuchsia-200">KARON_COMPLIANCE_FILE</code> to{' '}
+                <code className="text-slate-200">karon-server</code>.
+              </p>
+            </div>
             <button
-              onClick={() =>
-                downloadFile(
-                  `karon-audit-${report.framework}.md`,
-                  report.markdown_report,
-                  'text/markdown;charset=utf-8'
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
+              onClick={copyYaml}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
             >
-              <Download className="h-3.5 w-3.5" /> Audit Brief (.md)
-            </button>
-            <button
-              onClick={() =>
-                downloadFile(
-                  `karon-audit-${report.framework}.json`,
-                  JSON.stringify(report, null, 2),
-                  'application/json;charset=utf-8'
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-600/30"
-            >
-              <FileCheck2 className="h-3.5 w-3.5" /> Signed Evidence (.json)
+              {copiedYaml ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedYaml ? 'Copied YAML' : 'Copy YAML'}
             </button>
           </div>
-        )}
-      </div>
+          <pre className="mt-3 max-h-80 overflow-auto rounded-lg border border-slate-800 bg-slate-950/90 p-4 font-mono text-[11px] leading-relaxed text-emerald-200">
+            {starterYaml}
+          </pre>
+        </div>
+      )}
 
       {loading && (
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-10 text-center text-sm text-slate-400">
@@ -117,12 +313,29 @@ export function CompliancePage() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-bold text-white">{report.title}</h2>
-                <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-white">{report.title}</h2>
+                  <span
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                      isCustomSource
+                        ? 'border-fuchsia-500/45 bg-fuchsia-500/15 text-fuchsia-200'
+                        : 'border-indigo-500/35 bg-indigo-500/15 text-indigo-200'
+                    }`}
+                  >
+                    {isCustomSource ? 'Custom YAML' : 'Built-in'}
+                  </span>
+                </div>
+                {activeFwMeta?.description && (
+                  <p className="mt-1 text-xs text-slate-300">{activeFwMeta.description}</p>
+                )}
+                <div className="mt-1.5 flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-400">
                   <span>Generated: {report.generated_at}</span>
                   <span>·</span>
                   <span title="Tamper-evident SHA-256 digest over canonical control evidence">
-                    SHA-256: <strong className="text-emerald-300">{report.sha256_digest ? `${report.sha256_digest.slice(0, 16)}…` : '—'}</strong>
+                    SHA-256:{' '}
+                    <strong className="text-emerald-300">
+                      {report.sha256_digest ? `${report.sha256_digest.slice(0, 16)}…` : '—'}
+                    </strong>
                   </span>
                 </div>
               </div>
@@ -227,14 +440,23 @@ export function CompliancePage() {
                       <td className="px-4 py-2.5 text-slate-300">
                         <div>{cert.issuer}</div>
                         <div className={`font-mono text-[10px] ${cert.weak_algo ? 'text-rose-400' : 'text-slate-500'}`}>
+                          {cert.public_key_algo
+                            ? `${cert.public_key_algo}${cert.key_size_bits ? `-${cert.key_size_bits}` : ''} · `
+                            : ''}
                           {cert.signature_algo}
                           {cert.weak_algo ? ' (WEAK)' : ''}
+                          {cert.tls_version ? ` · ${cert.tls_version}` : ''}
                           {cert.is_self_signed ? ' · self-signed' : ''}
                         </div>
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-300">{cert.not_after ? cert.not_after.slice(0, 10) : '—'}</td>
+                      <td className="px-4 py-2.5 font-mono text-slate-300">
+                        {cert.not_after ? cert.not_after.slice(0, 10) : '—'}
+                      </td>
                       <td className="px-4 py-2.5">
-                        <CertStatusBadge status={cert.status} days={cert.days_until_expiry} />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <CertStatusBadge status={cert.status} days={cert.days_until_expiry} />
+                          {cert.quantum_status && <QuantumStatusBadge status={cert.quantum_status} />}
+                        </div>
                       </td>
                     </tr>
                   ))}

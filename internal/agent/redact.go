@@ -34,13 +34,15 @@ var (
 	reShortFlagSecret   = regexp.MustCompile(`((?:^|\s)(?:-[pau]|--user)\s+)("[^"]+"|'[^']+'|[^\s\-]\S*)`)
 	reMySQLAttachedPass = regexp.MustCompile(`(?i)((?:^|\s)(?:mysql|mysqldump|mariadb)\b[^\n]*?\s-p)("[^"]+"|'[^']+'|[^\s"']+)`)
 
-	// 7. Mask raw well-known high-entropy token/key formats even without flag names
-	reRawJWT        = regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b`)
-	reRawAWSKey     = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
-	reRawGitHubTok  = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{16,})\b`)
-	reRawSlackTok   = regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9\-]{10,}\b`)
-	reRawGCPKey     = regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}\b`)
-	reRawPEMKey     = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	// 7. Mask raw well-known high-entropy token/key formats even without flag names.
+	//    Note: omit trailing \b on patterns whose alphabet includes '-' (non-word char in RE2)
+	//    so base64url JWTs, GitLab tokens, Slack tokens, and GCP API keys ending in '-' are never missed.
+	reRawJWT       = regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}`)
+	reRawAWSKey    = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
+	reRawGitHubTok = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{16,})`)
+	reRawSlackTok  = regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9\-]{10,}`)
+	reRawGCPKey    = regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`)
+	reRawPEMKey    = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 )
 
 // RedactCmdline masks passwords, API keys, tokens, JWTs, cloud keys, and URL credentials

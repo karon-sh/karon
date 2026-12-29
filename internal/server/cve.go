@@ -33,6 +33,7 @@ type CVEEnricher struct {
 	notifier         *AlertNotifier
 	grypeAvailable   bool
 	grypeEnabled     bool
+	offlineMode      bool
 	grypeWarming     atomic.Bool
 	mu               sync.Mutex
 	grypeMu          sync.Mutex
@@ -68,6 +69,24 @@ func (e *CVEEnricher) SetGrypeEnabled(enabled bool) {
 	e.mu.Unlock()
 }
 
+// SetOfflineMode enables strict air-gapped mode, disabling all outbound HTTP calls to OSV.dev,
+// CISA KEV, FIRST.org EPSS, and Grype DB online updates. Enrichment runs strictly against imported/cached intel.
+func (e *CVEEnricher) SetOfflineMode(enabled bool) {
+	e.mu.Lock()
+	e.offlineMode = enabled
+	e.mu.Unlock()
+}
+
+// OfflineMode reports whether strict air-gapped offline mode is enabled.
+func (e *CVEEnricher) OfflineMode() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.offlineMode
+}
+
 // SetOSVBaseURL overrides the OSV.dev API endpoint (useful for offline tests or air-gapped mirrors).
 func (e *CVEEnricher) SetOSVBaseURL(baseURL string) {
 	e.mu.Lock()
@@ -88,6 +107,7 @@ func (e *CVEEnricher) SetHTTPClient(c *http.Client) {
 
 type SyncStatus struct {
 	Syncing        bool   `json:"syncing"`
+	OfflineMode    bool   `json:"offline_mode,omitempty"`
 	GrypeAvailable bool   `json:"grype_available"`
 	OSVEnabled     bool   `json:"osv_enabled"`
 	LastSyncAt     string `json:"last_sync_at,omitempty"`
@@ -99,8 +119,9 @@ func (e *CVEEnricher) Status() SyncStatus {
 	defer e.mu.Unlock()
 	st := SyncStatus{
 		Syncing:        e.syncing,
+		OfflineMode:    e.offlineMode,
 		GrypeAvailable: e.grypeAvailable && e.grypeEnabled,
-		OSVEnabled:     true,
+		OSVEnabled:     !e.offlineMode,
 		LastMatchCount: e.lastSyncCount,
 	}
 	if !e.lastSyncAt.IsZero() {
@@ -113,7 +134,7 @@ func (e *CVEEnricher) Status() SyncStatus {
 // so subsequent SBOM scans execute cleanly in milliseconds without blocking OSV.dev enrichment.
 func (e *CVEEnricher) WarmupGrypeDB(ctx context.Context) {
 	e.mu.Lock()
-	enabled := e.grypeAvailable && e.grypeEnabled
+	enabled := e.grypeAvailable && e.grypeEnabled && !e.offlineMode
 	e.mu.Unlock()
 	if !enabled {
 		return
@@ -195,6 +216,7 @@ func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, ove
 	e.resyncPending = false
 	useGrype := e.grypeAvailable && e.grypeEnabled
 	runGrype := useGrype && !e.grypeWarming.Load()
+	offline := e.offlineMode
 	prevDigest := e.lastSyncedDigest
 	prevSyncAt := e.lastSyncAt
 	notifier := e.notifier
@@ -245,29 +267,39 @@ func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, ove
 	}
 	ranFullSync = true
 
-	// 0. Refresh CISA Known Exploited Vulnerabilities (KEV) catalog (12h cached, gracefully offline-safe)
+	// 0. Refresh CISA Known Exploited Vulnerabilities (KEV) catalog (12h cached; zero outbound HTTP in offline mode)
 	if kev := e.store.KEV(); kev != nil {
-		kevCtx, kevCancel := context.WithTimeout(ctx, 15*time.Second)
-		if _, err := kev.Refresh(kevCtx, e.httpClient); err == nil {
+		if offline {
 			_ = e.store.RefreshKEVFlags(ctx)
+		} else {
+			kevCtx, kevCancel := context.WithTimeout(ctx, 15*time.Second)
+			if _, err := kev.Refresh(kevCtx, e.httpClient); err == nil {
+				_ = e.store.RefreshKEVFlags(ctx)
+			}
+			kevCancel()
 		}
-		kevCancel()
 	}
 
 	totalMatched := 0
 	var warnings []string
 
-	// 1. OSV.dev Batch API first (fast, ~1-2s, never blocked by Grype DB hydration)
-	osvCtx, osvCancel := context.WithTimeout(ctx, 2*time.Minute)
-	osvMatched, osvErr := e.syncWithOSV(osvCtx, comps)
-	osvCancel()
-	totalMatched += osvMatched
-	if osvErr != nil {
-		log.Printf("[cve-enricher] OSV.dev sync warning: %v", osvErr)
-		warnings = append(warnings, osvErr.Error())
+	// 1. OSV.dev Batch API (skipped strictly in air-gapped --offline mode; rely on imported intel bundle + cached DB)
+	if offline {
+		if cached, cerr := e.store.CountMatchedCachedVulns(ctx, comps); cerr == nil {
+			totalMatched += cached
+		}
+	} else {
+		osvCtx, osvCancel := context.WithTimeout(ctx, 2*time.Minute)
+		osvMatched, osvErr := e.syncWithOSV(osvCtx, comps)
+		osvCancel()
+		totalMatched += osvMatched
+		if osvErr != nil {
+			log.Printf("[cve-enricher] OSV.dev sync warning: %v", osvErr)
+			warnings = append(warnings, osvErr.Error())
+		}
 	}
 
-	// 2. Anchore Grype (serialized via grypeMu; skipped while cold DB warmup is downloading so OSV.dev/KEV/EPSS publish immediately)
+	// 2. Anchore Grype (serialized via grypeMu; local offline DB still works cleanly in air-gapped mode)
 	if runGrype {
 		bom := buildConsolidatedBOM(comps)
 		gCount, gErr := e.EnrichSBOMWithGrype(ctx, bom)
@@ -278,14 +310,26 @@ func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, ove
 		}
 	}
 
-	// 2b. Refresh FIRST.org EPSS 30-day exploitation probability scores (best-effort, offline-safe)
+	// 2b. Refresh FIRST.org EPSS 30-day exploitation probability scores (offline mode applies imported/local baselines only)
 	if epss := e.store.EPSS(); epss != nil {
 		if cveIDs, err := e.store.ListAllCVEIDs(ctx); err == nil && len(cveIDs) > 0 {
-			epssCtx, epssCancel := context.WithTimeout(ctx, 15*time.Second)
-			if scores, err := epss.FetchBatch(epssCtx, e.httpClient, cveIDs); err == nil && len(scores) > 0 {
-				_ = e.store.UpdateEPSSScores(ctx, scores)
+			if offline {
+				localScores := make(map[string]EPSSScore)
+				for _, cid := range cveIDs {
+					if base, ok := epss.Baseline(cid); ok {
+						localScores[cid] = base
+					}
+				}
+				if len(localScores) > 0 {
+					_ = e.store.UpdateEPSSScores(ctx, localScores)
+				}
+			} else {
+				epssCtx, epssCancel := context.WithTimeout(ctx, 15*time.Second)
+				if scores, err := epss.FetchBatch(epssCtx, e.httpClient, cveIDs); err == nil && len(scores) > 0 {
+					_ = e.store.UpdateEPSSScores(ctx, scores)
+				}
+				epssCancel()
 			}
-			epssCancel()
 		}
 	}
 
@@ -334,7 +378,7 @@ func computeComponentSyncDigest(comps []DistinctQueryComponent, runGrype bool) s
 func buildConsolidatedBOM(comps []DistinctQueryComponent) model.CycloneDXBOM {
 	bom := model.CycloneDXBOM{
 		BOMFormat:   "CycloneDX",
-		SpecVersion: "1.5",
+		SpecVersion: "1.6",
 		Version:     1,
 	}
 	for _, c := range comps {

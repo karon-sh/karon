@@ -12,6 +12,7 @@ import (
 )
 
 func TestTeamsJiraAndPagerDutyConnectors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "karon.db"))
 	if err != nil {

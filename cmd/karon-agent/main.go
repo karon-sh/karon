@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/rand"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
@@ -20,202 +23,351 @@ import (
 	"github.com/karon-sh/karon/internal/version"
 )
 
-func main() {
-	// Production safety: keep karon-agent single-core so it never contends with host workloads.
-	runtime.GOMAXPROCS(1)
-	agentVersion := version.Normalized()
+const defaultEnrollDir = "/var/lib/karon/pki"
 
-	var (
-		showVersion   = flag.Bool("version", false, "Print karon-agent version and exit")
-		configPath    = flag.String("config", "", "Path to YAML agent configuration file")
-		serverURL     = flag.String("server", "", "Override karon-server URL (e.g. http://localhost:8080)")
-		appName       = flag.String("app", "", "Override application name")
-		envName       = flag.String("env", "", "Override environment (prod, staging, dev)")
-		teamName      = flag.String("team", "", "Override owning team")
-		interval      = flag.Duration("interval", 0, "Override scan interval (e.g. 60s, 5m)")
-		zosmfURL        = flag.String("zosmf-url", "", "Optional IBM z/OSMF or Zowe REST API URL for agentless mainframe discovery")
-		zosmfUser       = flag.String("zosmf-user", os.Getenv("KARON_ZOSMF_USER"), "Read-only IBM z/OSMF username")
-		zosmfPassword   = flag.String("zosmf-password", os.Getenv("KARON_ZOSMF_PASSWORD"), "Read-only IBM z/OSMF password")
-		zosmfOnly       = flag.Bool("zosmf-only", false, "Only poll configured z/OSMF targets (skip local host crawl)")
-		zosmfInsecure   = flag.Bool("zosmf-insecure", false, "Skip TLS verification for self-signed internal z/OSMF certificates")
-		vcenterURL      = flag.String("vcenter-url", "", "Optional VMware vCenter REST API URL for agentless ESXi/vCenter discovery")
-		vcenterUser     = flag.String("vcenter-user", os.Getenv("KARON_VCENTER_USER"), "Read-only VMware vCenter username")
-		vcenterPassword = flag.String("vcenter-password", os.Getenv("KARON_VCENTER_PASSWORD"), "Read-only VMware vCenter password")
-		vcenterOnly     = flag.Bool("vcenter-only", false, "Only poll configured vCenter targets (skip local host crawl)")
-		vcenterInsecure = flag.Bool("vcenter-insecure", false, "Skip TLS verification for internal vCenter certificates")
-		awsRegion       = flag.String("aws-region", "", "Optional AWS region to poll AWS Lambda functions agentlessly (e.g. eu-west-2)")
-		awsLambdaOnly   = flag.Bool("aws-lambda-only", false, "Only poll configured AWS Lambda targets (skip local host crawl)")
-		gcpProject      = flag.String("gcp-project", "", "Optional GCP project ID to poll Cloud Functions & Cloud Run agentlessly")
-		gcpRegion       = flag.String("gcp-region", "-", "GCP region for serverless discovery (default '-' for all locations)")
-		gcpOnly         = flag.Bool("gcp-only", false, "Only poll configured GCP serverless targets (skip local host crawl)")
-		azureSub        = flag.String("azure-subscription", "", "Optional Azure Subscription ID to poll Azure Functions & App Service agentlessly")
-		azureOnly       = flag.Bool("azure-only", false, "Only poll configured Azure Functions targets (skip local host crawl)")
-		awsPaasRegion   = flag.String("aws-paas", "", "Optional AWS region to poll managed RDS/Aurora, MSK Kafka, ElastiCache, and EKS versions agentlessly")
-		gcpPaasProject  = flag.String("gcp-paas", "", "Optional GCP project ID to poll Cloud SQL, Memorystore, and GKE versions agentlessly")
-		azurePaasSub    = flag.String("azure-paas", "", "Optional Azure Subscription ID to poll Managed PostgreSQL, Redis Cache, and AKS versions agentlessly")
-		cloudPaasOnly   = flag.Bool("cloud-paas-only", false, "Only poll configured managed cloud PaaS targets (skip local host crawl)")
-		scanImage       = flag.String("scan-image", os.Getenv("KARON_SCAN_IMAGE"), "Pre-deploy CI mode: scan a container image or dir:<path> and evaluate against Karon Runtime Policies")
-		policyFailOn    = flag.String("policy-fail-on", "high", "Severity threshold for --scan-image CI gate (critical, high, medium, low)")
-		netConntrack    = flag.Bool("net-conntrack", false, "Opt-in read-only Linux conntrack (/proc/net/nf_conntrack) capture for short-lived outbound TCP flows")
-		enrollToken     = flag.String("enroll-token", os.Getenv("KARON_ENROLL_TOKEN"), "Optional short-lived bootstrap token for 1-click host-scoped mTLS certificate enrollment")
-		enrollDir       = flag.String("enroll-dir", os.Getenv("KARON_ENROLL_DIR"), "Directory to persist enrolled mTLS client cert/key & CA for zero-restart rotation")
-		once            = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
-		dryRun          = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
-	)
-	flag.Parse()
-	if *showVersion {
-		fmt.Printf("karon-agent v%s\n", agentVersion)
+type cliOptions struct {
+	ShowVersion     bool
+	ConfigPath      string
+	ServerURL       string
+	AppName         string
+	EnvName         string
+	TeamName        string
+	Interval        time.Duration
+	ZOSMFURL        string
+	ZOSMFUser       string
+	ZOSMFPassword   string
+	ZOSMFOnly       bool
+	ZOSMFInsecure   bool
+	VCenterURL      string
+	VCenterUser     string
+	VCenterPassword string
+	VCenterOnly     bool
+	VCenterInsecure bool
+	AWSRegion       string
+	AWSLambdaOnly   bool
+	GCPProject      string
+	GCPRegion       string
+	GCPOnly         bool
+	AzureSub        string
+	AzureOnly       bool
+	AWSPaaSRegion   string
+	GCPPaaSProject  string
+	AzurePaaSSub    string
+	CloudPaaSOnly   bool
+	ScanImage       string
+	PolicyFailOn    string
+	NetConntrack    bool
+	EnrollToken     string
+	EnrollDir       string
+	Once            bool
+	DryRun          bool
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+// configureRuntime pins karon-agent to a single OS thread/core so it never contends with host workloads.
+func configureRuntime() int {
+	runtime.GOMAXPROCS(1)
+	return runtime.GOMAXPROCS(0)
+}
+
+func parseCLIFlags(args []string, getenv func(string) string, stderr io.Writer) (*cliOptions, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	fs := flag.NewFlagSet("karon-agent", flag.ContinueOnError)
+	if stderr != nil {
+		fs.SetOutput(stderr)
+	}
+	opts := &cliOptions{}
+	fs.BoolVar(&opts.ShowVersion, "version", false, "Print karon-agent version and exit")
+	fs.StringVar(&opts.ConfigPath, "config", "", "Path to YAML agent configuration file")
+	fs.StringVar(&opts.ServerURL, "server", "", "Override karon-server URL (e.g. http://localhost:8080)")
+	fs.StringVar(&opts.AppName, "app", "", "Override application name")
+	fs.StringVar(&opts.EnvName, "env", "", "Override environment (prod, staging, dev)")
+	fs.StringVar(&opts.TeamName, "team", "", "Override owning team")
+	fs.DurationVar(&opts.Interval, "interval", 0, "Override scan interval (e.g. 60s, 5m)")
+	fs.StringVar(&opts.ZOSMFURL, "zosmf-url", "", "Optional IBM z/OSMF or Zowe REST API URL for agentless mainframe discovery")
+	fs.StringVar(&opts.ZOSMFUser, "zosmf-user", getenv("KARON_ZOSMF_USER"), "Read-only IBM z/OSMF username")
+	fs.StringVar(&opts.ZOSMFPassword, "zosmf-password", getenv("KARON_ZOSMF_PASSWORD"), "Read-only IBM z/OSMF password")
+	fs.BoolVar(&opts.ZOSMFOnly, "zosmf-only", false, "Only poll configured z/OSMF targets (skip local host crawl)")
+	fs.BoolVar(&opts.ZOSMFInsecure, "zosmf-insecure", false, "Skip TLS verification for self-signed internal z/OSMF certificates")
+	fs.StringVar(&opts.VCenterURL, "vcenter-url", "", "Optional VMware vCenter REST API URL for agentless ESXi/vCenter discovery")
+	fs.StringVar(&opts.VCenterUser, "vcenter-user", getenv("KARON_VCENTER_USER"), "Read-only VMware vCenter username")
+	fs.StringVar(&opts.VCenterPassword, "vcenter-password", getenv("KARON_VCENTER_PASSWORD"), "Read-only VMware vCenter password")
+	fs.BoolVar(&opts.VCenterOnly, "vcenter-only", false, "Only poll configured vCenter targets (skip local host crawl)")
+	fs.BoolVar(&opts.VCenterInsecure, "vcenter-insecure", false, "Skip TLS verification for internal vCenter certificates")
+	fs.StringVar(&opts.AWSRegion, "aws-region", "", "Optional AWS region to poll AWS Lambda functions agentlessly (e.g. eu-west-2)")
+	fs.BoolVar(&opts.AWSLambdaOnly, "aws-lambda-only", false, "Only poll configured AWS Lambda targets (skip local host crawl)")
+	fs.StringVar(&opts.GCPProject, "gcp-project", "", "Optional GCP project ID to poll Cloud Functions & Cloud Run agentlessly")
+	fs.StringVar(&opts.GCPRegion, "gcp-region", "-", "GCP region for serverless discovery (default '-' for all locations)")
+	fs.BoolVar(&opts.GCPOnly, "gcp-only", false, "Only poll configured GCP serverless targets (skip local host crawl)")
+	fs.StringVar(&opts.AzureSub, "azure-subscription", "", "Optional Azure Subscription ID to poll Azure Functions & App Service agentlessly")
+	fs.BoolVar(&opts.AzureOnly, "azure-only", false, "Only poll configured Azure Functions targets (skip local host crawl)")
+	fs.StringVar(&opts.AWSPaaSRegion, "aws-paas", "", "Optional AWS region to poll managed RDS/Aurora, MSK Kafka, ElastiCache, and EKS versions agentlessly")
+	fs.StringVar(&opts.GCPPaaSProject, "gcp-paas", "", "Optional GCP project ID to poll Cloud SQL, Memorystore, and GKE versions agentlessly")
+	fs.StringVar(&opts.AzurePaaSSub, "azure-paas", "", "Optional Azure Subscription ID to poll Managed PostgreSQL, Redis Cache, and AKS versions agentlessly")
+	fs.BoolVar(&opts.CloudPaaSOnly, "cloud-paas-only", false, "Only poll configured managed cloud PaaS targets (skip local host crawl)")
+	fs.StringVar(&opts.ScanImage, "scan-image", getenv("KARON_SCAN_IMAGE"), "Pre-deploy CI mode: scan a container image or dir:<path> and evaluate against Karon Runtime Policies")
+	fs.StringVar(&opts.PolicyFailOn, "policy-fail-on", "high", "Severity threshold for --scan-image CI gate (critical, high, medium, low)")
+	fs.BoolVar(&opts.NetConntrack, "net-conntrack", false, "Opt-in read-only Linux conntrack (/proc/net/nf_conntrack) capture for short-lived outbound TCP flows")
+	fs.StringVar(&opts.EnrollToken, "enroll-token", getenv("KARON_ENROLL_TOKEN"), "Optional short-lived bootstrap token for 1-click host-scoped mTLS certificate enrollment")
+	fs.StringVar(&opts.EnrollDir, "enroll-dir", getenv("KARON_ENROLL_DIR"), "Directory to persist enrolled mTLS client cert/key & CA for zero-restart rotation")
+	fs.BoolVar(&opts.Once, "once", false, "Run a single discovery & submission cycle and exit")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
+
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	return opts, nil
+}
+
+// propagateTargetAppMeta applies explicit CLI --app/--env/--team overrides to all configured remote targets.
+func propagateTargetAppMeta(cfg *agent.Config, appName, envName, teamName string) {
+	if appName == "" && envName == "" && teamName == "" {
 		return
 	}
+	applyMeta := func(m *model.AppMeta) {
+		if appName != "" {
+			m.Name = appName
+		}
+		if envName != "" {
+			m.Environment = envName
+		}
+		if teamName != "" {
+			m.Team = teamName
+		}
+	}
+	for i := range cfg.ZOSMFTargets {
+		applyMeta(&cfg.ZOSMFTargets[i].App)
+	}
+	for i := range cfg.VCenterTargets {
+		applyMeta(&cfg.VCenterTargets[i].App)
+	}
+	for i := range cfg.AWSLambdaTargets {
+		applyMeta(&cfg.AWSLambdaTargets[i].App)
+	}
+	for i := range cfg.GCPServerlessTargets {
+		applyMeta(&cfg.GCPServerlessTargets[i].App)
+	}
+	for i := range cfg.AzureFunctionsTargets {
+		applyMeta(&cfg.AzureFunctionsTargets[i].App)
+	}
+	for i := range cfg.CloudPaaSTargets {
+		applyMeta(&cfg.CloudPaaSTargets[i].App)
+	}
+}
 
-	cfg, err := agent.LoadConfig(*configPath)
-	if err != nil {
-		log.Fatalf("karon-agent: %v", err)
+// applyCLIOverrides merges explicit CLI flag values on top of YAML/env-loaded agent config.
+func applyCLIOverrides(cfg *agent.Config, opts *cliOptions) {
+	if opts.ServerURL != "" {
+		cfg.ServerURL = strings.TrimRight(strings.TrimSpace(opts.ServerURL), "/")
 	}
-	if *serverURL != "" {
-		cfg.ServerURL = strings.TrimRight(strings.TrimSpace(*serverURL), "/")
+	if opts.AppName != "" {
+		cfg.App.Name = opts.AppName
 	}
-	if *appName != "" {
-		cfg.App.Name = *appName
+	if opts.EnvName != "" {
+		cfg.App.Environment = opts.EnvName
 	}
-	if *envName != "" {
-		cfg.App.Environment = *envName
+	if opts.TeamName != "" {
+		cfg.App.Team = opts.TeamName
 	}
-	if *teamName != "" {
-		cfg.App.Team = *teamName
+	propagateTargetAppMeta(cfg, opts.AppName, opts.EnvName, opts.TeamName)
+
+	if opts.Interval > 0 {
+		cfg.Interval = opts.Interval
 	}
-	// Propagate explicit CLI --app/--env/--team overrides to env-loaded remote targets too
-	if *appName != "" || *envName != "" || *teamName != "" {
-		applyMeta := func(m *model.AppMeta) {
-			if *appName != "" {
-				m.Name = *appName
-			}
-			if *envName != "" {
-				m.Environment = *envName
-			}
-			if *teamName != "" {
-				m.Team = *teamName
-			}
-		}
-		for i := range cfg.ZOSMFTargets {
-			applyMeta(&cfg.ZOSMFTargets[i].App)
-		}
-		for i := range cfg.VCenterTargets {
-			applyMeta(&cfg.VCenterTargets[i].App)
-		}
-		for i := range cfg.AWSLambdaTargets {
-			applyMeta(&cfg.AWSLambdaTargets[i].App)
-		}
-		for i := range cfg.GCPServerlessTargets {
-			applyMeta(&cfg.GCPServerlessTargets[i].App)
-		}
-		for i := range cfg.AzureFunctionsTargets {
-			applyMeta(&cfg.AzureFunctionsTargets[i].App)
-		}
-		for i := range cfg.CloudPaaSTargets {
-			applyMeta(&cfg.CloudPaaSTargets[i].App)
-		}
-	}
-	if *interval > 0 {
-		cfg.Interval = *interval
-	}
-	if *zosmfURL != "" {
+	if opts.ZOSMFURL != "" {
 		cfg.ZOSMFTargets = append(cfg.ZOSMFTargets, agent.ZOSMFTarget{
 			Name:               cfg.App.Name,
-			URL:                *zosmfURL,
-			Username:           *zosmfUser,
-			Password:           *zosmfPassword,
-			InsecureSkipVerify: *zosmfInsecure,
+			URL:                opts.ZOSMFURL,
+			Username:           opts.ZOSMFUser,
+			Password:           opts.ZOSMFPassword,
+			InsecureSkipVerify: opts.ZOSMFInsecure,
 			App:                cfg.App,
 		})
 	}
-	if *zosmfOnly {
+	if opts.ZOSMFOnly {
 		cfg.ZOSMFOnly = true
 	}
-	if *vcenterURL != "" {
+	if opts.VCenterURL != "" {
 		cfg.VCenterTargets = append(cfg.VCenterTargets, agent.VCenterTarget{
 			Name:               cfg.App.Name,
-			URL:                *vcenterURL,
-			Username:           *vcenterUser,
-			Password:           *vcenterPassword,
-			InsecureSkipVerify: *vcenterInsecure,
+			URL:                opts.VCenterURL,
+			Username:           opts.VCenterUser,
+			Password:           opts.VCenterPassword,
+			InsecureSkipVerify: opts.VCenterInsecure,
 			App:                cfg.App,
 		})
 	}
-	if *vcenterOnly {
+	if opts.VCenterOnly {
 		cfg.VCenterOnly = true
 	}
-	if *awsRegion != "" {
+	if opts.AWSRegion != "" {
 		cfg.AWSLambdaTargets = append(cfg.AWSLambdaTargets, agent.AWSLambdaTarget{
-			Region: *awsRegion,
+			Region: opts.AWSRegion,
 			App:    cfg.App,
 		})
 	}
-	if *awsLambdaOnly {
+	if opts.AWSLambdaOnly {
 		cfg.AWSLambdaOnly = true
 	}
-	if *gcpProject != "" {
+	if opts.GCPProject != "" {
 		cfg.GCPServerlessTargets = append(cfg.GCPServerlessTargets, agent.GCPServerlessTarget{
-			Project: *gcpProject,
-			Region:  *gcpRegion,
+			Project: opts.GCPProject,
+			Region:  opts.GCPRegion,
 			App:     cfg.App,
 		})
 	}
-	if *gcpOnly {
+	if opts.GCPOnly {
 		cfg.GCPOnly = true
 	}
-	if *azureSub != "" {
+	if opts.AzureSub != "" {
 		cfg.AzureFunctionsTargets = append(cfg.AzureFunctionsTargets, agent.AzureFunctionsTarget{
-			SubscriptionID: *azureSub,
+			SubscriptionID: opts.AzureSub,
 			App:            cfg.App,
 		})
 	}
-	if *azureOnly {
+	if opts.AzureOnly {
 		cfg.AzureOnly = true
 	}
-	if *awsPaasRegion != "" {
-		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "aws", Region: *awsPaasRegion, App: cfg.App})
+	if opts.AWSPaaSRegion != "" {
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "aws", Region: opts.AWSPaaSRegion, App: cfg.App})
 	}
-	if *gcpPaasProject != "" {
-		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "gcp", Project: *gcpPaasProject, Region: *gcpRegion, App: cfg.App})
+	if opts.GCPPaaSProject != "" {
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "gcp", Project: opts.GCPPaaSProject, Region: opts.GCPRegion, App: cfg.App})
 	}
-	if *azurePaasSub != "" {
-		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "azure", SubscriptionID: *azurePaasSub, App: cfg.App})
+	if opts.AzurePaaSSub != "" {
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "azure", SubscriptionID: opts.AzurePaaSSub, App: cfg.App})
 	}
-	if *cloudPaasOnly {
+	if opts.CloudPaaSOnly {
 		cfg.CloudPaaSOnly = true
 	}
-	if *netConntrack {
+	if opts.NetConntrack {
 		cfg.Scan.NetConntrack = true
 	}
+}
+
+func resolveEnrollDir(enrollDir string) string {
+	dir := strings.TrimSpace(enrollDir)
+	if dir == "" {
+		return defaultEnrollDir
+	}
+	return dir
+}
+
+// applyEnrollResult wires enrolled mTLS paths into cfg and applies server-assigned app metadata
+// only when explicit CLI overrides were not provided.
+func applyEnrollResult(cfg *agent.Config, res *agent.EnrollResult, opts *cliOptions) {
+	cfg.TLS.ClientCert = res.ClientCertPath
+	cfg.TLS.ClientKey = res.ClientKeyPath
+	if res.CACertPath != "" {
+		cfg.TLS.CACert = res.CACertPath
+	}
+	if res.AppName != "" && opts.AppName == "" {
+		cfg.App.Name = res.AppName
+	}
+	if res.Environment != "" && opts.EnvName == "" {
+		cfg.App.Environment = res.Environment
+	}
+	if res.Team != "" && opts.TeamName == "" {
+		cfg.App.Team = res.Team
+	}
+}
+
+func shouldCrawlLocalHost(cfg *agent.Config) bool {
+	return !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly && !cfg.CloudPaaSOnly
+}
+
+type snapshotSubmitter interface {
+	Submit(ctx context.Context, snap *model.Snapshot) error
+}
+
+func submitOrPrintSnapshot(ctx context.Context, client snapshotSubmitter, serverURL string, dryRun bool, stdout io.Writer, snap *model.Snapshot) error {
+	if dryRun {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(snap); err != nil {
+			log.Printf("[karon-agent] encode error: %v", err)
+			return err
+		}
+		return nil
+	}
+	if err := client.Submit(ctx, snap); err != nil {
+		log.Printf("[karon-agent] submit failed (%s): %v", snap.AgentID, err)
+		return err
+	}
+	log.Printf("[karon-agent] submitted snapshot (%s) to %s successfully", snap.AgentID, serverURL)
+	return nil
+}
+
+func runDaemonLoop(ctx context.Context, interval time.Duration, once, dryRun bool, stderr io.Writer, runScan func()) {
+	runScan()
+	if once || dryRun {
+		return
+	}
+
+	if stderr != nil {
+		fmt.Fprintf(stderr, "[karon-agent] daemon running; scanning every ~%s (±15%% jitter, GOMAXPROCS=1)\n", interval)
+	}
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	timer := time.NewTimer(jitterDuration(interval, rng))
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.Printf("[karon-agent] shutting down cleanly")
+			return
+		case <-timer.C:
+			runScan()
+			timer.Reset(jitterDuration(interval, rng))
+		}
+	}
+}
+
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	return runWithHTTPClient(args, getenv, stdout, stderr, nil)
+}
+
+func runWithHTTPClient(args []string, getenv func(string) string, stdout, stderr io.Writer, enrollHTTPClient *http.Client) int {
+	// Production safety: keep karon-agent single-core so it never contends with host workloads.
+	configureRuntime()
+	agentVersion := version.Normalized()
+
+	opts, err := parseCLIFlags(args, getenv, stderr)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if opts.ShowVersion {
+		fmt.Fprintf(stdout, "karon-agent v%s\n", agentVersion)
+		return 0
+	}
+
+	cfg, err := agent.LoadConfig(opts.ConfigPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "karon-agent: %v\n", err)
+		return 1
+	}
+	applyCLIOverrides(cfg, opts)
 
 	// Optional 1-click bootstrap enrollment: mints host-scoped mTLS client cert & persists under --enroll-dir.
-	if strings.TrimSpace(*enrollToken) != "" {
-		dir := strings.TrimSpace(*enrollDir)
-		if dir == "" {
-			dir = "/var/lib/karon/pki"
-		}
+	if strings.TrimSpace(opts.EnrollToken) != "" {
+		dir := resolveEnrollDir(opts.EnrollDir)
 		hostname, _ := os.Hostname()
 		eCtx, eCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		res, err := agent.EnrollAgent(eCtx, cfg.ServerURL, *enrollToken, hostname, dir, nil)
+		res, err := agent.EnrollAgent(eCtx, cfg.ServerURL, opts.EnrollToken, hostname, dir, enrollHTTPClient)
 		eCancel()
 		if err != nil {
-			log.Fatalf("karon-agent --enroll-token: %v", err)
+			fmt.Fprintf(stderr, "karon-agent --enroll-token: %v\n", err)
+			return 1
 		}
-		cfg.TLS.ClientCert = res.ClientCertPath
-		cfg.TLS.ClientKey = res.ClientKeyPath
-		if res.CACertPath != "" {
-			cfg.TLS.CACert = res.CACertPath
-		}
-		if res.AppName != "" && *appName == "" {
-			cfg.App.Name = res.AppName
-		}
-		if res.Environment != "" && *envName == "" {
-			cfg.App.Environment = res.Environment
-		}
-		if res.Team != "" && *teamName == "" {
-			cfg.App.Team = res.Team
-		}
+		applyEnrollResult(cfg, res, opts)
 		log.Printf("[karon-agent] enrolled mTLS identity cn=%s expires=%s dir=%s", res.CommonName, res.NotAfter.Format(time.RFC3339), dir)
 	}
 
@@ -223,52 +375,43 @@ func main() {
 	sbomCollector := agent.NewSBOMCollector(cfg)
 	client, err := agent.NewClientWithTLS(cfg.ServerURL, cfg.APIKey, cfg.TLS)
 	if err != nil {
-		log.Fatalf("karon-agent: tls setup error: %v", err)
+		fmt.Fprintf(stderr, "karon-agent: tls setup error: %v\n", err)
+		return 1
 	}
 	if cfg.SpoolDir != "" {
 		client.SetSpoolDir(cfg.SpoolDir)
 	}
 
 	// Pre-Deploy CI Image Policy Gate mode (--scan-image)
-	if *scanImage != "" {
+	if opts.ScanImage != "" {
 		ciCtx, ciStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer ciStop()
-		snap, err := agent.ScanContainerImage(ciCtx, *scanImage, cfg, agentVersion)
+		snap, err := agent.ScanContainerImage(ciCtx, opts.ScanImage, cfg, agentVersion)
 		if err != nil {
-			log.Fatalf("karon-agent --scan-image: %v", err)
+			fmt.Fprintf(stderr, "karon-agent --scan-image: %v\n", err)
+			return 1
 		}
-		if *dryRun || cfg.ServerURL == "" {
-			enc := json.NewEncoder(os.Stdout)
+		if opts.DryRun || cfg.ServerURL == "" {
+			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
 			_ = enc.Encode(snap)
-			return
+			return 0
 		}
-		passed, reportBytes, err := client.EvaluateSnapshotPolicy(ciCtx, snap, *policyFailOn)
+		passed, reportBytes, err := client.EvaluateSnapshotPolicy(ciCtx, snap, opts.PolicyFailOn)
 		if err != nil {
-			log.Fatalf("karon-agent policy gate error: %v", err)
+			fmt.Fprintf(stderr, "karon-agent policy gate error: %v\n", err)
+			return 1
 		}
-		_, _ = os.Stdout.Write(reportBytes)
+		_, _ = stdout.Write(reportBytes)
 		if !passed {
-			os.Exit(2)
+			return 2
 		}
-		return
+		return 0
 	}
 
 	runDaemon := func(ctx context.Context) {
 		submitOrPrint := func(snap *model.Snapshot) {
-			if *dryRun {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(snap); err != nil {
-					log.Printf("[karon-agent] encode error: %v", err)
-				}
-				return
-			}
-			if err := client.Submit(ctx, snap); err != nil {
-				log.Printf("[karon-agent] submit failed (%s): %v", snap.AgentID, err)
-			} else {
-				log.Printf("[karon-agent] submitted snapshot (%s) to %s successfully", snap.AgentID, cfg.ServerURL)
-			}
+			_ = submitOrPrintSnapshot(ctx, client, cfg.ServerURL, opts.DryRun, stdout, snap)
 		}
 
 		scanCount := 0
@@ -278,7 +421,7 @@ func main() {
 				crawler.ResetCaches()
 			}
 			// Zero-restart automated mTLS certificate rotation check before expiry
-			if dir := strings.TrimSpace(*enrollDir); dir != "" && scanCount%10 == 1 {
+			if dir := strings.TrimSpace(opts.EnrollDir); dir != "" && scanCount%10 == 1 {
 				if rotated, rerr := agent.RotateAgentCertIfNeeded(ctx, client, dir, 14*24*time.Hour); rerr != nil {
 					log.Printf("[karon-agent] mTLS auto-rotation warning: %v", rerr)
 				} else if rotated {
@@ -286,7 +429,7 @@ func main() {
 				}
 			}
 
-			if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly && !cfg.CloudPaaSOnly {
+			if shouldCrawlLocalHost(cfg) {
 				log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
 
 				hostInfo := agent.CollectHostInfo()
@@ -294,9 +437,10 @@ func main() {
 				if err != nil {
 					log.Printf("[karon-agent] process crawl error: %v", err)
 				}
-				sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
 				tlsCerts := agent.CollectTLSCerts(procs, cfg.Scan.ScanTLSCerts)
-				findings := agent.AuditProcessPosture(hostInfo, procs)
+				sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
+				agent.AppendCBOMComponents(&sbom, tlsCerts)
+				findings := agent.AuditHostPosture(hostInfo, procs, tlsCerts)
 
 				snap := &model.Snapshot{
 					SchemaVersion:    "1.0",
@@ -339,7 +483,8 @@ func main() {
 					log.Printf("[karon-agent] vCenter poll error (%s): %v", target.URL, err)
 					continue
 				}
-				log.Printf("[karon-agent] discovered vCenter + %d ESXi hosts from %s", len(snaps)-1, target.URL)
+				esxiCount := max(len(snaps)-1, 0)
+				log.Printf("[karon-agent] discovered vCenter + %d ESXi hosts from %s", esxiCount, target.URL)
 				for _, snap := range snaps {
 					submitOrPrint(snap)
 				}
@@ -412,36 +557,18 @@ func main() {
 			debug.FreeOSMemory()
 		}
 
-		runScan()
-		if *once || *dryRun {
-			return
-		}
-
-		fmt.Fprintf(os.Stderr, "[karon-agent] daemon running; scanning every ~%s (±15%% jitter, GOMAXPROCS=1)\n", cfg.Interval)
-		rng := rand.New(rand.NewSource(time.Now().UnixNano()))
-		timer := time.NewTimer(jitterDuration(cfg.Interval, rng))
-		defer timer.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				log.Printf("[karon-agent] shutting down cleanly")
-				return
-			case <-timer.C:
-				runScan()
-				timer.Reset(jitterDuration(cfg.Interval, rng))
-			}
-		}
+		runDaemonLoop(ctx, cfg.Interval, opts.Once, opts.DryRun, stderr, runScan)
 	}
 
 	// Native Windows Service Control Manager (SCM) lifecycle when installed as a Windows Service
-	if !*once && !*dryRun && maybeRunAsWindowsService(runDaemon) {
-		return
+	if !opts.Once && !opts.DryRun && maybeRunAsWindowsService(runDaemon) {
+		return 0
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	runDaemon(ctx)
+	return 0
 }
 
 func jitterDuration(base time.Duration, rng *rand.Rand) time.Duration {
