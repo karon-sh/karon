@@ -1,14 +1,25 @@
-import { Check, Copy, Sparkles } from 'lucide-react';
-import type { RemediationImpactResponse } from '../../../lib';
+import { Check, Copy, GitPullRequest, Sparkles } from 'lucide-react';
+import type { RemediationImpactItem, RemediationImpactResponse } from '../../../lib';
 
 interface Props {
   impact: RemediationImpactResponse;
   copiedCmd: string;
+  canOpenFixPR: boolean;
   onCopyCmd: (pkgName: string, cmd: string) => void;
   onSelectApp: (appId: string) => void;
+  onPreviewFixPR: (fix: RemediationImpactItem) => void;
+  onOpenFixPR: (fix: RemediationImpactItem) => void;
 }
 
-export function ImpactSimulatorBanner({ impact, copiedCmd, onCopyCmd, onSelectApp }: Props) {
+export function ImpactSimulatorBanner({
+  impact,
+  copiedCmd,
+  canOpenFixPR,
+  onCopyCmd,
+  onSelectApp,
+  onPreviewFixPR,
+  onOpenFixPR,
+}: Props) {
   const { summary, top_fixes } = impact;
   return (
     <div className="rounded-xl border border-indigo-500/35 bg-gradient-to-br from-indigo-950/35 via-slate-900/80 to-slate-900/70 p-4">
@@ -91,19 +102,45 @@ export function ImpactSimulatorBanner({ impact, copiedCmd, onCopyCmd, onSelectAp
                 )}
               </div>
             </div>
-            <div className="mt-2.5 flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/90 px-2 py-1.5 font-mono text-[10px] text-slate-300">
-              <span className="truncate">{fix.upgrade_command}</span>
-              <button
-                onClick={() => onCopyCmd(fix.package_name, fix.upgrade_command)}
-                className="shrink-0 text-indigo-300 hover:text-indigo-200"
-                title="Copy upgrade command"
-              >
-                {copiedCmd === fix.package_name ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+            <div className="mt-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/90 px-2 py-1.5 font-mono text-[10px] text-slate-300">
+                <span className="truncate">{fix.upgrade_command}</span>
+                <button
+                  onClick={() => onCopyCmd(fix.package_name, fix.upgrade_command)}
+                  className="shrink-0 text-indigo-300 hover:text-indigo-200"
+                  title="Copy upgrade command"
+                >
+                  {copiedCmd === fix.package_name ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  onClick={() => onPreviewFixPR(fix)}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-600/20 px-2 py-1.5 text-[11px] font-semibold text-indigo-200 transition hover:bg-indigo-600/35"
+                >
+                  <GitPullRequest className="h-3 w-3" /> Preview Fix PR
+                </button>
+                {canOpenFixPR ? (
+                  <button
+                    onClick={() => onOpenFixPR(fix)}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-500"
+                  >
+                    <GitPullRequest className="h-3 w-3" /> Open Fix PR
+                  </button>
                 ) : (
-                  <Copy className="h-3.5 w-3.5" />
+                  <button
+                    disabled
+                    title="Read-only role cannot open live Fix PRs"
+                    className="inline-flex flex-1 cursor-not-allowed items-center justify-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-[11px] font-semibold text-slate-500 opacity-60"
+                  >
+                    <GitPullRequest className="h-3 w-3" /> Open Fix PR
+                  </button>
                 )}
-              </button>
+              </div>
             </div>
           </div>
         ))}

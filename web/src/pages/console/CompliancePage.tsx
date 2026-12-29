@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Code2, Copy, Download, FileCheck2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Code2, Copy, Download, FileCheck2, FileText } from 'lucide-react';
 import { api } from '../../lib';
-import type { ComplianceFrameworkInfo, ComplianceReport, TLSCertView } from '../../lib';
+import type {
+  BotStatusResponse,
+  ComplianceDraftNotesResponse,
+  ComplianceFrameworkInfo,
+  ComplianceReport,
+  TLSCertView,
+} from '../../lib';
 import {
   downloadComplianceFile,
   FALLBACK_FRAMEWORKS,
@@ -10,6 +16,7 @@ import {
 } from './compliance/complianceDefaults';
 import { ComplianceControlsList, ComplianceSummaryCard } from './compliance/ComplianceControlCard';
 import { ComplianceCertsTable } from './compliance/ComplianceCertsTable';
+import { ComplianceDraftNotesPanel } from './compliance/ComplianceDraftNotesPanel';
 
 function badgeStyle(isCustom: boolean, isSelected: boolean): string {
   if (isCustom) {
@@ -30,6 +37,27 @@ export function CompliancePage() {
   const [error, setError] = useState('');
   const [yamlDrawerOpen, setYamlDrawerOpen] = useState(false);
   const [copiedYaml, setCopiedYaml] = useState(false);
+  const [botStatus, setBotStatus] = useState<BotStatusResponse | null>(null);
+  const [draftNotes, setDraftNotes] = useState<ComplianceDraftNotesResponse | null>(null);
+  const [draftNotesLoading, setDraftNotesLoading] = useState(false);
+  const [draftNotesError, setDraftNotesError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getBotStatus()
+      .then((res) => {
+        if (!cancelled && res && typeof res === 'object' && 'pr_bot_enabled' in res) {
+          setBotStatus(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBotStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,6 +80,8 @@ export function CompliancePage() {
     let cancelled = false;
     setLoading(true);
     setError('');
+    setDraftNotes(null);
+    setDraftNotesError('');
     Promise.all([api.getCompliance(framework), api.listCertificates()])
       .then(([rep, certList]) => {
         if (cancelled) return;
@@ -71,6 +101,19 @@ export function CompliancePage() {
       cancelled = true;
     };
   }, [framework]);
+
+  const handleLoadDraftNotes = async () => {
+    setDraftNotesLoading(true);
+    setDraftNotesError('');
+    try {
+      const res = await api.getComplianceDraftNotes(framework, Boolean(botStatus?.llm_enabled));
+      setDraftNotes(res);
+    } catch (e) {
+      setDraftNotesError(String(e));
+    } finally {
+      setDraftNotesLoading(false);
+    }
+  };
 
   const copyYaml = () => {
     navigator.clipboard?.writeText(starterYaml);
@@ -124,6 +167,14 @@ export function CompliancePage() {
 
           {report && (
             <>
+              <button
+                onClick={handleLoadDraftNotes}
+                disabled={draftNotesLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-600/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-600/35 disabled:opacity-50"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {draftNotesLoading ? 'Drafting Gap Notes...' : 'Draft Gap Remediation Notes'}
+              </button>
               <button
                 onClick={() =>
                   downloadComplianceFile(
@@ -191,6 +242,7 @@ export function CompliancePage() {
       {!loading && report && (
         <>
           <ComplianceSummaryCard report={report} activeFwMeta={activeFwMeta} isCustomSource={isCustomSource} />
+          <ComplianceDraftNotesPanel draftNotes={draftNotes} error={draftNotesError} />
           <ComplianceControlsList controls={report.controls || []} />
           <ComplianceCertsTable certs={certs} />
         </>

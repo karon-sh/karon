@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download, GitPullRequest } from 'lucide-react';
 import { api } from '../../../lib';
 import type { AIFixKit } from '../../../lib';
 
@@ -31,11 +31,25 @@ interface Props {
   loading: boolean;
   error: string;
   copiedKey: string;
+  canOpenFixPR: boolean;
   onRetry: () => void;
   onCopy: (key: string, text: string) => void;
+  onPreviewFixPR: () => void;
+  onOpenFixPR: () => void;
 }
 
-export function AppAutoFixTab({ appId, fixKit, loading, error, copiedKey, onRetry, onCopy }: Props) {
+export function AppAutoFixTab({
+  appId,
+  fixKit,
+  loading,
+  error,
+  copiedKey,
+  canOpenFixPR,
+  onRetry,
+  onCopy,
+  onPreviewFixPR,
+  onOpenFixPR,
+}: Props) {
   const [fixMode, setFixMode] = useState<FixMode>('renovate');
   const activeModeMeta = FIX_MODES.find((m) => m.id === fixMode) || FIX_MODES[0];
 
@@ -75,13 +89,37 @@ export function AppAutoFixTab({ appId, fixKit, loading, error, copiedKey, onRetr
                 {buildFixSummarySuffix(fixKit)}
               </p>
             </div>
-            <a
-              href={api.getAppRenovateUrl(appId, true)}
-              download="renovate.json"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-            >
-              <Download className="h-3.5 w-3.5" /> Download renovate.json
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={onPreviewFixPR}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/45 bg-indigo-600/25 px-3 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-600/40"
+              >
+                <GitPullRequest className="h-3.5 w-3.5" /> Preview Fix PR
+              </button>
+              {canOpenFixPR ? (
+                <button
+                  onClick={onOpenFixPR}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                >
+                  <GitPullRequest className="h-3.5 w-3.5" /> Open Fix PR
+                </button>
+              ) : (
+                <button
+                  disabled
+                  title="Read-only role cannot open live Fix PRs"
+                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-500 opacity-60"
+                >
+                  <GitPullRequest className="h-3.5 w-3.5" /> Open Fix PR
+                </button>
+              )}
+              <a
+                href={api.getAppRenovateUrl(appId, true)}
+                download="renovate.json"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                <Download className="h-3.5 w-3.5" /> Download renovate.json
+              </a>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">

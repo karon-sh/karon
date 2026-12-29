@@ -306,21 +306,47 @@ curl -fsS "http://127.0.0.1:18092/api/v1/vulnerabilities?severity=EXPLOITABLE" >
 curl -fsS "http://127.0.0.1:18092/api/v1/apps/warehouse-erp-legacy::prod/remediation" > "$TMP_DIR/g7-rem.json"
 curl -fsS "http://127.0.0.1:18092/api/v1/export/inventory.csv" | head -n 1 | grep -q "CISA KEV CVEs" || fail "CSV header invalid"
 
+# v2.0.0 & v2.1.0 endpoints (Top-3 Fixes, SBOM Drift Diff, CONFIRMED LOADED CVEs, Bot Plane, VEX Drafts, Compliance Draft Notes, Executive Briefing Diff)
+curl -fsS "http://127.0.0.1:18092/api/v1/remediation/impact" > "$TMP_DIR/g7-impact.json"
+curl -fsS "http://127.0.0.1:18092/api/v1/apps/order-fulfilment-api::prod/sbom-diff" > "$TMP_DIR/g7-sbom-diff.json"
+curl -fsS "http://127.0.0.1:18092/api/v1/vulnerabilities?severity=LOADED" > "$TMP_DIR/g7-loaded.json"
+curl -fsS "http://127.0.0.1:18092/api/v1/bots/status" > "$TMP_DIR/g7-bots-status.json"
+curl -fsS "http://127.0.0.1:18092/api/v1/vex/drafts" > "$TMP_DIR/g7-vex-drafts.json"
+curl -fsS "http://127.0.0.1:18092/api/v1/compliance/draft-notes?framework=dora" > "$TMP_DIR/g7-dora-draft-notes.json"
+curl -fsS "http://127.0.0.1:18092/api/v1/briefing/diff?range=30d" > "$TMP_DIR/g7-briefing-diff.json"
+
 node -e '
   const fs = require("fs");
   const dora = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
   const pci = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
   const expl = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
   const rem = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+  const impact = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
+  const sbomDiff = JSON.parse(fs.readFileSync(process.argv[6], "utf8"));
+  const loaded = JSON.parse(fs.readFileSync(process.argv[7], "utf8"));
+  const bots = JSON.parse(fs.readFileSync(process.argv[8], "utf8"));
+  const vexDrafts = JSON.parse(fs.readFileSync(process.argv[9], "utf8"));
+  const draftNotes = JSON.parse(fs.readFileSync(process.argv[10], "utf8"));
+  const briefingDiff = JSON.parse(fs.readFileSync(process.argv[11], "utf8"));
   if (!dora.sha256_digest || dora.controls.length < 4) throw new Error("invalid DORA pack");
   if (!pci.sha256_digest || pci.controls.length < 4) throw new Error("invalid PCI-DSS pack");
   if (!Array.isArray(expl) || expl.length === 0) throw new Error("expected exploitable CVEs");
   if (!rem.markdown_report || rem.risk_score <= 0) throw new Error("invalid remediation brief");
-' "$TMP_DIR/g7-dora.json" "$TMP_DIR/g7-pci.json" "$TMP_DIR/g7-expl.json" "$TMP_DIR/g7-rem.json"
+  if (!impact.summary || !Array.isArray(impact.top_fixes) || impact.top_fixes.length === 0) throw new Error("invalid /api/v1/remediation/impact payload");
+  if (sbomDiff.app_id !== "order-fulfilment-api::prod" || !sbomDiff.has_previous) throw new Error("invalid /api/v1/apps/order-fulfilment-api::prod/sbom-diff payload");
+  if (!Array.isArray(loaded) || loaded.length === 0) throw new Error("expected CONFIRMED LOADED CVEs from /api/v1/vulnerabilities?severity=LOADED");
+  if (typeof bots.slack_bot_enabled !== "boolean" || typeof bots.pr_bot_enabled !== "boolean") throw new Error("invalid /api/v1/bots/status payload");
+  if (!Array.isArray(vexDrafts.drafts)) throw new Error("invalid /api/v1/vex/drafts payload");
+  if (draftNotes.framework !== "dora" || !draftNotes.watermark || !Array.isArray(draftNotes.notes)) throw new Error("invalid /api/v1/compliance/draft-notes payload");
+  if (!briefingDiff.overall_trend || !Array.isArray(briefingDiff.metrics)) throw new Error("invalid /api/v1/briefing/diff payload");
+' "$TMP_DIR/g7-dora.json" "$TMP_DIR/g7-pci.json" "$TMP_DIR/g7-expl.json" "$TMP_DIR/g7-rem.json" \
+  "$TMP_DIR/g7-impact.json" "$TMP_DIR/g7-sbom-diff.json" "$TMP_DIR/g7-loaded.json" \
+  "$TMP_DIR/g7-bots-status.json" "$TMP_DIR/g7-vex-drafts.json" "$TMP_DIR/g7-dora-draft-notes.json" \
+  "$TMP_DIR/g7-briefing-diff.json"
 
 UNAUTH_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18092/api/v1/snapshots)"
 [ "$UNAUTH_CODE" = "401" ] || fail "Expected 401 for unauthenticated ingest, got $UNAUTH_CODE"
-pass "7A/7B. Clean Postgres 16 + karon-server: /metrics, DORA, PCI-DSS, EXPLOITABLE, Remediation, CSV & 401 Bearer guard all verified"
+pass "7A/7B. Clean Postgres 16 + karon-server: /metrics, DORA, PCI-DSS, EXPLOITABLE, LOADED, Impact, SBOM Diff, Bots, VEX Drafts, Compliance Draft Notes, Briefing Diff, CSV & 401 Bearer guard all verified"
 
 # 7C. Clean Google SSO gate verification
 SRV_SSO="karon-gv-server-sso-$$"

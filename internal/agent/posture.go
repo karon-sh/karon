@@ -61,6 +61,9 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 			rule(col, p, userLower, cmdLower)
 		}
 	}
+	for _, f := range AuditDeepHardening(host, procs, DeepHardeningOptions{}) {
+		col.add(f)
+	}
 	return col.findings
 }
 

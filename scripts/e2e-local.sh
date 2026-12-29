@@ -64,17 +64,17 @@ if ! curl -fsS "http://127.0.0.1:${PORT}/api/v1/health" >/dev/null 2>&1; then
 fi
 
 echo "==> [3/5] Starting live test workloads (Node.js, Python 3, Go)..."
-(cd "$ROOT_DIR/testenv/apps/demo-node-api" && PORT=19001 node "$ROOT_DIR/testenv/apps/demo-node-api/server.js" >"$TMP_DIR/node.log" 2>&1) &
+(cd "$ROOT_DIR/testenv/apps/demo-node-api" && PORT=19001 exec node "$ROOT_DIR/testenv/apps/demo-node-api/server.js" >"$TMP_DIR/node.log" 2>&1) &
 PIDS+=($!)
 
 HAS_PYTHON=false
 if command -v python3 >/dev/null 2>&1; then
   HAS_PYTHON=true
-  (cd "$ROOT_DIR/testenv/apps/demo-python-svc" && PORT=19002 python3 "$ROOT_DIR/testenv/apps/demo-python-svc/app.py" >"$TMP_DIR/python.log" 2>&1) &
+  (cd "$ROOT_DIR/testenv/apps/demo-python-svc" && PORT=19002 exec python3 "$ROOT_DIR/testenv/apps/demo-python-svc/app.py" >"$TMP_DIR/python.log" 2>&1) &
   PIDS+=($!)
 fi
 
-(cd "$ROOT_DIR/testenv/apps/demo-go-svc" && PORT=19003 "$TMP_DIR/demo-go-svc" >"$TMP_DIR/go.log" 2>&1) &
+(cd "$ROOT_DIR/testenv/apps/demo-go-svc" && PORT=19003 exec "$TMP_DIR/demo-go-svc" >"$TMP_DIR/go.log" 2>&1) &
 PIDS+=($!)
 
 sleep 1
@@ -189,7 +189,11 @@ assert(backstage.includes("apiVersion: backstage.io/v1alpha1") && backstage.incl
 assert(renovate["$schema"] && Array.isArray(renovate.packageRules), "invalid renovate.json export");
 assert(aiPrompts.claude_code_prompt && aiPrompts.copilot_prompt && aiPrompts.renovate_json, "invalid ai-prompts export");
 assert(orgPreset["$schema"] && Array.isArray(orgPreset.packageRules), "invalid org renovate-preset.json export");
-assert(mcpTools.result && Array.isArray(mcpTools.result.tools) && mcpTools.result.tools.length === 10, "invalid MCP tools/list response");
+assert(mcpTools.result && Array.isArray(mcpTools.result.tools) && mcpTools.result.tools.length === 14, "invalid MCP tools/list response (expected 14 tools, got " + (mcpTools.result && Array.isArray(mcpTools.result.tools) ? mcpTools.result.tools.length : "none") + ")");
+const mcpToolNames = new Set(mcpTools.result.tools.map(t => t.name));
+for (const expectedTool of ["karon_get_top_fixes", "karon_get_loaded_cves", "karon_get_sbom_diff", "karon_get_ai_mlbom"]) {
+  assert(mcpToolNames.has(expectedTool), "missing v2.1.0 MCP tool: " + expectedTool);
+}
 assert(auditJsonl.includes("snapshot.ingested") && auditJsonl.includes("entry_hash"), "invalid SHA-256 SIEM audit JSONL export");
 assert(Array.isArray(topology.nodes) && Array.isArray(topology.attack_paths), "invalid /api/v1/topology response");
 assert(typeof posture.total_findings === "number", "invalid /api/v1/posture response");

@@ -12,8 +12,18 @@ import {
   Terminal,
 } from 'lucide-react';
 import { api } from '../../lib';
-import type { AIFixKit, AppDetailResponse, RemediationBrief, SBOMDiffResponse } from '../../lib';
-import { EnvBadge, VulnCountPills } from '../../components/ui';
+import type {
+  AIFixKit,
+  AppDetailResponse,
+  BotStatusResponse,
+  ComponentView,
+  RemediationBrief,
+  RemediationPRRequest,
+  RemediationPRResponse,
+  SBOMDiffResponse,
+  VulnerabilitySummary,
+} from '../../lib';
+import { EnvBadge, RemediationPRModal, VulnCountPills } from '../../components/ui';
 import { AppProcessesTab } from './app-detail/ProcessesTab';
 import { AppComponentsTab, AppVulnerabilitiesTab } from './app-detail/VulnsAndComponentsTabs';
 import { AppHostsTab, AppSbomDiffTab } from './app-detail/SbomDiffAndHostsTabs';
@@ -23,9 +33,63 @@ import { AppAutoFixTab } from './app-detail/AutoFixTab';
 interface Props {
   appId: string;
   onBack: () => void;
+  canWrite?: boolean;
+  role?: string;
 }
 
 type AppSubTab = 'processes' | 'vulnerabilities' | 'components' | 'sbom-diff' | 'hosts' | 'remediation' | 'autofix';
+
+interface PrimaryPRTarget {
+  package_name: string;
+  current_version: string;
+  target_version: string;
+  cve_id: string;
+  score: number;
+}
+
+function scorePRTarget(v: VulnerabilitySummary, loaded: boolean, fixedVersion?: string): number {
+  let score = 1;
+  if (v.is_kev) score += 100;
+  if (loaded || v.confirmed_loaded) score += 50;
+  if (v.severity === 'CRITICAL') score += 30;
+  else if (v.severity === 'HIGH') score += 20;
+  if (fixedVersion) score += 10;
+  return score;
+}
+
+function selectPrimaryPRTarget(
+  vulnerabilities: VulnerabilitySummary[],
+  components: ComponentView[]
+): PrimaryPRTarget | null {
+  let best: PrimaryPRTarget | null = null;
+  for (const v of vulnerabilities) {
+    for (const t of v.blast_radius || []) {
+      if (!t.package_name) continue;
+      const score = scorePRTarget(v, Boolean(t.loaded_in_memory), t.fixed_version);
+      if (!best || score > best.score) {
+        best = {
+          package_name: t.package_name,
+          current_version: t.installed_version || '',
+          target_version: t.fixed_version || '',
+          cve_id: v.id || '',
+          score,
+        };
+      }
+    }
+  }
+  if (best) return best;
+  const firstComp = components[0];
+  if (firstComp?.name) {
+    return {
+      package_name: firstComp.name,
+      current_version: firstComp.version || '',
+      target_version: '',
+      cve_id: '',
+      score: 0,
+    };
+  }
+  return null;
+}
 
 function useLazyTabFetch<T>(
   enabled: boolean,
@@ -73,16 +137,41 @@ function useLazyTabFetch<T>(
   };
 }
 
-export function AppDetailPage({ appId, onBack }: Props) {
+export function AppDetailPage({ appId, onBack, canWrite = true, role = '' }: Props) {
+  const canOpenFixPR = canWrite && role !== 'security_auditor' && role !== 'viewer';
   const [detail, setDetail] = useState<AppDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [subTab, setSubTab] = useState<AppSubTab>('processes');
   const [copiedKey, setCopiedKey] = useState('');
+  const [botStatus, setBotStatus] = useState<BotStatusResponse | null>(null);
+  const [prModalOpen, setPrModalOpen] = useState(false);
+  const [prLoading, setPrLoading] = useState(false);
+  const [prError, setPrError] = useState('');
+  const [prResult, setPrResult] = useState<RemediationPRResponse | null>(null);
+  const [prLastReq, setPrLastReq] = useState<RemediationPRRequest | null>(null);
 
   const briefState = useLazyTabFetch<RemediationBrief>(subTab === 'remediation', () => api.getAppRemediation(appId), [appId]);
   const fixKitState = useLazyTabFetch<AIFixKit>(subTab === 'autofix', () => api.getAppAIPrompts(appId), [appId]);
   const sbomDiffState = useLazyTabFetch<SBOMDiffResponse>(subTab === 'sbom-diff', () => api.getAppSBOMDiff(appId), [appId]);
+
+  useEffect(() => {
+    if (subTab !== 'autofix') return;
+    let cancelled = false;
+    api
+      .getBotStatus()
+      .then((st) => {
+        if (!cancelled && st && typeof st === 'object' && 'pr_bot_enabled' in st) {
+          setBotStatus(st);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBotStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,6 +206,22 @@ export function AppDetailPage({ appId, onBack }: Props) {
     setTimeout(() => setCopiedKey(''), 1800);
   };
 
+  const runRemediationPR = async (req: RemediationPRRequest) => {
+    setPrLastReq(req);
+    setPrModalOpen(true);
+    setPrLoading(true);
+    setPrError('');
+    setPrResult(null);
+    try {
+      const res = await api.createRemediationPR(req);
+      setPrResult(res);
+    } catch (e) {
+      setPrError(String(e));
+    } finally {
+      setPrLoading(false);
+    }
+  };
+
   if (loading) {
     return <div className="py-12 text-center text-sm text-slate-400">Loading application inventory...</div>;
   }
@@ -139,6 +244,21 @@ export function AppDetailPage({ appId, onBack }: Props) {
   const components = detail.components ?? [];
   const vulnerabilities = detail.vulnerabilities ?? [];
   const tlsCerts = detail.tls_certs ?? [];
+  const primaryPRTarget = selectPrimaryPRTarget(vulnerabilities, components);
+
+  const triggerAppFixPR = (dryRun: boolean) => {
+    const repoUrl = fixKitState.data?.git_repo || processes.find((p) => p.git_repo)?.git_repo || '';
+    runRemediationPR({
+      app_id: app.id,
+      package_name: primaryPRTarget?.package_name || app.name,
+      current_version: primaryPRTarget?.current_version || '',
+      target_version: primaryPRTarget?.target_version || '',
+      cve_id: primaryPRTarget?.cve_id || '',
+      repo_url: repoUrl,
+      dry_run: dryRun,
+      use_llm: Boolean(botStatus?.llm_enabled),
+    });
+  };
 
   const subTabs: { id: AppSubTab; label: string; icon: typeof Terminal }[] = [
     { id: 'processes', label: `Live Processes & Folders (${processes.length})`, icon: Terminal },
@@ -175,8 +295,11 @@ export function AppDetailPage({ appId, onBack }: Props) {
         loading={fixKitState.loading}
         error={fixKitState.error}
         copiedKey={copiedKey}
+        canOpenFixPR={canOpenFixPR}
         onRetry={fixKitState.retry}
         onCopy={copyText}
+        onPreviewFixPR={() => triggerAppFixPR(true)}
+        onOpenFixPR={() => triggerAppFixPR(false)}
       />
     ),
   };
@@ -264,6 +387,19 @@ export function AppDetailPage({ appId, onBack }: Props) {
       </div>
 
       {tabRenderers[subTab]()}
+
+      <RemediationPRModal
+        open={prModalOpen}
+        loading={prLoading}
+        error={prError}
+        result={prResult}
+        botStatus={botStatus}
+        canWrite={canOpenFixPR}
+        onClose={() => setPrModalOpen(false)}
+        onOpenLivePR={
+          prLastReq && canOpenFixPR ? () => runRemediationPR({ ...prLastReq, dry_run: false }) : undefined
+        }
+      />
     </div>
   );
 }

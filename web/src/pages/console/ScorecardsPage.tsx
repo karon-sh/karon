@@ -3,6 +3,7 @@ import { Award, Check, Code2, Copy, Download, GitBranch, TrendingDown, Users } f
 import { api } from '../../lib';
 import type { DailyMetricPoint, ScorecardsResponse } from '../../lib';
 import { GradeBadge } from '../../components/ui';
+import { ExecutiveDiffPanel } from './scorecards/ExecutiveDiffPanel';
 
 function TrendChart({ points }: { points: DailyMetricPoint[] }) {
   if (!points || points.length < 2) {
@@ -183,7 +184,6 @@ export function ScorecardsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Executive KPI Header */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-indigo-500/35 bg-gradient-to-br from-indigo-950/40 to-slate-900/70 p-4">
           <div className="flex items-center justify-between text-xs uppercase tracking-wider text-indigo-300">
@@ -225,7 +225,8 @@ export function ScorecardsPage() {
         </div>
       </div>
 
-      {/* 30-Day Burn-Down Trend */}
+      <ExecutiveDiffPanel />
+
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
         <div className="mb-4 flex items-center gap-2">
           <TrendingDown className="h-4 w-4 text-emerald-400" />
@@ -234,7 +235,6 @@ export function ScorecardsPage() {
         <TrendChart points={data.trends || []} />
       </div>
 
-      {/* Team Scorecards Table */}
       <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">
           <h3 className="text-sm font-semibold text-white">Per-Team Runtime Hygiene Scorecards</h3>
@@ -317,7 +317,6 @@ export function ScorecardsPage() {
         </div>
       </div>
 
-      {/* DX (getdx.com) Ready-to-Enable Catalog Payload Preview */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

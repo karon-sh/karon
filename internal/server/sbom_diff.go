@@ -12,33 +12,37 @@ import (
 
 // SBOMDiffEntry describes a single component addition, removal, or version bump between two sweeps.
 type SBOMDiffEntry struct {
-	Name       string `json:"name"`
-	Ecosystem  string `json:"ecosystem"`
-	Type       string `json:"type"`
-	Version    string `json:"version,omitempty"`
-	OldVersion string `json:"old_version,omitempty"`
-	NewVersion string `json:"new_version,omitempty"`
-	PURL       string `json:"purl,omitempty"`
-	SourceDir  string `json:"source_dir,omitempty"`
+	Name        string `json:"name"`
+	Ecosystem   string `json:"ecosystem"`
+	Type        string `json:"type"`
+	Version     string `json:"version,omitempty"`
+	OldVersion  string `json:"old_version,omitempty"`
+	NewVersion  string `json:"new_version,omitempty"`
+	PURL        string `json:"purl,omitempty"`
+	SourceDir   string `json:"source_dir,omitempty"`
+	License     string `json:"license,omitempty"`
+	LicenseRisk string `json:"license_risk,omitempty"`
 }
 
 // SBOMDiffResponse compares an application's latest two distinct stored SBOM sweeps.
 type SBOMDiffResponse struct {
-	AppID           string          `json:"app_id"`
-	AppName         string          `json:"app_name"`
-	Environment     string          `json:"environment"`
-	HasPrevious     bool            `json:"has_previous"`
-	FromSnapshotID  int64           `json:"from_snapshot_id,omitempty"`
-	FromCollectedAt string          `json:"from_collected_at,omitempty"`
-	ToSnapshotID    int64           `json:"to_snapshot_id,omitempty"`
-	ToCollectedAt   string          `json:"to_collected_at,omitempty"`
-	AddedCount      int             `json:"added_count"`
-	RemovedCount    int             `json:"removed_count"`
-	UpgradedCount   int             `json:"upgraded_count"`
-	UnchangedCount  int             `json:"unchanged_count"`
-	Added           []SBOMDiffEntry `json:"added"`
-	Removed         []SBOMDiffEntry `json:"removed"`
-	Upgraded        []SBOMDiffEntry `json:"upgraded"`
+	AppID               string          `json:"app_id"`
+	AppName             string          `json:"app_name"`
+	Environment         string          `json:"environment"`
+	HasPrevious         bool            `json:"has_previous"`
+	FromSnapshotID      int64           `json:"from_snapshot_id,omitempty"`
+	FromCollectedAt     string          `json:"from_collected_at,omitempty"`
+	ToSnapshotID        int64           `json:"to_snapshot_id,omitempty"`
+	ToCollectedAt       string          `json:"to_collected_at,omitempty"`
+	AddedCount          int             `json:"added_count"`
+	RemovedCount        int             `json:"removed_count"`
+	UpgradedCount       int             `json:"upgraded_count"`
+	UnchangedCount      int             `json:"unchanged_count"`
+	Added               []SBOMDiffEntry `json:"added"`
+	Removed             []SBOMDiffEntry `json:"removed"`
+	Upgraded            []SBOMDiffEntry `json:"upgraded"`
+	NewlyIntroducedCVEs []string        `json:"newly_introduced_cves,omitempty"`
+	HighRiskLicenses    []string        `json:"high_risk_licenses,omitempty"`
 }
 
 type storedSBOMRow struct {
@@ -49,6 +53,12 @@ type storedSBOMRow struct {
 
 // GetAppSBOMDiff compares the latest two distinct SBOM snapshots stored for appID.
 func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResponse, error) {
+	return s.GetAppSBOMDiffRange(ctx, appID, 0, 0)
+}
+
+// GetAppSBOMDiffRange compares two specific snapshot IDs (or the latest two distinct snapshots when 0)
+// stored for appID, and also annotates newly introduced CVEs and high-risk licenses.
+func (s *Store) GetAppSBOMDiffRange(ctx context.Context, appID string, fromSnapshotID, toSnapshotID int64) (*SBOMDiffResponse, error) {
 	tenantID := TenantFromContext(ctx)
 	var appName, env string
 	if err := s.queryRow(ctx, `SELECT name, environment FROM apps WHERE tenant_id = ? AND id = ?`, tenantID, appID).Scan(&appName, &env); err != nil {
@@ -64,27 +74,65 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 		Upgraded:    []SBOMDiffEntry{},
 	}
 
-	snaps := s.loadRecentSBOMRows(ctx, `
-		SELECT id, collected_at, raw_sbom_json
-		FROM snapshots
-		WHERE tenant_id = ? AND app_id = ? AND raw_sbom_json != ''
-		ORDER BY id DESC
-		LIMIT 2
-	`, tenantID, appID)
-
+	var snaps []storedSBOMRow
 	filterByApp := false
-	if len(snaps) < 2 {
-		// Fallback for secondary apps sharing a multi-app host snapshot
-		hostSnaps := s.loadRecentSBOMRows(ctx, `
+
+	if fromSnapshotID > 0 || toSnapshotID > 0 {
+		loadOne := func(snapID int64) (storedSBOMRow, bool) {
+			rows := s.loadRecentSBOMRows(ctx, `
+				SELECT id, collected_at, raw_sbom_json
+				FROM snapshots
+				WHERE tenant_id = ? AND id = ? AND raw_sbom_json != ''
+				  AND (app_id = ? OR host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?))
+				LIMIT 1
+			`, tenantID, snapID, appID, tenantID, appID)
+			if len(rows) == 0 {
+				return storedSBOMRow{}, false
+			}
+			return rows[0], true
+		}
+		var latest, prev storedSBOMRow
+		var hasLatest, hasPrev bool
+		if toSnapshotID > 0 {
+			latest, hasLatest = loadOne(toSnapshotID)
+		}
+		if fromSnapshotID > 0 {
+			prev, hasPrev = loadOne(fromSnapshotID)
+		}
+		if hasLatest && hasPrev {
+			snaps = []storedSBOMRow{latest, prev}
+			filterByApp = true
+		} else if hasLatest {
+			snaps = []storedSBOMRow{latest}
+			filterByApp = true
+		} else if hasPrev {
+			snaps = []storedSBOMRow{prev}
+			filterByApp = true
+		}
+	}
+
+	if len(snaps) == 0 && fromSnapshotID == 0 && toSnapshotID == 0 {
+		snaps = s.loadRecentSBOMRows(ctx, `
 			SELECT id, collected_at, raw_sbom_json
 			FROM snapshots
-			WHERE tenant_id = ? AND host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?) AND raw_sbom_json != ''
+			WHERE tenant_id = ? AND app_id = ? AND raw_sbom_json != ''
 			ORDER BY id DESC
 			LIMIT 2
-		`, tenantID, tenantID, appID)
-		if len(hostSnaps) > len(snaps) {
-			snaps = hostSnaps
-			filterByApp = true
+		`, tenantID, appID)
+
+		if len(snaps) < 2 {
+			// Fallback for secondary apps sharing a multi-app host snapshot
+			hostSnaps := s.loadRecentSBOMRows(ctx, `
+				SELECT id, collected_at, raw_sbom_json
+				FROM snapshots
+				WHERE tenant_id = ? AND host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?) AND raw_sbom_json != ''
+				ORDER BY id DESC
+				LIMIT 2
+			`, tenantID, tenantID, appID)
+			if len(hostSnaps) > len(snaps) {
+				snaps = hostSnaps
+				filterByApp = true
+			}
 		}
 	}
 
@@ -112,29 +160,55 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 	resp.FromCollectedAt = prev.collectedAt
 	prevMap := parseSBOMComponentMap(prev.rawJSON, appName, filterByApp)
 
+	newPURLs := map[string]bool{}
+	oldPURLs := map[string]bool{}
+	highLicSet := map[string]bool{}
+
+	for _, old := range prevMap {
+		if old.PURL != "" {
+			oldPURLs[old.PURL] = true
+		}
+	}
+
 	for key, cur := range latestMap {
 		old, existed := prevMap[key]
 		if !existed {
 			resp.Added = append(resp.Added, SBOMDiffEntry{
-				Name:      cur.Name,
-				Ecosystem: cur.Ecosystem,
-				Type:      cur.Type,
-				Version:   cur.Version,
-				PURL:      cur.PURL,
-				SourceDir: cur.SourceDir,
+				Name:        cur.Name,
+				Ecosystem:   cur.Ecosystem,
+				Type:        cur.Type,
+				Version:     cur.Version,
+				PURL:        cur.PURL,
+				SourceDir:   cur.SourceDir,
+				License:     cur.License,
+				LicenseRisk: cur.LicenseRisk,
 			})
+			if cur.PURL != "" {
+				newPURLs[cur.PURL] = true
+			}
+			if cur.LicenseRisk == "high" && cur.License != "" {
+				highLicSet[cur.Name+" ("+cur.License+")"] = true
+			}
 			continue
 		}
 		if cur.Version != old.Version {
 			resp.Upgraded = append(resp.Upgraded, SBOMDiffEntry{
-				Name:       cur.Name,
-				Ecosystem:  cur.Ecosystem,
-				Type:       cur.Type,
-				OldVersion: old.Version,
-				NewVersion: cur.Version,
-				PURL:       cur.PURL,
-				SourceDir:  cur.SourceDir,
+				Name:        cur.Name,
+				Ecosystem:   cur.Ecosystem,
+				Type:        cur.Type,
+				OldVersion:  old.Version,
+				NewVersion:  cur.Version,
+				PURL:        cur.PURL,
+				SourceDir:   cur.SourceDir,
+				License:     cur.License,
+				LicenseRisk: cur.LicenseRisk,
 			})
+			if cur.PURL != "" {
+				newPURLs[cur.PURL] = true
+			}
+			if cur.LicenseRisk == "high" && cur.License != "" {
+				highLicSet[cur.Name+" ("+cur.License+")"] = true
+			}
 		} else {
 			resp.UnchangedCount++
 		}
@@ -143,14 +217,38 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 	for key, old := range prevMap {
 		if _, exists := latestMap[key]; !exists {
 			resp.Removed = append(resp.Removed, SBOMDiffEntry{
-				Name:      old.Name,
-				Ecosystem: old.Ecosystem,
-				Type:      old.Type,
-				Version:   old.Version,
-				PURL:      old.PURL,
-				SourceDir: old.SourceDir,
+				Name:        old.Name,
+				Ecosystem:   old.Ecosystem,
+				Type:        old.Type,
+				Version:     old.Version,
+				PURL:        old.PURL,
+				SourceDir:   old.SourceDir,
+				License:     old.License,
+				LicenseRisk: old.LicenseRisk,
 			})
 		}
+	}
+
+	// Identify newly introduced CVEs on added/upgraded PURLs that were not present in oldPURLs.
+	if len(newPURLs) > 0 {
+		oldCVEs := s.vulnIDsForPURLSet(ctx, oldPURLs)
+		newCVEs := s.vulnIDsForPURLSet(ctx, newPURLs)
+		var introduced []string
+		for cid := range newCVEs {
+			if !oldCVEs[cid] {
+				introduced = append(introduced, cid)
+			}
+		}
+		sort.Strings(introduced)
+		resp.NewlyIntroducedCVEs = introduced
+	}
+	if len(highLicSet) > 0 {
+		l := make([]string, 0, len(highLicSet))
+		for item := range highLicSet {
+			l = append(l, item)
+		}
+		sort.Strings(l)
+		resp.HighRiskLicenses = l
 	}
 
 	sortDiffEntries := func(items []SBOMDiffEntry) {
@@ -183,6 +281,24 @@ func (s *Store) GetAppSBOMDiff(ctx context.Context, appID string) (*SBOMDiffResp
 	return resp, nil
 }
 
+func (s *Store) vulnIDsForPURLSet(ctx context.Context, purls map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for purl := range purls {
+		rows, err := s.query(ctx, `SELECT vuln_id FROM component_vulnerabilities WHERE purl = ?`, purl)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var vid string
+			if rows.Scan(&vid) == nil && vid != "" {
+				out[vid] = true
+			}
+		}
+		rows.Close()
+	}
+	return out
+}
+
 func (s *Store) loadRecentSBOMRows(ctx context.Context, query string, args ...any) []storedSBOMRow {
 	rows, err := s.query(ctx, query, args...)
 	if err != nil {
@@ -200,12 +316,14 @@ func (s *Store) loadRecentSBOMRows(ctx context.Context, query string, args ...an
 }
 
 type parsedDiffComp struct {
-	Name      string
-	Version   string
-	Ecosystem string
-	Type      string
-	PURL      string
-	SourceDir string
+	Name        string
+	Version     string
+	Ecosystem   string
+	Type        string
+	PURL        string
+	SourceDir   string
+	License     string
+	LicenseRisk string
 }
 
 func parseSBOMComponentMap(rawJSON, appName string, filterByApp bool) map[string]parsedDiffComp {
@@ -228,14 +346,18 @@ func parseSBOMComponentMap(rawJSON, appName string, filterByApp bool) map[string
 		if eco == "" {
 			eco = c.Type
 		}
+		lic := c.PrimaryLicense()
+		licRisk := ClassifyLicenseRisk(lic).Risk
 		key := strings.ToLower(eco) + "|" + strings.ToLower(strings.TrimSpace(c.Group)) + "|" + strings.ToLower(name)
 		out[key] = parsedDiffComp{
-			Name:      name,
-			Version:   c.Version,
-			Ecosystem: eco,
-			Type:      c.Type,
-			PURL:      c.PURL,
-			SourceDir: c.GetProperty("karon:source_dir"),
+			Name:        name,
+			Version:     c.Version,
+			Ecosystem:   eco,
+			Type:        c.Type,
+			PURL:        c.PURL,
+			SourceDir:   c.GetProperty("karon:source_dir"),
+			License:     lic,
+			LicenseRisk: licRisk,
 		}
 	}
 	return out

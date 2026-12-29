@@ -77,6 +77,26 @@ type (
 	SCIMGroupMember         = server.SCIMGroupMember
 	EnclaveRollupBundle     = server.EnclaveRollupBundle
 	EnclaveStatusView       = server.EnclaveStatusView
+	BotLLMConfig                 = server.BotLLMConfig
+	BotLLMClient                 = server.BotLLMClient
+	BotStatusResponse            = server.BotStatusResponse
+	PRBotConfig                  = server.PRBotConfig
+	RemediationPRRequest         = server.RemediationPRRequest
+	RemediationPRResponse        = server.RemediationPRResponse
+	SOCBotConfig                 = server.SOCBotConfig
+	SOCChannelScope              = server.SOCChannelScope
+	StratifiedBlastRadius        = server.StratifiedBlastRadius
+	StratifiedTarget             = server.StratifiedTarget
+	ProactiveKEVAlertResponse    = server.ProactiveKEVAlertResponse
+	VEXDraft                     = server.VEXDraft
+	VEXDraftEvidence             = server.VEXDraftEvidence
+	VEXDraftListResponse         = server.VEXDraftListResponse
+	ComplianceDraftNote          = server.ComplianceDraftNote
+	ComplianceDraftNotesResponse = server.ComplianceDraftNotesResponse
+	ExecutiveDiffResponse        = server.ExecutiveDiffResponse
+	ExecutiveDiffSnapshot        = server.ExecutiveDiffSnapshot
+	ExecutiveDiffDeltas          = server.ExecutiveDiffDeltas
+	ExecutiveDiffMetric          = server.ExecutiveDiffMetric
 )
 
 func OpenStore(dbPathOrDSN string) (*Store, error) {
@@ -173,4 +193,16 @@ func ExportEOLCatalog() []EOLProductExport {
 
 func ImportEOLCatalog(products []EOLProductExport) int {
 	return server.ImportEOLCatalog(products)
+}
+
+func NewBotLLMClient(cfg BotLLMConfig) *BotLLMClient {
+	return server.NewBotLLMClient(cfg)
+}
+
+func ParseAllowedRepos(raw string) []string {
+	return server.ParseAllowedRepos(raw)
+}
+
+func ParseSOCChannelScopes(raw string) map[string]SOCChannelScope {
+	return server.ParseSOCChannelScopes(raw)
 }

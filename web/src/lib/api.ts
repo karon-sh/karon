@@ -4,20 +4,27 @@ import type {
   AgentFleetSummary,
   AppDetailResponse,
   AppSummary,
+  ApproveVEXDraftRequest,
+  ApproveVEXDraftResponse,
   AuditLogResponse,
   AuthStatus,
+  BotStatusResponse,
   CBOMReport,
   CampaignCreateRequest,
   CampaignPRResponse,
   CampaignPatchRequest,
   CampaignsListResponse,
   ChangeEvent,
+  ComplianceDraftNotesResponse,
   ComplianceFrameworksResponse,
   ComplianceReport,
   ComponentView,
   DXSyncResponse,
   EnrollmentTokenResponse,
+  ExecutiveDiffResponse,
   FederationEnclavesResponse,
+  GenerateVEXDraftsRequest,
+  GenerateVEXDraftsResponse,
   GlobalSearchResponse,
   HostSummary,
   IntelBundleImportResponse,
@@ -30,19 +37,26 @@ import type {
   PolicyEvaluationReport,
   PolicySchemaResponse,
   PostureSummaryResponse,
+  ProactiveKEVAlertResponse,
   ProcessView,
+  RejectVEXDraftRequest,
   RemediationBrief,
   RemediationCampaign,
   RemediationImpactResponse,
+  RemediationPRRequest,
+  RemediationPRResponse,
   RuntimeMatrixRow,
   SBOMDiffResponse,
   ScorecardsResponse,
   ServiceNowPreviewResponse,
   ServiceTopologyResponse,
   SlackDigestResponse,
+  SlackTestAlertRequest,
   SyncStatus,
   TeamsCardResponse,
   TLSCertView,
+  VEXDraft,
+  VEXDraftListResponse,
   VEXStatement,
   VerifyCampaignResult,
   VulnerabilitySummary,
@@ -158,6 +172,62 @@ export const api = {
 
   listComplianceFrameworks: () =>
     getJSON<ComplianceFrameworksResponse>('/api/v1/compliance/frameworks'),
+
+  getComplianceDraftNotes: (framework = 'dora', useLLM = false) =>
+    getJSON<ComplianceDraftNotesResponse>(
+      `/api/v1/compliance/draft-notes?framework=${encodeURIComponent(framework)}&use_llm=${useLLM ? '1' : '0'}`
+    ),
+
+  getBotStatus: () => getJSON<BotStatusResponse>('/api/v1/bots/status'),
+
+  createRemediationPR: (req: RemediationPRRequest) =>
+    sendJSON<RemediationPRResponse>('/api/v1/remediation/pr', 'POST', req),
+
+  sendSlackTestAlert: (req: SlackTestAlertRequest) =>
+    sendJSON<ProactiveKEVAlertResponse>('/api/v1/bots/slack/test-alert', 'POST', req),
+
+  listVEXDrafts: (params?: { status?: string; app_id?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.status) sp.set('status', params.status);
+    if (params?.app_id) sp.set('app_id', params.app_id);
+    const qs = sp.toString();
+    return getJSON<VEXDraftListResponse>(`/api/v1/vex/drafts${qs ? '?' + qs : ''}`);
+  },
+
+  generateVEXDrafts: (req?: GenerateVEXDraftsRequest) =>
+    sendJSON<GenerateVEXDraftsResponse>('/api/v1/vex/drafts/generate', 'POST', req || {}),
+
+  approveVEXDraft: (id: number, req?: ApproveVEXDraftRequest) =>
+    sendJSON<ApproveVEXDraftResponse>(`/api/v1/vex/drafts/${encodePathSegment(String(id))}/approve`, 'POST', req || {}),
+
+  rejectVEXDraft: (id: number, req?: RejectVEXDraftRequest) =>
+    sendJSON<VEXDraft>(`/api/v1/vex/drafts/${encodePathSegment(String(id))}/reject`, 'POST', req || {}),
+
+  getExecutiveDiff: (params?: { from?: string; to?: string; range?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.from) sp.set('from', params.from);
+    if (params?.to) sp.set('to', params.to);
+    if (params?.range) sp.set('range', params.range);
+    const qs = sp.toString();
+    return getJSON<ExecutiveDiffResponse>(`/api/v1/briefing/diff${qs ? '?' + qs : ''}`);
+  },
+
+  getExecutiveDiffUrl: (params?: {
+    from?: string;
+    to?: string;
+    range?: string;
+    format?: 'json' | 'csv' | 'html';
+    download?: boolean;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.from) sp.set('from', params.from);
+    if (params?.to) sp.set('to', params.to);
+    if (params?.range) sp.set('range', params.range);
+    if (params?.format) sp.set('format', params.format);
+    if (params?.download) sp.set('download', '1');
+    const qs = sp.toString();
+    return withDemoRoleParam(`/api/v1/briefing/diff${qs ? '?' + qs : ''}`);
+  },
 
   getCBOM: () => getJSON<CBOMReport>('/api/v1/cbom'),
 

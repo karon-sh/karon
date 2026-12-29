@@ -115,9 +115,9 @@ export function EnrollmentAndFederationPanels({
             syncs via <code className="text-slate-300">/scim/v2/Users</code> &amp;{' '}
             <code className="text-slate-300">/scim/v2/Groups</code>.
           </p>
-          {enclaves && enclaves.enclaves.length > 0 ? (
+          {enclaves && (enclaves.enclaves || []).length > 0 ? (
             <div className="space-y-1.5">
-              {enclaves.enclaves.map((e) => (
+              {(enclaves.enclaves || []).map((e) => (
                 <div
                   key={e.enclave_id}
                   className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs"

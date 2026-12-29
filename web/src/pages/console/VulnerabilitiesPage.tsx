@@ -1,8 +1,18 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib';
-import type { RemediationImpactResponse, VEXStatement, VulnerabilitySummary } from '../../lib';
+import type {
+  BotStatusResponse,
+  RemediationImpactItem,
+  RemediationImpactResponse,
+  RemediationPRRequest,
+  RemediationPRResponse,
+  VEXStatement,
+  VulnerabilitySummary,
+} from '../../lib';
+import { RemediationPRModal } from '../../components/ui';
 import { countVulnerabilitySignals, filterVulnerabilities } from '../../utils/inventoryFilters';
 import { ImpactSimulatorBanner } from './vulnerabilities/ImpactSimulatorBanner';
+import { VexDraftsQueuePanel } from './vulnerabilities/VexDraftsQueuePanel';
 import { VEX_JUSTIFICATIONS, VexTriageModal, type VexTarget } from './vulnerabilities/VexTriageModal';
 import { VulnFilterBar } from './vulnerabilities/VulnFilterBar';
 import { VulnerabilityCard } from './vulnerabilities/VulnerabilityCard';
@@ -11,12 +21,25 @@ interface Props {
   vulns: VulnerabilitySummary[];
   onSelectApp: (appId: string) => void;
   canWriteVEX?: boolean;
+  canAdmin?: boolean;
+  role?: string;
   onVEXUpdated?: () => void;
 }
 
 const defaultExpiry = () => new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
 
-export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, onVEXUpdated }: Props) {
+export function VulnerabilitiesPage({
+  vulns,
+  onSelectApp,
+  canWriteVEX = true,
+  canAdmin,
+  role = '',
+  onVEXUpdated,
+}: Props) {
+  const isReadOnlyRole = !canWriteVEX || role === 'security_auditor' || role === 'viewer';
+  const canOpenFixPR = !isReadOnlyRole;
+  const canApproveDrafts = !isReadOnlyRole && ((canAdmin ?? canWriteVEX) || role === 'appsec');
+
   const [search, setSearch] = useState('');
   const [sevFilter, setSevFilter] = useState('ALL');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -31,6 +54,30 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
   const [revokingId, setRevokingId] = useState<number | null>(null);
   const [impact, setImpact] = useState<RemediationImpactResponse | null>(null);
   const [copiedCmd, setCopiedCmd] = useState('');
+
+  const [botStatus, setBotStatus] = useState<BotStatusResponse | null>(null);
+  const [prModalOpen, setPrModalOpen] = useState(false);
+  const [prLoading, setPrLoading] = useState(false);
+  const [prError, setPrError] = useState('');
+  const [prResult, setPrResult] = useState<RemediationPRResponse | null>(null);
+  const [prLastReq, setPrLastReq] = useState<RemediationPRRequest | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getBotStatus()
+      .then((res) => {
+        if (!cancelled && res && typeof res === 'object' && 'pr_bot_enabled' in res) {
+          setBotStatus(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBotStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,6 +108,43 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
       cancelled = true;
     };
   }, [vulns]);
+
+  const runRemediationPR = async (req: RemediationPRRequest) => {
+    setPrLastReq(req);
+    setPrModalOpen(true);
+    setPrLoading(true);
+    setPrError('');
+    setPrResult(null);
+    try {
+      const res = await api.createRemediationPR(req);
+      setPrResult(res);
+    } catch (e) {
+      setPrError(String(e));
+    } finally {
+      setPrLoading(false);
+    }
+  };
+
+  const handleFixPRFromImpact = (fix: RemediationImpactItem, dryRun: boolean) => {
+    const primaryApp = (fix.affected_apps || [])[0];
+    runRemediationPR({
+      app_id: primaryApp?.app_id || '',
+      package_name: fix.package_name,
+      current_version: (fix.current_versions || [])[0] || '',
+      target_version: fix.recommended_version || '',
+      cve_id: (fix.cve_ids || [])[0] || '',
+      dry_run: dryRun,
+      use_llm: Boolean(botStatus?.llm_enabled),
+    });
+  };
+
+  const handleDraftApproved = async () => {
+    const freshVex = await api.listVEX().catch(() => vexStatements);
+    if (Array.isArray(freshVex)) {
+      setVexStatements(freshVex);
+    }
+    onVEXUpdated?.();
+  };
 
   const vexByKey = new Map<string, VEXStatement>();
   for (const st of vexStatements) {
@@ -130,8 +214,11 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
         <ImpactSimulatorBanner
           impact={impact}
           copiedCmd={copiedCmd}
+          canOpenFixPR={canOpenFixPR}
           onCopyCmd={handleCopyCmd}
           onSelectApp={onSelectApp}
+          onPreviewFixPR={(fix) => handleFixPRFromImpact(fix, true)}
+          onOpenFixPR={(fix) => handleFixPRFromImpact(fix, false)}
         />
       )}
 
@@ -143,6 +230,14 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
         loadedCount={loadedCount}
         onSearchChange={setSearch}
         onSevFilterChange={setSevFilter}
+      />
+
+      <VexDraftsQueuePanel
+        refreshTrigger={vulns}
+        isReadOnlyRole={isReadOnlyRole}
+        canApproveDrafts={canApproveDrafts}
+        onSelectApp={onSelectApp}
+        onApproved={handleDraftApproved}
       />
 
       <div className="space-y-2.5">
@@ -188,6 +283,19 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
           onClose={() => setVexTarget(null)}
         />
       )}
+
+      <RemediationPRModal
+        open={prModalOpen}
+        loading={prLoading}
+        error={prError}
+        result={prResult}
+        botStatus={botStatus}
+        canWrite={canOpenFixPR}
+        onClose={() => setPrModalOpen(false)}
+        onOpenLivePR={
+          prLastReq && canOpenFixPR ? () => runRemediationPR({ ...prLastReq, dry_run: false }) : undefined
+        }
+      />
     </div>
   );
 }

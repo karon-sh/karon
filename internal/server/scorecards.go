@@ -40,6 +40,8 @@ type DailyMetricPoint struct {
 	ExpiringCerts    int    `json:"expiring_certs"`
 	HighRiskLicenses int    `json:"high_risk_licenses"`
 	AvgHygieneScore  int    `json:"avg_hygiene_score"`
+	CriticalCVEs     int    `json:"critical_cves"`
+	PostureFindings  int    `json:"posture_findings"`
 }
 
 // DXCatalogEntity models a ready-to-sync DX (getdx.com) service catalog & scorecard payload.
@@ -98,8 +100,8 @@ func (s *Store) RecordDailyMetrics(ctx context.Context) error {
 		INSERT INTO daily_metrics (
 			tenant_id, metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
 			shadow_processes, unique_cves, kev_count, exploitable_cves, expired_certs,
-			expiring_certs, high_risk_licenses, avg_hygiene_score
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			expiring_certs, high_risk_licenses, avg_hygiene_score, critical_cves, posture_findings
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, metric_date) DO UPDATE SET
 			total_apps=excluded.total_apps,
 			total_hosts=excluded.total_hosts,
@@ -113,10 +115,13 @@ func (s *Store) RecordDailyMetrics(ctx context.Context) error {
 			expired_certs=excluded.expired_certs,
 			expiring_certs=excluded.expiring_certs,
 			high_risk_licenses=excluded.high_risk_licenses,
-			avg_hygiene_score=excluded.avg_hygiene_score
+			avg_hygiene_score=excluded.avg_hygiene_score,
+			critical_cves=excluded.critical_cves,
+			posture_findings=excluded.posture_findings
 	`, tenantID, today, ov.TotalApps, ov.TotalHosts, ov.TotalProcesses, ov.EOLProcesses, ov.EOLHosts,
 		ov.ShadowProcesses, ov.UniqueCVEs, ov.KEVCount, ov.ExploitableCVEs,
-		ov.ExpiredCerts, ov.ExpiringCerts, ov.HighRiskLicenses, avgScore)
+		ov.ExpiredCerts, ov.ExpiringCerts, ov.HighRiskLicenses, avgScore,
+		ov.SeverityCounts["CRITICAL"], ov.PostureFindings)
 	return err
 }
 
@@ -141,7 +146,7 @@ func (s *Store) GetScorecards(ctx context.Context) (*ScorecardsResponse, error) 
 	if rows, err := s.query(ctx, `
 		SELECT metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
 		       shadow_processes, unique_cves, kev_count, exploitable_cves, expired_certs,
-		       expiring_certs, high_risk_licenses, avg_hygiene_score
+		       expiring_certs, high_risk_licenses, avg_hygiene_score, critical_cves, posture_findings
 		FROM daily_metrics
 		WHERE tenant_id = ?
 		ORDER BY metric_date DESC
@@ -152,7 +157,7 @@ func (s *Store) GetScorecards(ctx context.Context) (*ScorecardsResponse, error) 
 			if rows.Scan(
 				&p.Date, &p.TotalApps, &p.TotalHosts, &p.TotalProcesses, &p.EOLProcesses, &p.EOLHosts,
 				&p.ShadowProcesses, &p.UniqueCVEs, &p.KEVCount, &p.ExploitableCVEs, &p.ExpiredCerts,
-				&p.ExpiringCerts, &p.HighRiskLicenses, &p.AvgHygieneScore,
+				&p.ExpiringCerts, &p.HighRiskLicenses, &p.AvgHygieneScore, &p.CriticalCVEs, &p.PostureFindings,
 			) == nil {
 				trends = append(trends, p)
 			}

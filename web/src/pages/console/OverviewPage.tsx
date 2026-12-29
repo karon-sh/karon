@@ -1,4 +1,5 @@
 import type { CountItem, OverviewResponse } from '../../lib';
+import { OverviewActionQueue } from './overview/OverviewActionQueue';
 import { OverviewKpiCards } from './overview/OverviewKpiCards';
 import { OverviewRiskBanner } from './overview/OverviewRiskBanner';
 import { OverviewTopAppsTable } from './overview/OverviewTopAppsTable';
@@ -54,6 +55,7 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
   return (
     <div className="space-y-6">
       <OverviewKpiCards data={data} onNavigate={onNavigate} />
+      <OverviewActionQueue data={data} onNavigate={onNavigate} />
       <OverviewRiskBanner data={data} onNavigate={onNavigate} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

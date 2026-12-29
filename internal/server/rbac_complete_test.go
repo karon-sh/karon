@@ -79,6 +79,12 @@ func TestRBACCompleteIsolationAcrossAllEndpointsAndMCP(t *testing.T) {
 		{http.MethodPost, "/api/v1/integrations/dx/sync", ""},
 		{http.MethodPost, "/api/v1/vex", `{"cve_id":"CVE-2021-44228","app_id":"order-fulfilment-api::prod","status":"not_affected"}`},
 		{http.MethodDelete, "/api/v1/vex/1", ""},
+		{http.MethodPost, "/api/v1/remediation/pr", `{"app_id":"order-fulfilment-api::prod","package_name":"log4j-core","target_version":"2.17.1","dry_run":true}`},
+		{http.MethodPost, "/api/v1/bots/slack/test-alert", `{"send":false}`},
+		{http.MethodPost, "/api/v1/vex/drafts", `{"cve_id":"CVE-2021-44228","app_id":"order-fulfilment-api::prod"}`},
+		{http.MethodPost, "/api/v1/vex/drafts/generate", `{}`},
+		{http.MethodPost, "/api/v1/vex/drafts/1/approve", `{}`},
+		{http.MethodPost, "/api/v1/vex/drafts/1/reject", `{}`},
 	} {
 		rec := doReq(tc.method, tc.path, "security_auditor", tc.body)
 		if rec.Code != http.StatusForbidden {
@@ -247,6 +253,9 @@ func TestRBACCompleteIsolationAcrossAllEndpointsAndMCP(t *testing.T) {
 		{http.MethodPost, "/api/v1/integrations/slack/digest"},
 		{http.MethodPost, "/api/v1/integrations/servicenow/sync"},
 		{http.MethodPost, "/api/v1/integrations/dx/sync"},
+		{http.MethodPost, "/api/v1/bots/slack/test-alert"},
+		{http.MethodPost, "/api/v1/vex/drafts/1/approve"},
+		{http.MethodPost, "/api/v1/vex/drafts/1/reject"},
 	} {
 		rec := doReq(tc.method, tc.path, teamRole, "")
 		if rec.Code != http.StatusForbidden {

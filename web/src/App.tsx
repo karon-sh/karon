@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { OverviewPage } from './pages/console/OverviewPage';
 import { CommandPalette, ErrorBoundary, OnboardModal } from './components/ui';
 import {
-  buildConsoleNavItems,
+  buildConsoleNavPillars,
   ConsoleMobileNav,
   ConsoleSidebar,
   ConsoleTopbar,
@@ -42,6 +42,7 @@ const CompliancePage = lazy(() =>
 );
 const CBOMPage = lazy(() => import('./pages/console/CBOMPage').then((m) => ({ default: m.CBOMPage })));
 const AIRadarPage = lazy(() => import('./pages/console/AIRadarPage').then((m) => ({ default: m.AIRadarPage })));
+const CampaignsPage = lazy(() => import('./pages/console/CampaignsPage').then((m) => ({ default: m.CampaignsPage })));
 const ScorecardsPage = lazy(() =>
   import('./pages/console/ScorecardsPage').then((m) => ({ default: m.ScorecardsPage }))
 );
@@ -164,8 +165,20 @@ function renderLazyConsoleTab({
   onSelectApp,
   onCloseApp,
 }: Omit<ConsoleTabProps, 'onNavigateTab'>): ReactNode {
-  const { contentKey, roleRenderKey, apps, runtimes, legacyItems, changes, hosts, vulns, canAdmin, effectiveRole, canWriteVEX, loadAll } =
-    inventory;
+  const {
+    contentKey,
+    roleRenderKey,
+    apps,
+    runtimes,
+    legacyItems,
+    changes,
+    hosts,
+    vulns,
+    canAdmin,
+    effectiveRole,
+    canWriteVEX,
+    loadAll,
+  } = inventory;
 
   const renderers: Partial<Record<Tab, () => ReactNode>> = {
     scorecards: () => <ScorecardsPage key={`scorecards-${contentKey}`} />,
@@ -179,9 +192,24 @@ function renderLazyConsoleTab({
     compliance: () => <CompliancePage key={`compliance-${contentKey}`} />,
     cbom: () => <CBOMPage key={`cbom-${contentKey}`} onSelectApp={onSelectApp} />,
     ai: () => <AIRadarPage key={`ai-${contentKey}`} onSelectApp={onSelectApp} />,
+    campaigns: () => (
+      <CampaignsPage
+        key={`campaigns-${contentKey}`}
+        onSelectApp={onSelectApp}
+        canWrite={canWriteVEX}
+        canAdmin={canAdmin}
+        onCampaignsUpdated={() => loadAll(true)}
+      />
+    ),
     apps: () =>
       selectedAppId ? (
-        <AppDetailPage key={`appdetail-${selectedAppId}-${contentKey}`} appId={selectedAppId} onBack={onCloseApp} />
+        <AppDetailPage
+          key={`appdetail-${selectedAppId}-${contentKey}`}
+          appId={selectedAppId}
+          onBack={onCloseApp}
+          canWrite={canWriteVEX}
+          role={effectiveRole}
+        />
       ) : (
         <AppsPage key={`apps-${roleRenderKey}`} apps={apps} onSelectApp={onSelectApp} />
       ),
@@ -192,6 +220,8 @@ function renderLazyConsoleTab({
         vulns={vulns}
         onSelectApp={onSelectApp}
         canWriteVEX={canWriteVEX}
+        canAdmin={canAdmin}
+        role={effectiveRole}
         onVEXUpdated={() => loadAll(true)}
       />
     ),
@@ -262,7 +292,7 @@ export default function App() {
     return <SsoGateView authStatus={inventory.authStatus} onGoHome={nav.goHome} />;
   }
 
-  const navItems = buildConsoleNavItems({
+  const navPillars = buildConsoleNavPillars({
     overview: inventory.overview,
     appsCount: inventory.apps.length,
     legacyCount: inventory.legacyItems.length,
@@ -270,6 +300,7 @@ export default function App() {
     vulnsCount: inventory.vulns.length,
     hostsCount: inventory.hosts.length,
   });
+  const navItems = navPillars.flatMap((p) => p.items);
 
   const handlePaletteNavigate = (t: string) => {
     if (VALID_TABS.has(t)) nav.navigateTab(t as Tab);
@@ -278,7 +309,7 @@ export default function App() {
   return (
     <div className="flex min-h-screen bg-slate-950 text-slate-100">
       <ConsoleSidebar
-        navItems={navItems}
+        navPillars={navPillars}
         activeTab={nav.tab}
         authStatus={inventory.authStatus}
         demoRole={inventory.demoRole}
@@ -297,6 +328,7 @@ export default function App() {
           syncMsg={inventory.syncMsg}
           syncing={inventory.syncing}
           canAdmin={inventory.canAdmin}
+          offlineMode={Boolean(inventory.syncStatus?.offline_mode)}
           effectiveRole={inventory.effectiveRole}
           allowedTeams={inventory.allowedTeams}
           authStatus={inventory.authStatus}

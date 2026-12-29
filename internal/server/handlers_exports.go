@@ -173,6 +173,37 @@ func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, brief)
 }
 
+func (s *Server) handleBriefingDiff(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	diff, err := s.store.BuildExecutiveDiff(r.Context(), q.Get("from"), q.Get("to"), q.Get("range"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	safeFrom := sanitizeDownloadFilename(firstNonEmpty(diff.FromDate, "start"))
+	safeTo := sanitizeDownloadFilename(firstNonEmpty(diff.ToDate, "end"))
+	switch strings.ToLower(strings.TrimSpace(q.Get("format"))) {
+	case "csv":
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="karon-executive-diff-`+safeFrom+`-to-`+safeTo+`.csv"`)
+		w.WriteHeader(http.StatusOK)
+		if err := WriteExecutiveDiffCSV(w, diff); err != nil {
+			log.Printf("[karon-server] executive diff csv error: %v", err)
+		}
+		return
+	case "html":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if q.Get("download") == "1" {
+			w.Header().Set("Content-Disposition", `attachment; filename="karon-executive-diff-`+safeFrom+`-to-`+safeTo+`.html"`)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(RenderExecutiveDiffHTML(diff)))
+		return
+	default:
+		writeJSON(w, http.StatusOK, diff)
+	}
+}
+
 func (s *Server) handleExportInventoryCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="karon-inventory.csv"`)

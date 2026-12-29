@@ -5,7 +5,11 @@ import { CBOMPage } from '../pages/console/CBOMPage';
 import { AIRadarPage } from '../pages/console/AIRadarPage';
 import { CompliancePage } from '../pages/console/CompliancePage';
 import { PoliciesPage } from '../pages/console/PoliciesPage';
+import { CampaignsPage } from '../pages/console/CampaignsPage';
+import { IntegrationsPage } from '../pages/console/IntegrationsPage';
+import { OverviewPage } from '../pages/console/OverviewPage';
 import { QuantumStatusBadge } from '../components/ui';
+import App from '../App';
 
 function okJson(data: unknown) {
   return new Response(JSON.stringify(data), {
@@ -635,5 +639,428 @@ describe('Upgraded CompliancePage & PoliciesPage (v2.1.0)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Copy YAML/i }));
     expect(screen.getByText('Copied YAML')).toBeInTheDocument();
+  });
+});
+
+describe('v2.1.0 Slices 3 & 4 — CampaignsPage, Air-Gap Intel Bundle, Overview Action Queue & 5-Pillar Sidebar', () => {
+  it('exercises Slices 3 & 4 API client methods cleanly', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => okJson({}));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.getIntelBundleStatus();
+    await api.importIntelBundle(new File(['gzbytes'], 'intel.json.gz', { type: 'application/gzip' }));
+    await api.listCampaigns();
+    await api.createCampaign({ title: 'Log4Shell Fix', target_type: 'cve', target_query: 'CVE-2021-44228' });
+    await api.getCampaign('camp-1');
+    await api.patchCampaign('camp-1', { target_id: 1, state: 'pr_opened' });
+    await api.verifyCampaign('camp-1');
+    await api.openCampaignTargetPR('camp-1', 1, true);
+    await api.deleteCampaign('camp-1');
+
+    const calls = fetchMock.mock.calls.map((c) => [String(c[0]), c[1]?.method || 'GET']);
+    expect(calls).toEqual([
+      ['/api/v1/admin/intel-bundle/status', 'GET'],
+      ['/api/v1/admin/intel-bundle/import', 'POST'],
+      ['/api/v1/campaigns', 'GET'],
+      ['/api/v1/campaigns', 'POST'],
+      ['/api/v1/campaigns/camp-1', 'GET'],
+      ['/api/v1/campaigns/camp-1', 'PATCH'],
+      ['/api/v1/campaigns/camp-1/verify', 'POST'],
+      ['/api/v1/campaigns/camp-1/targets/1/pr?dry_run=1', 'POST'],
+      ['/api/v1/campaigns/camp-1', 'DELETE'],
+    ]);
+
+    expect(api.getIntelBundleExportUrl()).toBe('/api/v1/admin/intel-bundle/export');
+    setDemoRoleHeader('admin');
+    expect(api.getIntelBundleExportUrl()).toBe('/api/v1/admin/intel-bundle/export?demo_role=admin');
+  });
+
+  it('CampaignsPage handles launch, verify, PR preview, inline target update, stale_deploy badge & read-only auditor lock', async () => {
+    const onSelectApp = vi.fn();
+    const onUpdated = vi.fn();
+
+    const baseCampaign = {
+      id: 'camp-1',
+      title: 'Eliminate Log4Shell Across Prod',
+      description: 'Emergency CISA KEV SLA',
+      target_type: 'cve',
+      target_query: 'CVE-2021-44228',
+      fixed_version: '2.17.1',
+      status: 'active',
+      due_date: '2026-12-31',
+      created_by: 'secops@corp',
+      created_at: '2026-12-28T10:00:00Z',
+      updated_at: '2026-12-29T10:00:00Z',
+      total_targets: 2,
+      verified_count: 1,
+      stale_deploy_count: 1,
+      pr_opened_count: 0,
+      progress_percent: 50,
+      targets: [
+        {
+          id: 10,
+          campaign_id: 'camp-1',
+          app_id: 'orders-api::prod',
+          app_name: 'orders-api',
+          environment: 'prod',
+          team: 'commerce',
+          owner: 'alice',
+          git_repo: 'https://github.com/corp/orders-api',
+          current_version: 'log4j-core@2.14.1',
+          target_version: '2.17.1',
+          state: 'stale_deploy',
+          pr_url: 'https://github.com/corp/orders-api/pull/42',
+          pr_number: 42,
+          ticket_key: 'SEC-99',
+          detected_at: '2026-12-28T10:00:00Z',
+          notes: 'Merged in Git, NOT deployed in production — old artifact still running live.',
+        },
+        {
+          id: 11,
+          campaign_id: 'camp-1',
+          app_id: 'billing-api::prod',
+          app_name: 'billing-api',
+          environment: 'prod',
+          team: 'finops',
+          owner: 'bob',
+          current_version: 'log4j-core@2.17.1',
+          target_version: '2.17.1',
+          state: 'verified_eliminated',
+          detected_at: '2026-12-28T10:00:00Z',
+          verified_at: '2026-12-29T09:00:00Z',
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === '/api/v1/campaigns' && (!init || !init.method || init.method === 'GET')) {
+          return okJson([baseCampaign]);
+        }
+        if (url === '/api/v1/campaigns' && init?.method === 'POST') {
+          return okJson({
+            ...baseCampaign,
+            id: 'camp-2',
+            title: 'Upgrade Java 8 Fleet',
+            target_type: 'eol_runtime',
+            target_query: 'java 8',
+            total_targets: 0,
+            verified_count: 0,
+            stale_deploy_count: 0,
+            progress_percent: 0,
+            targets: [],
+          });
+        }
+        if (url === '/api/v1/campaigns/camp-1/verify' && init?.method === 'POST') {
+          return okJson({
+            campaign: baseCampaign,
+            verified_now: 1,
+            stale_deploy_flagged_now: 1,
+            reopened_now: 0,
+            git_prs_checked: 1,
+          });
+        }
+        if (url.includes('/api/v1/campaigns/camp-1/targets/10/pr') && init?.method === 'POST') {
+          return okJson({
+            provider: 'github',
+            mode: 'preview',
+            repo_url: 'https://github.com/corp/orders-api',
+            title: '[Karon] Eliminate Log4Shell Across Prod: remediate CVE-2021-44228 on orders-api',
+            body: '## Karon Closed-Loop Remediation Campaign',
+            branch: 'karon/fix-cve-2021-44228-orders-api',
+            note: 'Zero-credentials preview mode.',
+          });
+        }
+        if (url === '/api/v1/campaigns/camp-1' && init?.method === 'PATCH') {
+          return okJson({
+            ...baseCampaign,
+            targets: [
+              { ...baseCampaign.targets[0], ticket_key: 'SEC-202' },
+              baseCampaign.targets[1],
+            ],
+          });
+        }
+        return okJson({});
+      })
+    );
+
+    const { unmount } = render(
+      <CampaignsPage onSelectApp={onSelectApp} canWrite={true} canAdmin={true} onCampaignsUpdated={onUpdated} />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Eliminate Log4Shell Across Prod')).toBeInTheDocument();
+    });
+    expect(screen.getByText('STALE DEPLOY')).toBeInTheDocument();
+    expect(screen.getByText(/Merged in Git, still running in prod!/i)).toBeInTheDocument();
+    expect(screen.getByText('VERIFIED IN PROD')).toBeInTheDocument();
+
+    // App drill-down
+    fireEvent.click(screen.getByRole('button', { name: 'orders-api' }));
+    expect(onSelectApp).toHaveBeenCalledWith('orders-api::prod');
+
+    // Verify in Prod
+    fireEvent.click(screen.getByRole('button', { name: /Verify in Prod/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Live prod sweep complete: 1 newly verified/i)).toBeInTheDocument();
+    });
+
+    // Open / Preview PR
+    fireEvent.click(screen.getAllByRole('button', { name: /Open \/ Preview PR/i })[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Dry-Run PR Payload Preview/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Copy Body/i }));
+    expect(screen.getByText('Copied')).toBeInTheDocument();
+
+    // Inline target update
+    fireEvent.click(screen.getAllByRole('button', { name: 'Update' })[0]);
+    fireEvent.change(screen.getByLabelText('Ticket key'), { target: { value: 'SEC-202' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Target' }));
+    await waitFor(() => {
+      expect(screen.getByText('SEC-202')).toBeInTheDocument();
+    });
+
+    // Launch new campaign
+    fireEvent.click(screen.getByRole('button', { name: /Launch Campaign/i }));
+    fireEvent.change(screen.getByLabelText(/Campaign Title/i), { target: { value: 'Upgrade Java 8 Fleet' } });
+    fireEvent.change(screen.getByLabelText(/Target Type/i), { target: { value: 'eol_runtime' } });
+    fireEvent.change(screen.getByLabelText(/Target Query/i), { target: { value: 'java 8' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create & Auto-Discover Targets/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Upgrade Java 8 Fleet')).toBeInTheDocument();
+    });
+    expect(onUpdated).toHaveBeenCalled();
+    unmount();
+
+    // Read-only security_auditor mode locks mutations cleanly
+    render(<CampaignsPage canWrite={false} canAdmin={false} />);
+    await waitFor(() => {
+      expect(screen.getByText('Read-Only Auditor')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /Launch Campaign/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Verify in Prod/i })).toBeDisabled();
+    expect(screen.getAllByText('Read-only').length).toBeGreaterThan(0);
+  });
+
+  it('IntegrationsPage renders Air-Gapped Offline Threat Intel card with admin upload/export and read-only lock', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/v1/admin/intel-bundle/status')) {
+          return okJson({
+            offline_mode: true,
+            verify_key_configured: true,
+            signing_key_configured: false,
+            intel_counts: {
+              osv_advisories: 412,
+              kev_entries: 1200,
+              epss_scores: 850,
+              eol_products: 42,
+            },
+            latest_import: {
+              id: 3,
+              imported_at: '2026-12-29T11:30:00Z',
+              created_at: '2026-12-29T11:00:00Z',
+              source_version: '2.1.0',
+              payload_sha256: 'deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567',
+              signature_verified: true,
+              counts: { osv_advisories: 412, kev_entries: 1200, epss_scores: 850, eol_products: 42 },
+              actor: 'secops@corp',
+            },
+            import_history: [],
+          });
+        }
+        if (url.includes('/api/v1/admin/intel-bundle/import') && init?.method === 'POST') {
+          return okJson({
+            id: 4,
+            imported_at: '2026-12-29T12:00:00Z',
+            created_at: '2026-12-29T11:55:00Z',
+            source_version: '2.1.0',
+            payload_sha256: 'cafebabe0123456789abcdef0123456789abcdef',
+            signature_verified: true,
+            counts: { osv_advisories: 500, kev_entries: 1250, epss_scores: 900, eol_products: 44 },
+            actor: 'admin',
+          });
+        }
+        if (url.includes('/api/v1/integrations/slack/digest')) {
+          return okJson({ webhook_configured: false, sent: false, summary_text: 'Slack preview', slack_payload: {} });
+        }
+        if (url.includes('/api/v1/integrations/servicenow/preview')) {
+          return okJson({ live_connected: false, cmdb_records: [], incidents: [] });
+        }
+        return okJson({});
+      })
+    );
+
+    const { unmount } = render(<IntegrationsPage canAdmin={true} role="admin" />);
+    await waitFor(() => {
+      expect(screen.getByText('Air-Gapped Offline Threat Intel')).toBeInTheDocument();
+    });
+    expect(screen.getByText('OFFLINE AIR-GAP MODE')).toBeInTheDocument();
+    expect(screen.getByText('Ed25519 Signature Required')).toBeInTheDocument();
+    expect(screen.getByText('Signature Verified')).toBeInTheDocument();
+    expect(screen.getByText('412')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Export Intel Bundle/i })).toHaveAttribute(
+      'href',
+      '/api/v1/admin/intel-bundle/export'
+    );
+
+    // Upload signed bundle file
+    const fileInput = screen.getByLabelText(/Upload signed intel bundle/i);
+    const bundleFile = new File(['gzip-bundle'], 'karon-intel-bundle.json.gz', { type: 'application/gzip' });
+    fireEvent.change(fileInput, { target: { files: [bundleFile] } });
+    fireEvent.click(screen.getByRole('button', { name: /Import Intel Bundle/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Imported bundle cafebabe0123/i)).toBeInTheDocument();
+    });
+    unmount();
+
+    // Non-admin view locks export/upload cleanly
+    render(<IntegrationsPage canAdmin={false} role="security_auditor" />);
+    await waitFor(() => {
+      expect(screen.getByText(/Admin RBAC role required to export or import signed offline/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('link', { name: /Export Intel Bundle/i })).not.toBeInTheDocument();
+  });
+
+  it('OverviewPage Action Queue cards render stale deploy/PQC/AI metrics and navigate cleanly', () => {
+    const onNavigate = vi.fn();
+    render(
+      <OverviewPage
+        data={{
+          total_apps: 5,
+          total_hosts: 4,
+          total_processes: 12,
+          total_components: 200,
+          total_vuln_instances: 10,
+          unique_cves: 6,
+          kev_count: 2,
+          exploitable_cves: 3,
+          active_campaigns: 2,
+          stale_deploy_targets: 1,
+          weak_crypto_assets: 3,
+          quantum_vulnerable_assets: 7,
+          ai_apps_count: 4,
+          mcp_servers_count: 2,
+          severity_counts: { CRITICAL: 2, HIGH: 4, MEDIUM: 2, LOW: 2 },
+          runtime_breakdown: [],
+          os_breakdown: [],
+          platform_breakdown: [],
+          env_breakdown: [],
+          top_vulnerable_apps: [],
+        }}
+        onSelectApp={vi.fn()}
+        onNavigate={onNavigate}
+      />
+    );
+
+    expect(screen.getByText(/Action Queue & Enterprise Risk Radar/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 stale deploy/i)).toBeInTheDocument();
+    expect(screen.getByText('2 MCP')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Remediation Campaigns/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Crypto & PQC CBOM/i }));
+    fireEvent.click(screen.getByRole('button', { name: /AI & MCP Radar/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Top-3 Impact Fixes/i }));
+
+    expect(onNavigate).toHaveBeenNthCalledWith(1, 'campaigns');
+    expect(onNavigate).toHaveBeenNthCalledWith(2, 'cbom');
+    expect(onNavigate).toHaveBeenNthCalledWith(3, 'ai');
+    expect(onNavigate).toHaveBeenNthCalledWith(4, 'vulnerabilities');
+  });
+
+  it('App renders 5-pillar sidebar, CycloneDX 1.6, Air-Gapped Offline footer & navigates to Campaigns, AI & CBOM views', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/auth/me')) {
+          return okJson({ sso_enabled: false, demo_mode: true, authenticated: true, role: 'admin', can_admin: true, can_write_vex: true });
+        }
+        if (url.includes('/api/v1/overview')) {
+          return okJson({
+            server_version: '2.1.0',
+            total_apps: 2,
+            total_hosts: 2,
+            total_processes: 4,
+            total_components: 50,
+            total_vuln_instances: 2,
+            unique_cves: 1,
+            active_campaigns: 1,
+            stale_deploy_targets: 1,
+            ai_apps_count: 2,
+            weak_crypto_assets: 1,
+            severity_counts: { CRITICAL: 1 },
+            runtime_breakdown: [],
+            os_breakdown: [],
+            platform_breakdown: [],
+            env_breakdown: [],
+            top_vulnerable_apps: [],
+          });
+        }
+        if (url.includes('/api/v1/vulnerabilities/status')) {
+          return okJson({ syncing: false, offline_mode: true, grype_available: false, osv_enabled: false, last_match_count: 1 });
+        }
+        if (url.includes('/api/v1/campaigns')) {
+          return okJson([]);
+        }
+        if (url.includes('/api/v1/ai-radar')) {
+          return okJson({
+            generated_at: '2026-12-29T12:00:00Z',
+            summary: { total_ai_apps: 0, local_inference_servers: 0, saas_llm_sdk_apps: 0, live_mcp_servers: 0, exposed_mcp_servers: 0, ai_data_flow_risks: 0, ml_bom_models: 0, shadow_ai_findings: 0 },
+            local_models: [],
+            saas_llm_workloads: [],
+            mcp_servers: [],
+            external_llm_egress: [],
+            ai_data_flow_paths: [],
+          });
+        }
+        if (url.includes('/api/v1/cbom')) {
+          return okJson({
+            generated_at: '2026-12-29T12:00:00Z',
+            spec_version: '1.6',
+            summary: { total_crypto_assets: 0, quantum_safe_count: 0, quantum_vulnerable_count: 0, weak_classic_count: 0, expiring_certs_count: 0, weak_tls_count: 0, crypto_libraries_count: 0, quantum_readiness_score: 100 },
+            algorithms: [],
+            certificates: [],
+            crypto_libraries: [],
+            priority_migrations: [],
+          });
+        }
+        return okJson([]);
+      })
+    );
+
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Command Center')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Risk & Security')).toBeInTheDocument();
+    expect(screen.getByText('Fleet Inventory')).toBeInTheDocument();
+    expect(screen.getByText('Governance & Audit')).toBeInTheDocument();
+    expect(screen.getByText('Platform & Ops')).toBeInTheDocument();
+    expect(screen.getByText('CycloneDX 1.6')).toBeInTheDocument();
+    expect(screen.getByText('Air-Gapped Offline')).toBeInTheDocument();
+
+    // Navigate to Campaigns, AI & MCP Radar, Crypto & PQC CBOM
+    fireEvent.click(screen.getAllByText('Remediation Campaigns')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('Closed-Loop Remediation Campaigns War Room')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByText('AI & MCP Radar')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Shadow AI, SaaS LLM Egress & MCP Security Radar/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByText('Crypto & PQC CBOM')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Cryptography & Post-Quantum Readiness \(CBOM\)/i)).toBeInTheDocument();
+    });
   });
 });

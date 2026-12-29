@@ -461,6 +461,42 @@ func TestV210_AIRadarEndToEnd(t *testing.T) {
 	if ov.AIAppsCount != 2 || ov.MCPServersCount != 1 {
 		t.Fatalf("expected overview ai_apps_count=2 mcp_servers_count=1, got ai=%d mcp=%d", ov.AIAppsCount, ov.MCPServersCount)
 	}
+
+	// Verify agent-emitted "llama-cpp" runtime is classified as a local AI inference server end-to-end
+	if !isLocalAIRuntime("llama-cpp") {
+		t.Fatal("expected isLocalAIRuntime(\"llama-cpp\") == true")
+	}
+	_, err = store.IngestSnapshot(ctx, &model.Snapshot{
+		SchemaVersion: "1.0", AgentID: "ag-llama-1", CollectedAt: now,
+		App:  model.AppMeta{Name: "edge-llama-cpp", Environment: "prod", Team: "ai-platform", Owner: "ai@acme.io", Criticality: "tier-2"},
+		Host: model.HostInfo{Hostname: "gpu-edge-01", MachineID: "m-gpu-edge-01", OS: "linux", OSName: "Ubuntu", OSVersion: "24.04", Platform: "bare-metal"},
+		Processes: []model.ProcessInfo{
+			{
+				PID: 350, Name: "llama-server", Runtime: "llama-cpp", RuntimeVersion: "b4120", Framework: "llama.cpp Server",
+				Entrypoint: "qwen2.5-7b-instruct.gguf", Exposure: "network", User: "llama", ListeningPorts: []uint32{8080}, ServedDir: "/opt/models",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	radarWithLlama, err := store.GetAIRadar(ctx, AccessContext{Role: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if radarWithLlama.Summary.LocalInferenceServers != 2 {
+		t.Fatalf("expected LocalInferenceServers=2 after ingesting llama-cpp, got %+v", radarWithLlama.Summary)
+	}
+	foundLlamaCpp := false
+	for _, lm := range radarWithLlama.LocalModels {
+		if lm.AppName == "edge-llama-cpp" && lm.Runtime == "llama-cpp" && lm.ModelName == "qwen2.5-7b-instruct.gguf" {
+			foundLlamaCpp = true
+			break
+		}
+	}
+	if !foundLlamaCpp {
+		t.Fatalf("expected llama-cpp runtime in AI Radar LocalModels, got %+v", radarWithLlama.LocalModels)
+	}
 }
 
 // TestV210_DeclarativePoliciesAndSchema verifies custom YAML PolicyMatch predicates,

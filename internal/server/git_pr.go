@@ -267,7 +267,7 @@ func checkGitLabMRMerged(ctx context.Context, cfg GitConfig, segs []string) (boo
 	}
 	req.Header.Set("PRIVATE-TOKEN", strings.TrimSpace(cfg.GitLabToken))
 
-	body, ok, err := doGitStatusGet(newSafeOutboundHTTPClient(10*time.Second), req)
+	body, ok, err := doGitStatusGet(cfg.httpClient(10*time.Second), req)
 	if err != nil || !ok {
 		return false, "", false, err
 	}

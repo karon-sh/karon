@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -74,6 +75,22 @@ type serverConfig struct {
 	podTTL            time.Duration
 	hostTTL           time.Duration
 	snapshotRetention time.Duration
+	vexDraftMinDays   int
+	vexDraftMinSnaps  int
+}
+
+func envIntFrom(getenv func(string) string, key string, fallback int) int {
+	if raw := strings.TrimSpace(getenv(key)); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
+
+func envBoolFrom(getenv func(string) string, key string) bool {
+	v := strings.ToLower(strings.TrimSpace(getenv(key)))
+	return v == "true" || v == "1" || v == "yes"
 }
 
 func envDurationFrom(getenv func(string) string, key string, fallback time.Duration) time.Duration {
@@ -227,6 +244,8 @@ func parseServerConfig(args []string, getenv func(string) string) (*serverConfig
 	fs.DurationVar(&cfg.podTTL, "pod-ttl", envDurationFrom(getenv, "KARON_POD_TTL", defaultPodTTL), "TTL before stale ephemeral kubernetes/docker pods are pruned (0 to disable)")
 	fs.DurationVar(&cfg.hostTTL, "host-ttl", envDurationFrom(getenv, "KARON_HOST_TTL", defaultHostTTL), "TTL before stale VMs/bare-metal hosts are pruned (0 to disable)")
 	fs.DurationVar(&cfg.snapshotRetention, "snapshot-retention", envDurationFrom(getenv, "KARON_SNAPSHOT_RETENTION", 168*time.Hour), "Retention duration for historical snapshots (always keeps latest per app/host)")
+	fs.IntVar(&cfg.vexDraftMinDays, "vex-draft-min-days", envIntFrom(getenv, "KARON_VEX_DRAFT_MIN_DAYS", 7), "Minimum continuous unloaded observation days before proposing an OpenVEX draft")
+	fs.IntVar(&cfg.vexDraftMinSnaps, "vex-draft-min-snapshots", envIntFrom(getenv, "KARON_VEX_DRAFT_MIN_SNAPSHOTS", 3), "Minimum consecutive unloaded snapshots before proposing an OpenVEX draft")
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -410,6 +429,27 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 		GitLabToken:  getenv("KARON_GITLAB_TOKEN"),
 		GitLabAPIURL: getenv("KARON_GITLAB_API_URL"),
 	}
+	botLLMCfg := server.BotLLMConfig{
+		BaseURL:         getenv("KARON_LLM_BASE_URL"),
+		Model:           getenv("KARON_LLM_MODEL"),
+		APIKey:          getenv("KARON_LLM_API_KEY"),
+		Timeout:         envDurationFrom(getenv, "KARON_LLM_TIMEOUT", 15*time.Second),
+		AllowPrivateNet: envBoolFrom(getenv, "KARON_LLM_ALLOW_PRIVATE_NET"),
+	}
+	prBotCfg := server.PRBotConfig{
+		AllowedRepos: server.ParseAllowedRepos(getenv("KARON_PR_BOT_ALLOWED_REPOS")),
+		MaxOpenPRs:   envIntFrom(getenv, "KARON_PR_BOT_MAX_OPEN_PRS", 3),
+		Cooldown:     envDurationFrom(getenv, "KARON_PR_BOT_COOLDOWN", 24*time.Hour),
+		AutoTrigger:  envBoolFrom(getenv, "KARON_PR_BOT_AUTO_TRIGGER"),
+	}
+	socBotCfg := server.SOCBotConfig{
+		SlackSigningSecret: getenv("KARON_SLACK_SIGNING_SECRET"),
+		SlackBotToken:      getenv("KARON_SLACK_BOT_TOKEN"),
+		SlackWebhookURL:    firstEnvFrom(getenv, "KARON_SLACK_WEBHOOK_URL", "KARON_WEBHOOK_URL"),
+		TeamsHMACSecret:    getenv("KARON_TEAMS_HMAC_SECRET"),
+		ChannelScopes:      server.ParseSOCChannelScopes(getenv("KARON_SOC_BOT_CHANNEL_SCOPES")),
+		ConsoleBaseURL:     getenv("KARON_CONSOLE_URL"),
+	}
 	if cfg.enablePostgresRLS {
 		if err := store.EnsurePostgresRLS(context.Background()); err != nil {
 			return nil, fmt.Errorf("--enable-postgres-rls: %w", err)
@@ -453,8 +493,13 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 		SCIMToken:         cfg.scimToken,
 		OfflineMode:       cfg.offline,
 		IntelSigningKey:   cfg.intelSigningKey,
-		IntelVerifyPubKey: cfg.intelVerifyPubKey,
-		Git:               gitCfg,
+		IntelVerifyPubKey:    cfg.intelVerifyPubKey,
+		Git:                  gitCfg,
+		BotLLM:               botLLMCfg,
+		PRBot:                prBotCfg,
+		SOCBot:               socBotCfg,
+		VEXDraftMinDays:      cfg.vexDraftMinDays,
+		VEXDraftMinSnapshots: cfg.vexDraftMinSnaps,
 	})
 
 	httpServer := &http.Server{

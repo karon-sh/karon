@@ -16,6 +16,7 @@ interface TopbarProps {
   syncMsg: string;
   syncing: boolean;
   canAdmin: boolean;
+  offlineMode?: boolean;
   effectiveRole: string;
   allowedTeams: string[];
   authStatus: AuthStatus | null;
@@ -33,6 +34,7 @@ export function ConsoleTopbar({
   syncMsg,
   syncing,
   canAdmin,
+  offlineMode = false,
   effectiveRole,
   allowedTeams,
   authStatus,
@@ -46,7 +48,18 @@ export function ConsoleTopbar({
 }: TopbarProps) {
   const showReset = Boolean(authStatus?.is_demo_override || demoRole !== '');
   const isAuditor = effectiveRole === 'security_auditor';
-  const syncLabel = syncing ? 'Syncing OSV.dev...' : !canAdmin ? 'Sync CVEs (Admin)' : 'Sync CVEs';
+  const syncLabel = offlineMode
+    ? 'Offline Air-Gap'
+    : syncing
+    ? 'Syncing OSV.dev...'
+    : !canAdmin
+    ? 'Sync CVEs (Admin)'
+    : 'Sync CVEs';
+  const syncTitle = offlineMode
+    ? 'Server running in --offline air-gap mode; import signed intel bundles under Platform & Ops'
+    : !canAdmin
+    ? 'Admin RBAC role required to trigger global CVE sync'
+    : undefined;
 
   return (
     <>
@@ -114,8 +127,8 @@ export function ConsoleTopbar({
           </button>
           <button
             onClick={onSyncCVEs}
-            disabled={syncing || !canAdmin}
-            title={!canAdmin ? 'Admin RBAC role required to trigger global CVE sync' : undefined}
+            disabled={syncing || !canAdmin || offlineMode}
+            title={syncTitle}
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <ShieldAlert className={`h-3.5 w-3.5 ${syncing ? 'animate-pulse' : ''}`} />

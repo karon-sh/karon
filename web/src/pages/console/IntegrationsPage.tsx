@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../lib';
 import type {
   AuditLogResponse,
+  BotStatusResponse,
   FederationEnclavesResponse,
   IntelBundleStatusResponse,
   JiraPreviewResponse,
@@ -12,6 +13,7 @@ import type {
 } from '../../lib';
 import { ExecutiveBriefingBanner, McpServerPanel, OrgRenovatePanel } from './integrations/McpAndRenovatePanels';
 import { DxCatalogSyncPanel, ServiceNowPanel, SlackDigestPanel } from './integrations/SlackAndServiceNowPanels';
+import { SlackSocBotPanel } from './integrations/SlackSocBotPanel';
 import { AuditStreamPanel } from './integrations/AuditStreamPanel';
 import { EnterpriseConnectorsGrid } from './integrations/EnterpriseConnectorsGrid';
 import { EnrollmentAndFederationPanels } from './integrations/EnrollmentAndFederationPanels';
@@ -34,6 +36,7 @@ export function IntegrationsPage({
   const [pagerDuty, setPagerDuty] = useState<PagerDutyPreviewResponse | null>(null);
   const [enclaves, setEnclaves] = useState<FederationEnclavesResponse | null>(null);
   const [intelStatus, setIntelStatus] = useState<IntelBundleStatusResponse | null>(null);
+  const [botStatus, setBotStatus] = useState<BotStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
@@ -52,8 +55,9 @@ export function IntegrationsPage({
       api.getPagerDutyPreview().catch(() => null),
       api.listFederationEnclaves().catch(() => null),
       canAdmin ? api.getIntelBundleStatus().catch(() => null) : Promise.resolve(null),
+      api.getBotStatus().catch(() => null),
     ])
-      .then(([sl, sn, pr, au, tm, jr, pd, enc, intel]) => {
+      .then(([sl, sn, pr, au, tm, jr, pd, enc, intel, bots]) => {
         if (cancelled) return;
         setSlack(sl);
         setSnow(sn);
@@ -65,6 +69,9 @@ export function IntegrationsPage({
         setEnclaves(enc);
         if (intel && typeof intel === 'object' && 'intel_counts' in intel) {
           setIntelStatus(intel);
+        }
+        if (bots && typeof bots === 'object' && 'pr_bot_enabled' in bots) {
+          setBotStatus(bots);
         }
       })
       .catch((e) => {
@@ -109,6 +116,7 @@ export function IntegrationsPage({
       <ExecutiveBriefingBanner />
       <McpServerPanel copiedKey={copiedKey} onCopy={copy} onRefreshAudit={refreshAuditIfAllowed} />
       <OrgRenovatePanel orgPreset={orgPreset} copiedKey={copiedKey} onCopy={copy} />
+      <SlackSocBotPanel botStatus={botStatus} canAdmin={canAdmin} onRefreshAudit={refreshAuditIfAllowed} />
       <SlackDigestPanel
         slack={slack}
         canAdmin={canAdmin}

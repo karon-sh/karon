@@ -1,10 +1,10 @@
-import { Home, LogOut, UserCheck } from 'lucide-react';
+import { Home, LogOut, UserCheck, WifiOff } from 'lucide-react';
 import { withBase, type AuthStatus, type SyncStatus } from '../../lib';
 import type { Tab } from '../../hooks/useKaronNavigation';
-import type { ConsoleNavItem } from './consoleNav';
+import type { ConsoleNavItem, ConsoleNavPillar } from './consoleNav';
 
 interface SidebarProps {
-  navItems: ConsoleNavItem[];
+  navPillars: ConsoleNavPillar[];
   activeTab: Tab;
   authStatus: AuthStatus | null;
   demoRole: string;
@@ -93,7 +93,7 @@ function SidebarAccountPanel({
 }
 
 export function ConsoleSidebar({
-  navItems,
+  navPillars,
   activeTab,
   authStatus,
   demoRole,
@@ -105,6 +105,12 @@ export function ConsoleSidebar({
   onLogout,
   onRoleChange,
 }: SidebarProps) {
+  const cveEngineLabel = syncStatus?.offline_mode
+    ? 'Offline Intel Bundle'
+    : syncStatus?.grype_available
+    ? 'Grype + OSV + KEV + EPSS'
+    : 'OSV + KEV + EPSS';
+
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-950/90 md:flex">
       <button
@@ -126,32 +132,39 @@ export function ConsoleSidebar({
         <Home className="h-3.5 w-3.5 text-slate-500" />
       </button>
 
-      <nav className="flex-1 space-y-1 p-3">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => onNavigateTab(item.id)}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium transition ${
-                active
-                  ? 'bg-indigo-600/20 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
-                  : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Icon className={`h-4 w-4 ${active ? 'text-indigo-400' : 'text-slate-500'}`} />
-                {item.label}
-              </span>
-              {item.badge !== undefined && (
-                <span className="rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <nav aria-label="Console Navigation" className="flex-1 space-y-4 overflow-y-auto p-3">
+        {navPillars.map((pillar) => (
+          <div key={pillar.id} className="space-y-0.5">
+            <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+              {pillar.title}
+            </div>
+            {pillar.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => onNavigateTab(item.id)}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
+                    active
+                      ? 'bg-indigo-600/20 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
+                      : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-indigo-400' : 'text-slate-500'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && (
+                    <span className="ml-1.5 shrink-0 rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
       <div className="border-t border-slate-800/80 p-4 text-[11px] text-slate-500">
@@ -162,15 +175,18 @@ export function ConsoleSidebar({
           onLogout={onLogout}
           onRoleChange={onRoleChange}
         />
+        {syncStatus?.offline_mode && (
+          <div className="mb-2 flex items-center justify-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 font-mono text-[10px] font-semibold uppercase text-amber-200">
+            <WifiOff className="h-3 w-3" /> Air-Gapped Offline
+          </div>
+        )}
         <div className="flex items-center justify-between">
           <span>CVE Engine</span>
-          <span className="font-mono text-emerald-400">
-            {syncStatus?.grype_available ? 'Grype + OSV + KEV + EPSS' : 'OSV + KEV + EPSS'}
-          </span>
+          <span className="font-mono text-emerald-400">{cveEngineLabel}</span>
         </div>
         <div className="mt-1 flex items-center justify-between">
           <span>SBOM Format</span>
-          <span className="font-mono text-slate-300">CycloneDX 1.5</span>
+          <span className="font-mono text-slate-300">CycloneDX 1.6</span>
         </div>
         <div className="mt-1 flex items-center justify-between">
           <span>Version</span>
@@ -179,6 +195,17 @@ export function ConsoleSidebar({
       </div>
     </aside>
   );
+}
+
+interface MobileNavProps {
+  navItems: ConsoleNavItem[];
+  activeTab: Tab;
+  authStatus: AuthStatus | null;
+  demoRole: string;
+  previewTeams: string[];
+  onNavigateTab: (tab: Tab) => void;
+  onLogout: () => void;
+  onRoleChange: (role: string) => void;
 }
 
 export function ConsoleMobileNav({
@@ -190,7 +217,7 @@ export function ConsoleMobileNav({
   onNavigateTab,
   onLogout,
   onRoleChange,
-}: Omit<SidebarProps, 'syncStatus' | 'appVersion' | 'onGoHome'>) {
+}: MobileNavProps) {
   return (
     <div className="border-b border-slate-800 md:hidden">
       <div className="flex items-center justify-between gap-2 border-b border-slate-800/70 px-4 py-2">

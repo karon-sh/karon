@@ -260,6 +260,8 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS tls_version TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS cipher_suite TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE tls_certs ADD COLUMN IF NOT EXISTS quantum_status TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS critical_cves INTEGER NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS posture_findings INTEGER NOT NULL DEFAULT 0`)
 		for _, tbl := range TenantScopedTables {
 			_, _ = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`, tbl))
 			_, _ = s.db.Exec(fmt.Sprintf(`CREATE INDEX IF NOT EXISTS idx_%s_tenant ON %s(tenant_id)`, tbl, tbl))
@@ -308,6 +310,8 @@ func (s *Store) migrate() error {
 		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN tls_version TEXT NOT NULL DEFAULT ''`)
 		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN cipher_suite TEXT NOT NULL DEFAULT ''`)
 		_, _ = tx.Exec(`ALTER TABLE tls_certs ADD COLUMN quantum_status TEXT NOT NULL DEFAULT ''`)
+		_, _ = tx.Exec(`ALTER TABLE daily_metrics ADD COLUMN critical_cves INTEGER NOT NULL DEFAULT 0`)
+		_, _ = tx.Exec(`ALTER TABLE daily_metrics ADD COLUMN posture_findings INTEGER NOT NULL DEFAULT 0`)
 	}
 	for _, tbl := range TenantScopedTables {
 		if !isFreshDB {
@@ -320,7 +324,7 @@ func (s *Store) migrate() error {
 		INSERT INTO schema_migrations (version, name, applied_at)
 		VALUES (?, ?, ?)
 		ON CONFLICT(version) DO NOTHING
-	`, CurrentSchemaVersion, "v2.1.0_intel_bundles_remediation_campaigns", nowStr)
+	`, CurrentSchemaVersion, "v2.1.0_ai_bots_vex_drafts", nowStr)
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("migrate commit (%s): %w", s.dialect, err)
 	}

@@ -12,6 +12,7 @@ import {
 
 export type Tab =
   | 'overview'
+  | 'campaigns'
   | 'scorecards'
   | 'policies'
   | 'posture'
@@ -31,6 +32,7 @@ export type Tab =
 
 export const VALID_TABS = new Set<string>([
   'overview',
+  'campaigns',
   'scorecards',
   'policies',
   'posture',

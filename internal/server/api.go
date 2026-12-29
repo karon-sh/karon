@@ -127,6 +127,11 @@ type ServerOptions struct {
 	IntelSigningKey      string               // Optional Ed25519 private key PEM path for signing exported offline intel bundles
 	IntelVerifyPubKey    string               // Optional Ed25519 public key PEM path requiring verified signatures on imported intel bundles
 	Git                  GitConfig            // Optional GitHub/GitLab API tokens for live remediation PR/Issue creation & merge checks
+	BotLLM               BotLLMConfig         // Optional opt-in BYO-LLM / local Ollama config (disabled by default)
+	PRBot                PRBotConfig          // Guardrails for Workflow A (Autonomous Remediation PR Bot)
+	SOCBot               SOCBotConfig         // Config for Workflow B (Interactive Slack & MS Teams SOC Responder Bot)
+	VEXDraftMinDays      int                  // Minimum continuous unloaded observation window in days before drafting OpenVEX (default 7)
+	VEXDraftMinSnapshots int                  // Minimum consecutive unloaded snapshots before drafting OpenVEX (default 3)
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -159,6 +164,11 @@ type Server struct {
 	intelSigningKey       string
 	intelVerifyPubKey     string
 	gitConfig             GitConfig
+	botLLM                *BotLLMClient
+	prBotCfg              PRBotConfig
+	socBotCfg             SOCBotConfig
+	vexDraftMinDays       int
+	vexDraftMinSnapshots  int
 	apiKey            string
 	readAPIKey        string
 	corsOrigin        string
@@ -222,6 +232,26 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 	if opts.OfflineMode && enricher != nil {
 		enricher.SetOfflineMode(true)
 	}
+	botLLM := NewBotLLMClient(opts.BotLLM)
+	prBotCfg := opts.PRBot
+	if prBotCfg.MaxOpenPRs <= 0 {
+		prBotCfg.MaxOpenPRs = defaultPRBotMaxOpenPRs
+	}
+	if prBotCfg.Cooldown <= 0 {
+		prBotCfg.Cooldown = defaultPRBotCooldown
+	}
+	socBotCfg := opts.SOCBot
+	if socBotCfg.ConsoleBaseURL == "" {
+		socBotCfg.ConsoleBaseURL = opts.Teams.ConsoleBaseURL
+	}
+	vexMinDays := opts.VEXDraftMinDays
+	if vexMinDays <= 0 {
+		vexMinDays = defaultVEXDraftMinDays
+	}
+	vexMinSnaps := opts.VEXDraftMinSnapshots
+	if vexMinSnaps <= 0 {
+		vexMinSnaps = defaultVEXDraftMinSnapshots
+	}
 	s := &Server{
 		store:            store,
 		enricher:         enricher,
@@ -251,6 +281,11 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		intelSigningKey:       strings.TrimSpace(opts.IntelSigningKey),
 		intelVerifyPubKey:     strings.TrimSpace(opts.IntelVerifyPubKey),
 		gitConfig:             opts.Git,
+		botLLM:                botLLM,
+		prBotCfg:              prBotCfg,
+		socBotCfg:             socBotCfg,
+		vexDraftMinDays:       vexMinDays,
+		vexDraftMinSnapshots:  vexMinSnaps,
 		apiKey:           opts.APIKey,
 		readAPIKey:       opts.ReadAPIKey,
 		corsOrigin:       strings.TrimSpace(opts.CORSOrigin),
@@ -360,6 +395,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom-diff", s.withReadAuth(s.handleGetAppSBOMDiff))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/remediation", s.withReadAuth(s.handleGetAppRemediation))
 	s.mux.HandleFunc("GET /api/v1/remediation/impact", s.withReadAuth(s.handleRemediationImpact))
+	s.mux.HandleFunc("POST /api/v1/remediation/pr", s.withReadAuth(s.handleCreateRemediationPR))
+	s.mux.HandleFunc("GET /api/v1/bots/status", s.withReadAuth(s.handleBotStatus))
+	s.mux.HandleFunc("POST /api/v1/bots/slack/events", s.withRateLimit(s.queryLimiter, s.handleSlackEvents))
+	s.mux.HandleFunc("POST /api/v1/bots/slack/commands", s.withRateLimit(s.queryLimiter, s.handleSlackCommands))
+	s.mux.HandleFunc("POST /api/v1/bots/slack/interactions", s.withRateLimit(s.queryLimiter, s.handleSlackInteractions))
+	s.mux.HandleFunc("POST /api/v1/bots/teams/events", s.withRateLimit(s.queryLimiter, s.handleTeamsEvents))
+	s.mux.HandleFunc("POST /api/v1/bots/slack/test-alert", s.withReadAuth(s.handleSlackTestAlert))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/backstage", s.withReadAuth(s.handleGetAppBackstage))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/renovate", s.withReadAuth(s.handleGetAppRenovate))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/ai-prompts", s.withReadAuth(s.handleGetAppAIPrompts))
@@ -380,7 +422,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/vex", s.withReadAuth(s.handleListVEX))
 	s.mux.HandleFunc("POST /api/v1/vex", s.withReadAuth(s.handleUpsertVEX))
 	s.mux.HandleFunc("DELETE /api/v1/vex/{id}", s.withReadAuth(s.handleDeleteVEX))
+	s.mux.HandleFunc("GET /api/v1/vex/drafts", s.withReadAuth(s.handleListVEXDrafts))
+	s.mux.HandleFunc("POST /api/v1/vex/drafts", s.withReadAuth(s.handleCreateVEXDraft))
+	s.mux.HandleFunc("POST /api/v1/vex/drafts/generate", s.withReadAuth(s.handleGenerateVEXDrafts))
+	s.mux.HandleFunc("POST /api/v1/vex/drafts/{id}/approve", s.withReadAuth(s.handleApproveVEXDraft))
+	s.mux.HandleFunc("POST /api/v1/vex/drafts/{id}/reject", s.withReadAuth(s.handleRejectVEXDraft))
 	s.mux.HandleFunc("GET /api/v1/briefing", s.withReadAuth(s.handleBriefing))
+	s.mux.HandleFunc("GET /api/v1/briefing/diff", s.withReadAuth(s.handleBriefingDiff))
 	s.mux.HandleFunc("GET /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSlackDigest))
 	s.mux.HandleFunc("POST /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSendSlackDigest))
 	s.mux.HandleFunc("GET /api/v1/integrations/servicenow/preview", s.withReadAuth(s.handleServiceNowPreview))
@@ -420,6 +468,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/certificates", s.withReadAuth(s.handleListCertificates))
 	s.mux.HandleFunc("GET /api/v1/compliance", s.withReadAuth(s.handleCompliance))
 	s.mux.HandleFunc("GET /api/v1/compliance/frameworks", s.withReadAuth(s.handleListComplianceFrameworks))
+	s.mux.HandleFunc("GET /api/v1/compliance/draft-notes", s.withReadAuth(s.handleComplianceDraftNotes))
 	s.mux.HandleFunc("GET /api/v1/export/inventory.csv", s.withReadAuth(s.handleExportInventoryCSV))
 	s.mux.HandleFunc("GET /api/v1/hosts", s.withReadAuth(s.handleListHosts))
 	s.mux.HandleFunc("GET /api/v1/components", s.withReadAuth(s.handleListComponents))

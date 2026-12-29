@@ -11,8 +11,9 @@ Karon is designed to sit cleanly inside your existing engineering, security, ITS
 | Platform | Integration Method | Auth / Env Vars | Read / Write |
 |---|---|---|---|
 | **Mend Renovate** | Org preset `GET /api/v1/renovate-preset.json` or per-app `GET /api/v1/apps/{id}/renovate` | Optional `KARON_READ_API_KEY` | Read-only JSON |
-| **Claude Code & GitHub Copilot** | Built-in MCP Server (`POST /api/v1/mcp` or `karon-server --mcp-stdio`) + `GET /api/v1/apps/{id}/ai-prompts` | `KARON_READ_API_KEY` / Google SSO RBAC | Strictly Read-Only |
-| **Slack & Microsoft Teams** | Real-time KEV/Shadow/TLS/mTLS alerts (`--alert-cooldown`) + Slack Block Kit & **Teams Adaptive Cards 1.4** (`POST /api/v1/integrations/teams/digest`) | `KARON_WEBHOOK_URL`, `KARON_TEAMS_WEBHOOK_URL`, `KARON_DIGEST_INTERVAL=168h` | Outbound Webhook |
+| **Claude Code & GitHub Copilot** | Built-in MCP Server (`POST /api/v1/mcp` or `karon-server --mcp-stdio`, **14 read-only tools**) + `GET /api/v1/apps/{id}/ai-prompts` | `KARON_READ_API_KEY` / OIDC SSO RBAC | Strictly Read-Only |
+| **Slack & Microsoft Teams (Two-Way SOC & Fix Bot + Alerts)** | Real-time KEV/Shadow/TLS/mTLS alerts, weekly digests (`--digest-interval=168h`), and **two-way Interactive Zero-Day SOC & Fix Bot** (`/api/v1/bots/slack/*`, `/api/v1/bots/teams/events`) with `/karon` triage, 1-click Fix PR / Draft OpenVEX / Draft Incident buttons & Adaptive Cards 1.4 | `KARON_SLACK_SIGNING_SECRET`, `KARON_SLACK_BOT_TOKEN`, `KARON_SLACK_WEBHOOK_URL`, `KARON_SOC_BOT_CHANNEL_SCOPES`, `KARON_TEAMS_HMAC_SECRET`, `KARON_TEAMS_WEBHOOK_URL` | Signed Two-Way Bot & Outbound Webhook |
+| **GitHub / GitLab Remediation PR Bot** | Deterministic 1-click & opt-in event-triggered Fix PRs (`POST /api/v1/remediation/pr`) from Top-3 Fixes & Slack buttons (human merge required, optional BYO-LLM / Ollama) | `KARON_PR_BOT_ALLOWED_REPOS`, `KARON_GITHUB_TOKEN`, `KARON_GITLAB_TOKEN`, optional `KARON_LLM_*` | Scoped Branch & PR Only |
 | **ServiceNow (Bidirectional CMDB & ITSM)** | Pulls authoritative CMDB metadata (`team`/`owner`/`business_unit`/`criticality`), idempotent `cmdb_ci_appl` + `incident` upsert, and auto-resolves cleared CVEs (`--servicenow-sync-interval`) | `KARON_SERVICENOW_INSTANCE`, `_USER`, `_PASSWORD` | Bidirectional Table API |
 | **Jira Remediation Epics** | Idempotent Jira epics (`POST /api/v1/integrations/jira/sync`) embedding live Renovate + Claude Code + Copilot fix prompts | `KARON_JIRA_URL`, `_EMAIL`, `_TOKEN`, `_PROJECT` | Jira REST API |
 | **PagerDuty (Events API v2)** | Deterministic `karon-kev::<app>::<cve>` P1 KEV escalations with per-team routing (`POST /api/v1/integrations/pagerduty/trigger`) | `KARON_PAGERDUTY_ROUTING_KEY` | Events API v2 |
@@ -64,7 +65,12 @@ curl -fsS -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
 
 ## 2. Claude Code & GitHub Copilot (Built-In Read-Only MCP Server)
 
-Karon embeds a **zero-dependency, strictly read-only Model Context Protocol (MCP) JSON-RPC 2.0 server** exposing **7 tools** (`karon_overview`, `karon_search_blast_radius`, `karon_get_app_context`, `karon_get_fix_kit`, `karon_get_attack_paths`, `karon_list_policy_violations`, `karon_get_team_scorecards`) and **3 resources** (`karon://overview`, `karon://renovate-preset.json`, `karon://scorecards`).
+Karon embeds a **zero-dependency, strictly read-only Model Context Protocol (MCP) JSON-RPC 2.0 server** exposing **14 production-grounded read-only tools**:
+- **Core Fleet & Topology (7)**: `karon_overview`, `karon_search_blast_radius`, `karon_get_app_context`, `karon_get_fix_kit`, `karon_get_attack_paths`, `karon_list_policy_violations`, `karon_get_team_scorecards`
+- **Crypto, AI Radar & Campaigns (3)**: `karon_get_cbom_summary`, `karon_get_ai_radar`, `karon_list_campaigns`
+- **`v2.1.0` Runtime-Truth Expansion (4)**: `karon_get_top_fixes`, `karon_get_loaded_cves`, `karon_get_sbom_diff`, `karon_get_ai_mlbom`
+
+Plus **3 JSON resources** (`karon://overview`, `karon://renovate-preset.json`, `karon://scorecards`).
 
 > **Security Guarantee**: MCP responses strip host IPs, raw process command lines, and credentials, enforce caller RBAC team scopes, and record every tool invocation to Karon's SHA-256 SIEM audit stream.
 
@@ -116,7 +122,34 @@ Every application in `/app` → **Renovate & AI Fix Kit** also provides 1-click 
 
 ## 3. Slack & Microsoft Teams
 
-### Real-Time CRITICAL / CISA KEV Alerts + Weekly Executive Digests
+### 3A. Two-Way Interactive Zero-Day SOC & Remediation Fix Bot (`v2.1.0`)
+
+Turn Slack or Microsoft Teams into a **runtime-grounded SOC war room** backed directly by Karon's in-memory reachability (`CONFIRMED LOADED`), live Attack Paths, and Top-3 Fixes Blast-Radius Simulator.
+
+> **3-Minute Live Setup Guide:** Follow [`docs/SLACK_SETUP.md`](./SLACK_SETUP.md) to create a workspace, install the 1-click Slack App Manifest ([`deploy/slack/karon-slack-app-manifest.yaml`](../deploy/slack/karon-slack-app-manifest.yaml)), verify locally with `./scripts/test-slack-integration.sh`, and test live alerts & Fix PR buttons.
+
+**Endpoints:**
+- `POST /api/v1/bots/slack/events` — Slack Events API (`url_verification` + `@karon` `app_mention`)
+- `POST /api/v1/bots/slack/commands` — `/karon` slash commands
+- `POST /api/v1/bots/slack/interactions` — Block Kit action buttons (`Preview Fix PR`, `Open Fix PR`, `Draft OpenVEX`, `Draft Incident`)
+- `POST /api/v1/bots/slack/test-alert` — Admin endpoint to preview or deliver a live proactive `CONFIRMED LOADED` CISA KEV alert (`{"send": true}`)
+- `POST /api/v1/bots/teams/events` — Microsoft Teams Outgoing Webhook returning Adaptive Cards 1.4
+- `GET /api/v1/bots/status` — Bot readiness & guardrail configuration status
+
+**Supported Slash Commands & `@karon` Mentions (100% Deterministic Offline-First; Optional BYO-LLM / Ollama via `KARON_LLM_*`):**
+- `/karon cve CVE-2021-44228` or `/karon blast log4j` — Stratifies affected workloads into **Tier-1 Urgent (`CONFIRMED LOADED` + Attack Path)**, **Active In-Memory (Internal)**, and **On-Disk Only (Unloaded Noise)**.
+- `/karon top-fixes [team]` — Runs the RBAC-scoped Top-3 Fixes Blast-Radius Simulator with per-fix **Preview Fix PR** / **Open Fix PR** buttons.
+- `/karon attack-paths [app]` — Lists active internet-exposed / KEV-to-Tier-1 service topology paths.
+- `/karon fix <app> <pkg> [ver] [--live]` — Generates a deterministic manifest diff preview (or opens an idempotent `karon/fix-*` GitHub/GitLab PR when `--live` is passed on an allowlisted repo).
+- `/karon draft-vex <app> <cve>` — Creates a fail-closed OpenVEX draft pending human AppSec sign-off in Karon Console (rejects `CONFIRMED LOADED` CVEs).
+- `/karon draft-incident <CVE>` — Generates a deduplicated (`karon-cve-*` / `karon-app-*`) Jira & ServiceNow incident preview.
+
+**Security Guardrails:**
+- Cryptographic **HMAC-SHA256** verification (`X-Slack-Signature` + 5-minute replay window; `Authorization: HMAC` for MS Teams).
+- **Fail-closed channel-to-team RBAC** via `KARON_SOC_BOT_CHANNEL_SCOPES` (e.g. `C01SECOPS01=admin:*,C02CHECKOUT=team_member:checkout`); unmapped channels receive `403 Forbidden`.
+- **Human-merge-only PRs** (`KARON_PR_BOT_ALLOWED_REPOS`, `KARON_PR_BOT_MAX_OPEN_PRS=3`, `KARON_PR_BOT_COOLDOWN=24h`), **fail-closed VEX drafts**, **zero host mutation**, **zero raw IPs/secrets**, and full SHA-256 SIEM audit logging.
+
+### 3B. Real-Time CRITICAL / CISA KEV Alerts + Weekly Executive Digests
 1. Create an **Incoming Webhook** in Slack (e.g. `#security-alerts` or `#platform-hygiene`) or Microsoft Teams.
 2. Configure `karon-server`:
 
