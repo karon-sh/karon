@@ -15,7 +15,12 @@ Pinned to commit [`32cd65fc2f16a4a908789827fdbd0f3b7c47d7ac`](https://github.com
 </picture>
 
 - **Interactive offline diagram:** [`karon-runtime-architecture.html`](./karon-runtime-architecture.html) *(click any component or arrow to inspect verified source links, trust guards, and supporting detail cards)*
-- **Archify IR source:** [`karon-runtime-architecture.json`](./karon-runtime-architecture.json)
+- **Archify IR source & governance configs:**
+  - [`karon-runtime-architecture.json`](./karon-runtime-architecture.json) — Archify runtime IR
+  - [`overlay-map.json`](./overlay-map.json) — Explicit Go module-to-IR component mapping (`0` unmapped, `0` ambiguous, `0` off-diagram, `0` undeclared edges)
+  - [`analysis.config.go.json`](./analysis.config.go.json) — 5-layer Go boundary policy (`kernel`, `agent`, `server`, `pkg`, `cmd`) with `cgo: false`
+  - [`analysis.config.ts.json`](./analysis.config.ts.json) — 4-layer TypeScript boundary policy (`lib`, `utils`, `hooks`, `ui`)
+  - [`CI_RATCHET.md`](./CI_RATCHET.md) — Ready-to-enable GitHub Actions ratchet workflow spec
 - **Primary path:** `Target Workloads` → `karon-agent` *(read-only inspect & redact)* → `karon-server API` *(gzipped mTLS snapshot)* → `Inventory Store` *(transactional `IngestSnapshot`)* ↔ `CVE & EOL Engine` *(deduplicated PURLs → OSV.dev/Grype/KEV/EPSS)* → `Web Console` *(RBAC-scoped landscape JSON)*.
 - **Trust boundaries:**
   1. **Read-Only Agent Isolation** — Zero host mutation, zero `ptrace`, on-host `RedactCmdline` scrubbing, optional local Syft, bounded 10-snapshot disk spool for transient `5xx`/`429` outages.
@@ -24,54 +29,42 @@ Pinned to commit [`32cd65fc2f16a4a908789827fdbd0f3b7c47d7ac`](https://github.com
 
 ---
 
-## 2. Archify Code Analysis — Coupling, Cycles & Hotspots
+## 2. Archify Code Analysis — Post-Remediation Scorecard
 
-Static architecture analysis run via Archify Code Analysis across both primary language roots (captured from the local working tree on 2026-12-29; `testenv/` Python helpers — 2 `.py` files — excluded from single-adapter runs):
+Verified via Archify v3.5.0 `code-analysis check` across both primary language roots with enforced layer boundaries and explicit IR overlay mapping (`testenv/` Python helpers — 2 `.py` files — sit outside single-adapter Go/TS runs):
 
-### Summary by Language
+| Scope | Adapter | Errors | Cycles | Boundary Violations | Complexity Warnings (`CC >= 25` / `depth >= 6`) | Oversized Files (`>1,500 LOC`) | Remaining Structural Warnings |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Go Backend & Agent** (`/`) | `go-parser@1.27.3` | **0** | **0** | **0** *(5 layers)* | **0** *(down from 66; max CC 24, max depth 5)* | **0** *(down from 3; max 1,198 LOC)* | **1** (`COUP-43e91a14da11`: `internal/server` single-package concentration, 66% of Go LOC) |
+| **TypeScript Web Console** (`web/`) | `typescript@5.9.3` | **0** | **0** *(down from 1)* | **0** *(4 layers)* | **0** *(down from 20; max CC 23, max depth 2)* | **0** | **1** (`COUP-adc52f8c5e0f`: `src/pages` top-level folder groups `pages/console` + `pages/marketing`, 63% of TS LOC) |
 
-| Scope | Adapter | Analyzed Files | Errors | Warnings | Info | Dependency Cycles |
-| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Go Backend & Agent** (`/`) | `go-parser@1.27.3` | 85 *(83 test/generated excluded)* | **0** | 61 | 89 | **0 cycles** (`coupling/cycle = 0`, `coupling/import-cycle = 0`) |
-| **TypeScript Web Console** (`web/`) | `typescript@5.9.3` | 40 *(9 test/generated excluded)* | **0** | 16 | 17 | **1 warning** (`src → src/components → src`, deferred/conditional/type-only edges at `web/src/App.tsx:31`) |
+### Key Architectural Improvements Completed
 
-### Module Coupling & Concentration
-
-- **Go (`github.com/karon-sh/karon`):**
-  - **Acyclic package graph:** Zero package or file import cycles across all 8 Go modules.
-  - **Shared kernels (healthy `info`):** `internal/model` (depended on by 6/7 other modules, 86% reach, 0 outgoing internal deps) and `internal/version` (5/7 modules, 71% reach, 0 outgoing internal deps).
-  - **Package concentration (`warning`):** `internal/server` holds **64%** of analyzed Go LOC (24,862 / 39,118 lines across 49 files).
-  - **Large-file concentration (`warning`, threshold 1,500 LOC):**
-    - `internal/server/db.go` — **2,503 lines**
-    - `internal/server/policies.go` — **1,613 lines**
-    - `internal/server/seed.go` — **1,504 lines**
-- **TypeScript (`web/`):**
-  - **Package cycle (`warning`):** 4 modules form a cycle component `src → src/components → src` involving deferred/conditional or type-only imports (`web/src/App.tsx:31`).
-  - **Shared kernel (`info`):** `src/data` (4/7 modules depend on it, 0 outgoing internal deps).
-  - **Directory concentration (`warning`):** `src/components` holds **65%** of analyzed TS LOC (9,087 / 13,948 lines across 27 files).
-
-### Top Complexity Hotspots (Maintenance Signals, Not Defects)
-
-| Language | Symbol | Location | Cyclomatic Complexity | Lines |
-| :--- | :--- | :--- | :---: | :---: |
-| Go | `evaluatePredicateMatch` | `internal/server/policies.go:933` | **136** | 320 |
-| Go | `*Store.getAIRadarWithData` | `internal/server/ai_radar.go:141` | **111** | 603 |
-| Go | `LoadConfig` | `internal/agent/config.go:110` | **48** | 180 |
-| Go | `*ProcessCrawler.detectCompiledRust` | `internal/agent/languages.go:61` | **46** *(nesting 6)* | 113 |
-| Go | `BuildK8sTopologyIndex` | `internal/agent/k8s_mapper.go:267` | **41** *(nesting 8)* | 187 |
-| TypeScript | `AppDetailPage` | `web/src/components/AppDetailPage.tsx:22` | **125** | 855 |
-| TypeScript | `RuntimeBadge` | `web/src/components/Badges.tsx` | **73** | 99 |
-| TypeScript | `App` | `web/src/App.tsx` | **67** | 606 |
+- **Go Agent (`internal/agent/`):** Eliminated all **27** complexity and nesting warnings (`classifyProcess`, `Crawl`, `inspectJarMetadata` nesting 10 → ≤ 3, `AuditProcessPosture`, `SBOMCollector.Collect`, `BuildK8sTopologyIndex`, `ParseConntrackTable`, `LoadConfig`, `ExtractCBOMComponents`, `extractNuGetDeps`, and cloud/mainframe collectors) with zero extra hot-path allocations and 5/5 zero-CGO cross-platform builds passing.
+- **Go Server (`internal/server/`):** Split `db.go` (2,510 LOC → 5 files), `policies.go` (1,613 LOC → 3 files), and `seed.go` (1,959 LOC → 3 files) inside `package server` and eliminated all **39** complexity and nesting warnings (`evaluatePredicateMatch`, `EvaluatePoliciesForAccess`, `getAIRadarWithData`, `buildComplianceEvaluators`, `getCBOMReportWithData`, `discoverLiveCampaignTargets`, `GetServiceTopology`, `rebindSQL`, `handleSCIMPatchUser`, etc.).
+- **TypeScript Web Console (`web/src/`):** Eliminated the `src ↔ src/components` dependency cycle by moving `api.ts`, `routes.ts`, and `types.ts` into leaf kernel `web/src/lib/`, separated `web/src/pages/console/`, `web/src/pages/marketing/`, `web/src/components/ui/`, and `web/src/components/layout/`, and eliminated all **20** complexity warnings (`IntegrationsPage`, `AppDetailPage`, `AIRadarPage`, `CampaignsPage`, `DependencyGraph`, `CBOMPage`, `VulnerabilitiesPage`, `RuntimeBadge`, `App`, `useKaronNavigation`, `filterVulnerabilities`, etc.).
 
 ### Reproduce Locally
 
 ```bash
-# Interactive Go Code Analysis Atlas (aligned with the Runtime Architecture IR)
+# Go Code Analysis with enforced 5-layer boundaries + IR overlay map
+node ~/.agents/skills/archify/bin/archify.mjs code-analysis check . \
+  --language go \
+  --config docs/architecture/analysis.config.go.json \
+  --ir docs/architecture/karon-runtime-architecture.json \
+  --map docs/architecture/overlay-map.json \
+  --out /tmp/karon-archify-go --fail-on error --json
+
+# TypeScript Web Console Code Analysis with enforced 4-layer boundaries
+node ~/.agents/skills/archify/bin/archify.mjs code-analysis check ./web \
+  --language ts \
+  --config docs/architecture/analysis.config.ts.json \
+  --out /tmp/karon-archify-ts --fail-on error --json
+
+# Interactive Go Code Analysis Atlas (aligned with Runtime Architecture IR)
 node ~/.agents/skills/archify/bin/archify.mjs start . \
   --ir docs/architecture/karon-runtime-architecture.json \
+  --map docs/architecture/overlay-map.json \
+  --config docs/architecture/analysis.config.go.json \
   --language go --locale en --quality showcase
-
-# Interactive TypeScript Web Console Code Analysis Atlas
-node ~/.agents/skills/archify/bin/archify.mjs start ./web \
-  --language ts --locale en
 ```
