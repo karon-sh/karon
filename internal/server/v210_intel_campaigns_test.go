@@ -483,8 +483,8 @@ func TestV210_SeedDemoDataAndNewMCPTools(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(recList.Body.Bytes(), &listOut)
-	if len(listOut.Result.Tools) != 10 {
-		t.Fatalf("expected 10 MCP tools, got %d", len(listOut.Result.Tools))
+	if len(listOut.Result.Tools) != 14 {
+		t.Fatalf("expected 14 MCP tools, got %d", len(listOut.Result.Tools))
 	}
 
 	for _, toolName := range []string{"karon_get_cbom_summary", "karon_get_ai_radar", "karon_list_campaigns"} {

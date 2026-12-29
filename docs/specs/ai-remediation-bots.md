@@ -1,9 +1,9 @@
 ---
 title: Karon — Guardrailed AI Security & Remediation Bots (PRD & Architecture Spec)
-status: approved-plan
+status: implemented-v2.1.0
 owner: product-lead
 target_releases:
-  - v2.1.0 (Apache-2.0 Open Core)
+  - v2.1.0 (Apache-2.0 Open Core — Implemented)
   - v2.2.0 / Karon Cloud (Proposed Commercial — Founder Gate Required)
 updated: 2026-12-29
 tags:
@@ -17,9 +17,9 @@ tags:
 
 # Guardrailed AI Security & Remediation Bots — Product & Architecture Specification
 
-> **Status:** Approved Strategic Plan (Pre-Implementation PRD)  
+> **Status:** Implemented in `v2.1.0` (Apache-2.0 Open Core) · `v2.2.0` / Karon Cloud Remains Founder-Gated  
 > **Scope:** Control-plane (`karon-server`), SDLC (GitHub/GitLab), and SOC (Slack/MS Teams/Jira/ServiceNow) workflows only. **Zero host-side agent mutation.**  
-> **Related Backlog:** [`docs/BACKLOG.md`](../BACKLOG.md)
+> **Related Docs:** [`docs/BACKLOG.md`](../BACKLOG.md) · [`docs/SLACK_SETUP.md`](../SLACK_SETUP.md) · [`docs/INTEGRATIONS.md`](../INTEGRATIONS.md)
 
 ---
 
@@ -281,17 +281,16 @@ All three guardrailed bot workflows directly strengthen audit readiness across K
 
 ---
 
-## 6. Open Questions & Founder Decision Gates (Pre-Implementation)
+## 6. Decision Gates Status (`v2.1.0` Resolved vs. `v2.2.0` Founder-Gated)
 
-Before engineering begins (`platform-backend-eng` / `frontend-ui-eng`), the Founder must approve the following gates:
-
-1. **Open-Core vs. Karon Cloud Boundary (`v2.1.0` vs. `v2.2.0`)**:
-   - Confirm that MCP tool expansion, single-server 1-click/event-triggered PR Bot, Slack/MS Teams SOC Responder Bot, and Draft-Only OpenVEX/Compliance Assistant ship under **Apache-2.0 in `v2.1.0`**, while multi-repo autonomous CI-loop workers, org-wide bot budgets, and WORM-backed scheduled drafting are reserved for **`v2.2.0` / `karon-sh/karon-cloud`**.
-2. **Database & API Schema Additions**:
-   - Approve adding SQLite + PostgreSQL 16 (with RLS `tenant_id`) tables for `vex_drafts` (isolated from active `vex_statements` for fail-closed guarantees) and `bot_actions` (PR cooldown/idempotency tracking), plus REST endpoints (`/api/v1/remediation/pr`, `/api/v1/bots/slack/events`, `/api/v1/bots/teams/events`, `/api/v1/vex/drafts`, `/api/v1/compliance/draft-notes`).
-3. **Zero New External Go Modules Gate**:
-   - Confirm implementation uses **Go standard library only** (`net/http`, `crypto/hmac`, `encoding/json`) for GitHub, GitLab, Slack, MS Teams, and OpenAI-compatible BYO-LLM / Ollama adapters — keeping zero-CGO static builds lean with zero third-party SDK bloat.
-4. **OpenVEX Draft Observation Window Default**:
-   - Confirm minimum continuous unloaded observation threshold before proposing a `not_affected` OpenVEX draft (proposed default: **7 days and `>= 3` consecutive `/proc/<pid>/maps`-capable snapshots** with zero loaded hits; configurable via flag).
-5. **BYO-LLM Opt-In Policy**:
-   - Confirm `KARON_LLM_*` is **disabled by default** and requires explicit opt-in, with a UI banner indicating whether an external or local LLM endpoint is active for draft enrichment.
+1. **Open-Core vs. Karon Cloud Boundary (`v2.1.0` Shipped / `v2.2.0` Founder Gate Still Open)**:
+   - **Shipped under Apache-2.0 in `v2.1.0`**: MCP `v2.0.0` runtime-truth tools (`karon_get_top_fixes`, `karon_get_loaded_cves`, `karon_get_sbom_diff`, `karon_get_ai_mlbom`), single-server 1-click/opt-in Remediation PR Bot (`POST /api/v1/remediation/pr`), two-way Slack/MS Teams Interactive SOC Responder Bot (`/api/v1/bots/slack/*`, `/api/v1/bots/teams/events`), and Draft-Only OpenVEX/Compliance Assistant (`/api/v1/vex/drafts/*`, `/api/v1/compliance/draft-notes`).
+   - **Still Founder-Gated (`v2.2.0` / `karon-sh/karon-cloud`)**: Multi-repo autonomous CI-loop workers, org-wide bot budgets, and WORM-backed scheduled drafting require explicit Founder approval before implementation.
+2. **Database & API Schema Additions (`v2.1.0` Implemented)**:
+   - SQLite + PostgreSQL 16 (with RLS `tenant_id`) tables `vex_drafts` (isolated from active `vex_statements`) and `bot_actions` (PR cooldown/idempotency tracking), plus REST endpoints (`/api/v1/remediation/pr`, `/api/v1/bots/status`, `/api/v1/bots/slack/{events,commands,interactions,test-alert}`, `/api/v1/bots/teams/events`, `/api/v1/vex/drafts/*`, `/api/v1/compliance/draft-notes`).
+3. **Zero New External Go Modules Gate (`v2.1.0` Verified)**:
+   - Implemented with **Go standard library only** (`net/http`, `crypto/hmac`, `encoding/json`) for GitHub, GitLab, Slack, MS Teams, and OpenAI-compatible BYO-LLM / Ollama adapters — preserving zero-CGO static builds.
+4. **OpenVEX Draft Observation Window Default (`v2.1.0` Implemented)**:
+   - Configurable defaults: `--vex-draft-min-days=7` (`KARON_VEX_DRAFT_MIN_DAYS`) and `--vex-draft-min-snapshots=3` (`KARON_VEX_DRAFT_MIN_SNAPSHOTS`) of continuous unloaded `/proc/<pid>/maps`-verified observation with zero loaded hits.
+5. **BYO-LLM Opt-In Policy (`v2.1.0` Implemented)**:
+   - `KARON_LLM_*` is **disabled by default** and strictly opt-in; deterministic offline-first execution always runs first with clean fallback and explicit `AI-Assisted Draft — Human Review Required` watermarking.

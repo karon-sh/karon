@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Bot, Check, Copy, Download, ExternalLink, FileCode2, FolderOpen, GitBranch, GitCompare, Package, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
+import { ArrowLeft, Bot, Check, Copy, Download, ExternalLink, FileCode2, FolderOpen, GitBranch, GitCompare, GitPullRequest, Package, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
 import { api } from '../api';
-import type { AIFixKit, AppDetailResponse, RemediationBrief, SBOMDiffResponse } from '../types';
+import type {
+  AIFixKit,
+  AppDetailResponse,
+  BotStatusResponse,
+  RemediationBrief,
+  RemediationPRRequest,
+  RemediationPRResponse,
+  SBOMDiffResponse,
+} from '../types';
 import {
   CertStatusBadge,
   EnvBadge,
@@ -13,13 +21,17 @@ import {
   SeverityBadge,
   VulnCountPills,
 } from './Badges';
+import { RemediationPRModal } from './RemediationPRModal';
 
 interface Props {
   appId: string;
   onBack: () => void;
+  canWrite?: boolean;
+  role?: string;
 }
 
-export function AppDetailPage({ appId, onBack }: Props) {
+export function AppDetailPage({ appId, onBack, canWrite = true, role = '' }: Props) {
+  const canOpenFixPR = canWrite && role !== 'security_auditor' && role !== 'viewer';
   const [detail, setDetail] = useState<AppDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -37,6 +49,12 @@ export function AppDetailPage({ appId, onBack }: Props) {
   const [fixKitRetry, setFixKitRetry] = useState(0);
   const [fixMode, setFixMode] = useState<'renovate' | 'claude' | 'copilot'>('renovate');
   const [copiedKey, setCopiedKey] = useState('');
+  const [botStatus, setBotStatus] = useState<BotStatusResponse | null>(null);
+  const [prModalOpen, setPrModalOpen] = useState(false);
+  const [prLoading, setPrLoading] = useState(false);
+  const [prError, setPrError] = useState('');
+  const [prResult, setPrResult] = useState<RemediationPRResponse | null>(null);
+  const [prLastReq, setPrLastReq] = useState<RemediationPRRequest | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +106,24 @@ export function AppDetailPage({ appId, onBack }: Props) {
       cancelled = true;
     };
   }, [subTab, appId, briefRetry]);
+
+  useEffect(() => {
+    if (subTab !== 'autofix') return;
+    let cancelled = false;
+    api
+      .getBotStatus()
+      .then((st) => {
+        if (!cancelled && st && typeof st === 'object' && 'pr_bot_enabled' in st) {
+          setBotStatus(st);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBotStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab]);
 
   useEffect(() => {
     if (subTab !== 'autofix' || fixKit) return;
@@ -174,6 +210,72 @@ export function AppDetailPage({ appId, onBack }: Props) {
   const components = detail.components ?? [];
   const vulnerabilities = detail.vulnerabilities ?? [];
   const tlsCerts = detail.tls_certs ?? [];
+
+  const runRemediationPR = async (req: RemediationPRRequest) => {
+    setPrLastReq(req);
+    setPrModalOpen(true);
+    setPrLoading(true);
+    setPrError('');
+    setPrResult(null);
+    try {
+      const res = await api.createRemediationPR(req);
+      setPrResult(res);
+    } catch (e) {
+      setPrError(String(e));
+    } finally {
+      setPrLoading(false);
+    }
+  };
+
+  const primaryPRTarget = (() => {
+    let best: { package_name: string; current_version: string; target_version: string; cve_id: string; score: number } | null = null;
+    for (const v of vulnerabilities) {
+      for (const t of v.blast_radius || []) {
+        if (!t.package_name) continue;
+        let score = 1;
+        if (v.is_kev) score += 100;
+        if (t.loaded_in_memory || v.confirmed_loaded) score += 50;
+        if (v.severity === 'CRITICAL') score += 30;
+        else if (v.severity === 'HIGH') score += 20;
+        if (t.fixed_version) score += 10;
+        if (!best || score > best.score) {
+          best = {
+            package_name: t.package_name,
+            current_version: t.installed_version || '',
+            target_version: t.fixed_version || '',
+            cve_id: v.id || '',
+            score,
+          };
+        }
+      }
+    }
+    if (best) return best;
+    const firstComp = components[0];
+    if (firstComp?.name) {
+      return {
+        package_name: firstComp.name,
+        current_version: firstComp.version || '',
+        target_version: '',
+        cve_id: '',
+        score: 0,
+      };
+    }
+    return null;
+  })();
+
+  const triggerAppFixPR = (dryRun: boolean) => {
+    const repoUrl = fixKit?.git_repo || processes.find((p) => p.git_repo)?.git_repo || '';
+    runRemediationPR({
+      app_id: app.id,
+      package_name: primaryPRTarget?.package_name || app.name,
+      current_version: primaryPRTarget?.current_version || '',
+      target_version: primaryPRTarget?.target_version || '',
+      cve_id: primaryPRTarget?.cve_id || '',
+      repo_url: repoUrl,
+      dry_run: dryRun,
+      use_llm: Boolean(botStatus?.llm_enabled),
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -787,13 +889,37 @@ export function AppDetailPage({ appId, onBack }: Props) {
                       : ''}
                   </p>
                 </div>
-                <a
-                  href={api.getAppRenovateUrl(app.id, true)}
-                  download="renovate.json"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-                >
-                  <Download className="h-3.5 w-3.5" /> Download renovate.json
-                </a>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => triggerAppFixPR(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/45 bg-indigo-600/25 px-3 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-600/40"
+                  >
+                    <GitPullRequest className="h-3.5 w-3.5" /> Preview Fix PR
+                  </button>
+                  {canOpenFixPR ? (
+                    <button
+                      onClick={() => triggerAppFixPR(false)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                    >
+                      <GitPullRequest className="h-3.5 w-3.5" /> Open Fix PR
+                    </button>
+                  ) : (
+                    <button
+                      disabled
+                      title="Read-only role cannot open live Fix PRs"
+                      className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-500 opacity-60"
+                    >
+                      <GitPullRequest className="h-3.5 w-3.5" /> Open Fix PR
+                    </button>
+                  )}
+                  <a
+                    href={api.getAppRenovateUrl(app.id, true)}
+                    download="renovate.json"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download renovate.json
+                  </a>
+                </div>
               </div>
 
               {/* Mode switcher */}
@@ -871,6 +997,21 @@ export function AppDetailPage({ appId, onBack }: Props) {
           )}
         </div>
       )}
+
+      <RemediationPRModal
+        open={prModalOpen}
+        loading={prLoading}
+        error={prError}
+        result={prResult}
+        botStatus={botStatus}
+        canWrite={canOpenFixPR}
+        onClose={() => setPrModalOpen(false)}
+        onOpenLivePR={
+          prLastReq && canOpenFixPR
+            ? () => runRemediationPR({ ...prLastReq, dry_run: false })
+            : undefined
+        }
+      />
     </div>
   );
 }

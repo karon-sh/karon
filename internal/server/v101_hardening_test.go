@@ -16,7 +16,6 @@ import (
 )
 
 func TestServiceNowIdempotentUpsertAndDXSync(t *testing.T) {
-	t.Parallel()
 	store, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)

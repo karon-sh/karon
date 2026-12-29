@@ -268,7 +268,7 @@ func CheckGitPRMerged(ctx context.Context, cfg GitConfig, prURL string) (merged 
 				return false, "", false, rerr
 			}
 			req.Header.Set("PRIVATE-TOKEN", strings.TrimSpace(cfg.GitLabToken))
-			client := newSafeOutboundHTTPClient(10 * time.Second)
+			client := cfg.httpClient(10 * time.Second)
 			resp, derr := client.Do(req)
 			if derr != nil {
 				return false, "", false, derr

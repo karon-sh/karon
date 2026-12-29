@@ -769,7 +769,7 @@ func (s *Store) getAIRadarWithData(ctx context.Context, acc AccessContext, preAp
 
 func isLocalAIRuntime(rtLower string) bool {
 	switch rtLower {
-	case "ollama", "vllm", "triton", "tgi", "llama.cpp", "llamacpp", "litellm", "localai", "lmstudio", "sglang", "mlflow", "ray", "bentoml":
+	case "ollama", "vllm", "triton", "tgi", "llama-cpp", "llama.cpp", "llamacpp", "litellm", "localai", "lmstudio", "sglang", "mlflow", "ray", "bentoml":
 		return true
 	default:
 		return false

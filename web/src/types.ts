@@ -1182,3 +1182,243 @@ export interface CampaignPRResponse {
   branch: string;
   note: string;
 }
+
+export interface BotStatusResponse {
+  llm_enabled: boolean;
+  llm_model?: string;
+  pr_bot_enabled: boolean;
+  pr_bot_auto_trigger: boolean;
+  pr_bot_max_open_prs: number;
+  pr_bot_cooldown_hours: number;
+  allowed_repos_count: number;
+  slack_bot_enabled: boolean;
+  slack_webhook_enabled: boolean;
+  teams_bot_enabled: boolean;
+  vex_draft_min_days: number;
+  vex_draft_min_snapshots: number;
+}
+
+export interface RemediationPRRequest {
+  app_id: string;
+  package_name: string;
+  current_version?: string;
+  target_version?: string;
+  cve_id?: string;
+  repo_url?: string;
+  manifest_path?: string;
+  manifest_content?: string;
+  dry_run: boolean;
+  use_llm?: boolean;
+}
+
+export interface RemediationPRResponse {
+  mode: 'dry_run' | 'live' | 'preview' | string;
+  provider: 'github' | 'gitlab' | 'generic' | string;
+  app_id: string;
+  app_name: string;
+  environment?: string;
+  team?: string;
+  package_name: string;
+  current_version: string;
+  target_version: string;
+  cve_id?: string;
+  repo_url?: string;
+  repo_slug?: string;
+  branch: string;
+  manifest_path: string;
+  patched: boolean;
+  unified_diff: string;
+  patched_content?: string;
+  title: string;
+  body: string;
+  verification_command: string;
+  pr_url?: string;
+  pr_number?: number;
+  updated_existing_pr?: boolean;
+  confirmed_loaded: boolean;
+  attack_paths_broken: number;
+  cves_eliminated: number;
+  kev_eliminated: number;
+  llm_enriched: boolean;
+  human_merge_required: boolean;
+  note?: string;
+}
+
+export interface SlackTestAlertRequest {
+  send: boolean;
+  channel?: string;
+}
+
+export interface ProactiveKEVAlertResponse {
+  generated_at: string;
+  kev_count: number;
+  confirmed_loaded_count: number;
+  webhook_configured: boolean;
+  sent: boolean;
+  delivery_note: string;
+  summary_text: string;
+  slack_payload: Record<string, unknown>;
+}
+
+export interface VEXDraftEvidence {
+  reachability_verified: boolean;
+  loaded_in_memory: boolean;
+  observed_process_count: number;
+  snapshot_count: number;
+  observation_days: number;
+  window_start: string;
+  window_end: string;
+  purl: string;
+  host_platforms?: string[];
+}
+
+export interface VEXDraft {
+  id: number;
+  cve_id: string;
+  app_id: string;
+  app_name: string;
+  team: string;
+  purl: string;
+  package_name: string;
+  proposed_vex_status: string;
+  justification: string;
+  impact_statement: string;
+  approval_state: 'draft' | 'approved' | 'rejected' | string;
+  status: string;
+  evidence: VEXDraftEvidence;
+  observed_process_count: number;
+  snapshot_count: number;
+  window_start: string;
+  window_end: string;
+  proposed_by: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  review_note?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VEXDraftListResponse {
+  drafts: VEXDraft[];
+  total: number;
+  pending_count: number;
+  approved_count: number;
+  rejected_count: number;
+  min_days: number;
+  min_snapshots: number;
+}
+
+export interface GenerateVEXDraftsRequest {
+  min_days?: number;
+  min_snapshots?: number;
+  app_id?: string;
+}
+
+export interface GenerateVEXDraftsResponse {
+  generated_count: number;
+  min_days: number;
+  min_snapshots: number;
+  drafts: VEXDraft[];
+}
+
+export interface ApproveVEXDraftRequest {
+  status?: string;
+  justification?: string;
+  impact_statement?: string;
+  expires_at?: string;
+  author?: string;
+  review_note?: string;
+}
+
+export interface ApproveVEXDraftResponse {
+  draft: VEXDraft;
+  vex_statement: VEXStatement;
+}
+
+export interface RejectVEXDraftRequest {
+  review_note?: string;
+}
+
+export interface ComplianceDraftNote {
+  control_id: string;
+  article: string;
+  title: string;
+  status: 'WARN' | 'FAIL' | string;
+  verified_metric: string;
+  affected_apps: string[];
+  recommended_actions: string[];
+  deterministic_note: string;
+}
+
+export interface ComplianceDraftNotesResponse {
+  framework: string;
+  title: string;
+  generated_at: string;
+  score_percent: number;
+  failed_controls: number;
+  warn_controls: number;
+  llm_enriched: boolean;
+  ai_narrative_draft?: string;
+  watermark: string;
+  notes: ComplianceDraftNote[];
+}
+
+export interface ExecutiveDiffSnapshot {
+  date: string;
+  org_score: number;
+  hygiene_score: number;
+  org_grade: string;
+  total_apps: number;
+  total_hosts: number;
+  total_processes: number;
+  kev_count: number;
+  unique_cves: number;
+  critical_cves: number;
+  exploitable_cves: number;
+  eol_processes: number;
+  eol_hosts: number;
+  shadow_processes: number;
+  expired_certs: number;
+  expiring_certs: number;
+  high_risk_licenses: number;
+  posture_findings: number;
+}
+
+export interface ExecutiveDiffDeltas {
+  org_score: number;
+  hygiene_score: number;
+  kev_count: number;
+  critical_cves: number;
+  unique_cves: number;
+  eol_processes: number;
+  eol_hosts: number;
+  posture_findings: number;
+  total_apps: number;
+  total_hosts: number;
+  shadow_processes: number;
+  high_risk_licenses: number;
+  expiring_certs: number;
+}
+
+export interface ExecutiveDiffMetric {
+  key: string;
+  label: string;
+  from_value: number;
+  to_value: number;
+  delta: number;
+  trend: 'improved' | 'regressed' | 'unchanged' | string;
+}
+
+export interface ExecutiveDiffResponse {
+  generated_at: string;
+  range: string;
+  from_date: string;
+  to_date: string;
+  overall_trend: 'improved' | 'regressed' | 'unchanged' | string;
+  headline: string;
+  available_dates: string[];
+  from: ExecutiveDiffSnapshot;
+  to: ExecutiveDiffSnapshot;
+  deltas: ExecutiveDiffDeltas;
+  metrics: ExecutiveDiffMetric[];
+}

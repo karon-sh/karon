@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/csv"
 	"fmt"
 	"html"
+	"io"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -214,5 +217,391 @@ func RenderExecutiveBriefingHTML(b *ExecutiveBriefing) string {
 	}
 
 	sb.WriteString(`</div></body></html>`)
+	return sb.String()
+}
+
+// --- Historical Fleet Snapshot Time-Travel & Executive Diff ---
+
+// ExecutiveDiffSnapshot holds all tracked KPIs for one historical metric_date.
+type ExecutiveDiffSnapshot struct {
+	Date             string `json:"date"`
+	OrgScore         int    `json:"org_score"`
+	HygieneScore     int    `json:"hygiene_score"`
+	OrgGrade         string `json:"org_grade"`
+	TotalApps        int    `json:"total_apps"`
+	TotalHosts       int    `json:"total_hosts"`
+	TotalProcesses   int    `json:"total_processes"`
+	KEVCount         int    `json:"kev_count"`
+	UniqueCVEs       int    `json:"unique_cves"`
+	CriticalCVEs     int    `json:"critical_cves"`
+	ExploitableCVEs  int    `json:"exploitable_cves"`
+	EOLProcesses     int    `json:"eol_processes"`
+	EOLHosts         int    `json:"eol_hosts"`
+	ShadowProcesses  int    `json:"shadow_processes"`
+	ExpiredCerts     int    `json:"expired_certs"`
+	ExpiringCerts    int    `json:"expiring_certs"`
+	HighRiskLicenses int    `json:"high_risk_licenses"`
+	PostureFindings  int    `json:"posture_findings"`
+}
+
+// ExecutiveDiffDeltas holds signed deltas (to - from) across key executive metrics.
+type ExecutiveDiffDeltas struct {
+	OrgScore         int `json:"org_score"`
+	HygieneScore     int `json:"hygiene_score"`
+	KEVCount         int `json:"kev_count"`
+	CriticalCVEs     int `json:"critical_cves"`
+	UniqueCVEs       int `json:"unique_cves"`
+	EOLProcesses     int `json:"eol_processes"`
+	EOLHosts         int `json:"eol_hosts"`
+	PostureFindings  int `json:"posture_findings"`
+	TotalApps        int `json:"total_apps"`
+	TotalHosts       int `json:"total_hosts"`
+	ShadowProcesses  int `json:"shadow_processes"`
+	HighRiskLicenses int `json:"high_risk_licenses"`
+	ExpiringCerts    int `json:"expiring_certs"`
+}
+
+// ExecutiveDiffMetric represents one row in the executive time-travel comparison table.
+type ExecutiveDiffMetric struct {
+	Key       string `json:"key"`
+	Label     string `json:"label"`
+	FromValue int    `json:"from_value"`
+	ToValue   int    `json:"to_value"`
+	Delta     int    `json:"delta"`
+	Trend     string `json:"trend"` // improved, regressed, unchanged
+}
+
+// ExecutiveDiffResponse powers GET /api/v1/briefing/diff?from=YYYY-MM-DD&to=YYYY-MM-DD&range=7d|30d&format=json|csv|html.
+type ExecutiveDiffResponse struct {
+	GeneratedAt    string                `json:"generated_at"`
+	Range          string                `json:"range"`
+	FromDate       string                `json:"from_date"`
+	ToDate         string                `json:"to_date"`
+	OverallTrend   string                `json:"overall_trend"` // improved, regressed, unchanged
+	Headline       string                `json:"headline"`
+	AvailableDates []string              `json:"available_dates"`
+	From           ExecutiveDiffSnapshot `json:"from"`
+	To             ExecutiveDiffSnapshot `json:"to"`
+	Deltas         ExecutiveDiffDeltas   `json:"deltas"`
+	Metrics        []ExecutiveDiffMetric `json:"metrics"`
+}
+
+// BuildExecutiveDiff compares two dates in daily_metrics (defaulting to 30d / earliest-vs-latest,
+// or 7d when rangeParam == "7d") and computes exact deltas and trends for UI time-travel & exports.
+func (s *Store) BuildExecutiveDiff(ctx context.Context, fromParam, toParam, rangeParam string) (*ExecutiveDiffResponse, error) {
+	tenantID := TenantFromContext(ctx)
+	rows, err := s.query(ctx, `
+		SELECT metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
+		       shadow_processes, unique_cves, kev_count, exploitable_cves, expired_certs,
+		       expiring_certs, high_risk_licenses, avg_hygiene_score, critical_cves, posture_findings
+		FROM daily_metrics
+		WHERE tenant_id = ?
+		ORDER BY metric_date ASC
+		LIMIT 365
+	`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var points []DailyMetricPoint
+	for rows.Next() {
+		var p DailyMetricPoint
+		if rows.Scan(
+			&p.Date, &p.TotalApps, &p.TotalHosts, &p.TotalProcesses, &p.EOLProcesses, &p.EOLHosts,
+			&p.ShadowProcesses, &p.UniqueCVEs, &p.KEVCount, &p.ExploitableCVEs, &p.ExpiredCerts,
+			&p.ExpiringCerts, &p.HighRiskLicenses, &p.AvgHygieneScore, &p.CriticalCVEs, &p.PostureFindings,
+		) == nil {
+			points = append(points, p)
+		}
+	}
+	rows.Close()
+
+	// If no historical daily_metrics exist yet, record today's live baseline.
+	if len(points) == 0 {
+		_ = s.RecordDailyMetrics(ctx)
+		if ov, oerr := s.GetOverview(ctx); oerr == nil && ov != nil {
+			sc, _ := s.GetScorecards(ctx)
+			score := 100
+			if sc != nil {
+				score = sc.OrgScore
+			}
+			points = append(points, DailyMetricPoint{
+				Date:             time.Now().UTC().Format("2006-01-02"),
+				TotalApps:        ov.TotalApps,
+				TotalHosts:       ov.TotalHosts,
+				TotalProcesses:   ov.TotalProcesses,
+				EOLProcesses:     ov.EOLProcesses,
+				EOLHosts:         ov.EOLHosts,
+				ShadowProcesses:  ov.ShadowProcesses,
+				UniqueCVEs:       ov.UniqueCVEs,
+				KEVCount:         ov.KEVCount,
+				ExploitableCVEs:  ov.ExploitableCVEs,
+				ExpiredCerts:     ov.ExpiredCerts,
+				ExpiringCerts:    ov.ExpiringCerts,
+				HighRiskLicenses: ov.HighRiskLicenses,
+				AvgHygieneScore:  score,
+				CriticalCVEs:     ov.SeverityCounts["CRITICAL"],
+				PostureFindings:  ov.PostureFindings,
+			})
+		}
+	}
+
+	avail := make([]string, 0, len(points))
+	for _, p := range points {
+		avail = append(avail, p.Date)
+	}
+
+	rng := strings.ToLower(strings.TrimSpace(rangeParam))
+	if rng != "7d" && rng != "30d" {
+		if strings.TrimSpace(fromParam) != "" || strings.TrimSpace(toParam) != "" {
+			rng = "custom"
+		} else {
+			rng = "30d"
+		}
+	}
+
+	var fromPt, toPt DailyMetricPoint
+	if len(points) > 0 {
+		// Pick To point
+		toIdx := len(points) - 1
+		if tp := strings.TrimSpace(toParam); tp != "" {
+			for i := len(points) - 1; i >= 0; i-- {
+				if points[i].Date <= tp {
+					toIdx = i
+					break
+				}
+			}
+		}
+		toPt = points[toIdx]
+
+		// Pick From point
+		fromIdx := 0
+		if fp := strings.TrimSpace(fromParam); fp != "" {
+			found := false
+			for i := 0; i <= toIdx; i++ {
+				if points[i].Date >= fp {
+					fromIdx = i
+					found = true
+					break
+				}
+			}
+			if !found {
+				fromIdx = 0
+			}
+		} else {
+			lookbackDays := 30
+			if rng == "7d" {
+				lookbackDays = 7
+			}
+			if tEnd, perr := time.Parse("2006-01-02", toPt.Date); perr == nil {
+				targetStart := tEnd.AddDate(0, 0, -lookbackDays).Format("2006-01-02")
+				for i := 0; i <= toIdx; i++ {
+					if points[i].Date >= targetStart {
+						fromIdx = i
+						break
+					}
+				}
+			}
+		}
+		fromPt = points[fromIdx]
+	}
+
+	toSnap := func(p DailyMetricPoint) ExecutiveDiffSnapshot {
+		return ExecutiveDiffSnapshot{
+			Date:             p.Date,
+			OrgScore:         p.AvgHygieneScore,
+			HygieneScore:     p.AvgHygieneScore,
+			OrgGrade:         gradeForScore(p.AvgHygieneScore),
+			TotalApps:        p.TotalApps,
+			TotalHosts:       p.TotalHosts,
+			TotalProcesses:   p.TotalProcesses,
+			KEVCount:         p.KEVCount,
+			UniqueCVEs:       p.UniqueCVEs,
+			CriticalCVEs:     p.CriticalCVEs,
+			ExploitableCVEs:  p.ExploitableCVEs,
+			EOLProcesses:     p.EOLProcesses,
+			EOLHosts:         p.EOLHosts,
+			ShadowProcesses:  p.ShadowProcesses,
+			ExpiredCerts:     p.ExpiredCerts,
+			ExpiringCerts:    p.ExpiringCerts,
+			HighRiskLicenses: p.HighRiskLicenses,
+			PostureFindings:  p.PostureFindings,
+		}
+	}
+
+	fromS := toSnap(fromPt)
+	toS := toSnap(toPt)
+	deltas := ExecutiveDiffDeltas{
+		OrgScore:         toS.OrgScore - fromS.OrgScore,
+		HygieneScore:     toS.HygieneScore - fromS.HygieneScore,
+		KEVCount:         toS.KEVCount - fromS.KEVCount,
+		CriticalCVEs:     toS.CriticalCVEs - fromS.CriticalCVEs,
+		UniqueCVEs:       toS.UniqueCVEs - fromS.UniqueCVEs,
+		EOLProcesses:     toS.EOLProcesses - fromS.EOLProcesses,
+		EOLHosts:         toS.EOLHosts - fromS.EOLHosts,
+		PostureFindings:  toS.PostureFindings - fromS.PostureFindings,
+		TotalApps:        toS.TotalApps - fromS.TotalApps,
+		TotalHosts:       toS.TotalHosts - fromS.TotalHosts,
+		ShadowProcesses:  toS.ShadowProcesses - fromS.ShadowProcesses,
+		HighRiskLicenses: toS.HighRiskLicenses - fromS.HighRiskLicenses,
+		ExpiringCerts:    (toS.ExpiredCerts + toS.ExpiringCerts) - (fromS.ExpiredCerts + fromS.ExpiringCerts),
+	}
+
+	trendHigherBetter := func(delta int) string {
+		if delta > 0 {
+			return "improved"
+		}
+		if delta < 0 {
+			return "regressed"
+		}
+		return "unchanged"
+	}
+	trendLowerBetter := func(delta int) string {
+		if delta < 0 {
+			return "improved"
+		}
+		if delta > 0 {
+			return "regressed"
+		}
+		return "unchanged"
+	}
+
+	metrics := []ExecutiveDiffMetric{
+		{Key: "hygiene_score", Label: "Org Hygiene Score", FromValue: fromS.HygieneScore, ToValue: toS.HygieneScore, Delta: deltas.HygieneScore, Trend: trendHigherBetter(deltas.HygieneScore)},
+		{Key: "kev_count", Label: "Active CISA KEVs", FromValue: fromS.KEVCount, ToValue: toS.KEVCount, Delta: deltas.KEVCount, Trend: trendLowerBetter(deltas.KEVCount)},
+		{Key: "critical_cves", Label: "Critical CVEs", FromValue: fromS.CriticalCVEs, ToValue: toS.CriticalCVEs, Delta: deltas.CriticalCVEs, Trend: trendLowerBetter(deltas.CriticalCVEs)},
+		{Key: "eol_processes", Label: "EOL Runtimes", FromValue: fromS.EOLProcesses, ToValue: toS.EOLProcesses, Delta: deltas.EOLProcesses, Trend: trendLowerBetter(deltas.EOLProcesses)},
+		{Key: "eol_hosts", Label: "EOL Hosts", FromValue: fromS.EOLHosts, ToValue: toS.EOLHosts, Delta: deltas.EOLHosts, Trend: trendLowerBetter(deltas.EOLHosts)},
+		{Key: "posture_findings", Label: "Posture Findings", FromValue: fromS.PostureFindings, ToValue: toS.PostureFindings, Delta: deltas.PostureFindings, Trend: trendLowerBetter(deltas.PostureFindings)},
+		{Key: "total_apps", Label: "Total Applications", FromValue: fromS.TotalApps, ToValue: toS.TotalApps, Delta: deltas.TotalApps, Trend: "unchanged"},
+		{Key: "total_hosts", Label: "Total Hosts", FromValue: fromS.TotalHosts, ToValue: toS.TotalHosts, Delta: deltas.TotalHosts, Trend: "unchanged"},
+	}
+
+	overall := "unchanged"
+	riskDelta := deltas.KEVCount*5 + deltas.CriticalCVEs*2 + deltas.EOLProcesses + deltas.EOLHosts + deltas.PostureFindings
+	switch {
+	case deltas.HygieneScore > 0 || (deltas.HygieneScore == 0 && riskDelta < 0):
+		overall = "improved"
+	case deltas.HygieneScore < 0 || (deltas.HygieneScore == 0 && riskDelta > 0):
+		overall = "regressed"
+	}
+
+	headline := fmt.Sprintf("Fleet posture %s between %s and %s: Hygiene %+d pts (%d -> %d), CISA KEVs %+d, Critical CVEs %+d, EOL Runtimes %+d, Posture Findings %+d.",
+		overall, fromS.Date, toS.Date, deltas.HygieneScore, fromS.HygieneScore, toS.HygieneScore,
+		deltas.KEVCount, deltas.CriticalCVEs, deltas.EOLProcesses, deltas.PostureFindings)
+
+	return &ExecutiveDiffResponse{
+		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
+		Range:          rng,
+		FromDate:       fromS.Date,
+		ToDate:         toS.Date,
+		OverallTrend:   overall,
+		Headline:       headline,
+		AvailableDates: avail,
+		From:           fromS,
+		To:             toS,
+		Deltas:         deltas,
+		Metrics:        metrics,
+	}, nil
+}
+
+// WriteExecutiveDiffCSV renders an ExecutiveDiffResponse as a downloadable CSV report.
+func WriteExecutiveDiffCSV(w io.Writer, diff *ExecutiveDiffResponse) error {
+	cw := csv.NewWriter(w)
+	if err := cw.Write([]string{"metric", "label", "from_date", "from_value", "to_date", "to_value", "delta", "trend"}); err != nil {
+		return err
+	}
+	if diff != nil {
+		for _, m := range diff.Metrics {
+			if err := cw.Write([]string{
+				sanitizeCSVCell(m.Key),
+				sanitizeCSVCell(m.Label),
+				sanitizeCSVCell(diff.FromDate),
+				strconv.Itoa(m.FromValue),
+				sanitizeCSVCell(diff.ToDate),
+				strconv.Itoa(m.ToValue),
+				fmt.Sprintf("%+d", m.Delta),
+				sanitizeCSVCell(m.Trend),
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// RenderExecutiveDiffHTML generates a standalone print-to-PDF HTML Executive Time-Travel Diff Report.
+func RenderExecutiveDiffHTML(diff *ExecutiveDiffResponse) string {
+	if diff == nil {
+		diff = &ExecutiveDiffResponse{OverallTrend: "unchanged"}
+	}
+	trendClass := "pill-neutral"
+	switch diff.OverallTrend {
+	case "improved":
+		trendClass = "pill-ok"
+	case "regressed":
+		trendClass = "pill-crit"
+	}
+	var sb strings.Builder
+	sb.WriteString(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Karon Executive Fleet Time-Travel Diff Report</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; background: #f8fafc; line-height: 1.5; }
+  .sheet { max-width: 980px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 36px 40px; box-shadow: 0 4px 20px rgba(15,23,42,0.06); }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+  .sub { color: #475569; font-size: 13px; margin-top: 4px; }
+  .headline { background: #f1f5f9; border-left: 4px solid #4f46e5; padding: 12px 16px; border-radius: 6px; font-size: 13.5px; margin-bottom: 20px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }
+  .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; background: #f8fafc; }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; font-weight: 600; }
+  .kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; color: #0f172a; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }
+  th { background: #f1f5f9; font-weight: 600; color: #334155; text-transform: uppercase; font-size: 11px; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+  .pill-ok { background: #d1fae5; color: #065f46; }
+  .pill-crit { background: #ffe4e6; color: #9f1239; }
+  .pill-neutral { background: #e2e8f0; color: #334155; }
+  .print-btn { background: #4f46e5; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 12px; }
+  @media print { body { background: #fff; padding: 0; } .sheet { border: 0; box-shadow: none; padding: 0; } .no-print { display: none; } }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div class="header">
+    <div>
+      <h1>Karon Executive Fleet Time-Travel Diff</h1>
+      <div class="sub">Window: ` + html.EscapeString(diff.FromDate) + ` &rarr; ` + html.EscapeString(diff.ToDate) + ` · Generated ` + html.EscapeString(diff.GeneratedAt) + `</div>
+    </div>
+    <div style="text-align:right">
+      <span class="pill ` + trendClass + `">Trend: ` + html.EscapeString(diff.OverallTrend) + `</span>
+      <div class="no-print" style="margin-top:8px"><button class="print-btn" onclick="window.print()">Print / Save as PDF</button></div>
+    </div>
+  </div>
+  <div class="headline">` + html.EscapeString(diff.Headline) + `</div>
+  <div class="kpis">
+    <div class="kpi"><div class="kpi-label">Hygiene Score Delta</div><div class="kpi-val">` + fmt.Sprintf("%+d pts", diff.Deltas.HygieneScore) + `</div></div>
+    <div class="kpi"><div class="kpi-label">CISA KEV Delta</div><div class="kpi-val">` + fmt.Sprintf("%+d", diff.Deltas.KEVCount) + `</div></div>
+    <div class="kpi"><div class="kpi-label">Critical CVE Delta</div><div class="kpi-val">` + fmt.Sprintf("%+d", diff.Deltas.CriticalCVEs) + `</div></div>
+    <div class="kpi"><div class="kpi-label">EOL Runtimes Delta</div><div class="kpi-val">` + fmt.Sprintf("%+d", diff.Deltas.EOLProcesses) + `</div></div>
+  </div>
+  <table>
+    <thead><tr><th>Metric</th><th>` + html.EscapeString(diff.FromDate) + `</th><th>` + html.EscapeString(diff.ToDate) + `</th><th>Delta</th><th>Trend</th></tr></thead>
+    <tbody>`)
+	for _, m := range diff.Metrics {
+		pc := "pill-neutral"
+		if m.Trend == "improved" {
+			pc = "pill-ok"
+		} else if m.Trend == "regressed" {
+			pc = "pill-crit"
+		}
+		fmt.Fprintf(&sb, `<tr><td><strong>%s</strong></td><td>%d</td><td>%d</td><td>%+d</td><td><span class="pill %s">%s</span></td></tr>`,
+			html.EscapeString(m.Label), m.FromValue, m.ToValue, m.Delta, pc, html.EscapeString(m.Trend))
+	}
+	sb.WriteString(`</tbody></table></div></body></html>`)
 	return sb.String()
 }

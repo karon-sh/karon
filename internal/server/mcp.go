@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/karon-sh/karon/internal/version"
@@ -126,6 +127,54 @@ func mcpToolCatalog() []mcpToolDef {
 			Name:        "karon_list_campaigns",
 			Description: "List active and completed closed-loop remediation campaigns, elimination progress percentages, linked PRs, and stale-deploy targets (merged in Git but not yet deployed to production).",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "karon_get_top_fixes",
+			Description: "Run Karon's Top-3 Fixes Blast-Radius Impact Simulator to rank package upgrades by CISA KEVs eliminated, CONFIRMED LOADED CVEs removed, and live Attack Paths broken (RBAC-scoped, sanitized).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 25, "default": 5, "description": "Maximum number of ranked package upgrades to return (1-25, default 5)"},
+					"team":  map[string]any{"type": "string", "description": "Optional owning team filter (enforced against caller RBAC scope)"},
+					"env":   map[string]any{"type": "string", "description": "Optional environment filter (e.g. prod, staging)"},
+				},
+			},
+		},
+		{
+			Name:        "karon_get_loaded_cves",
+			Description: "Split live production CVEs into CONFIRMED LOADED (verified in memory via /proc/<pid>/maps) vs On-Disk Only noise, with PURLs, fixed versions, and live attack-path exposure flags.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"app_id":   map[string]any{"type": "string", "description": "Optional application ID or name filter"},
+					"kev_only": map[string]any{"type": "boolean", "description": "If true, include only actively exploited CISA KEV vulnerabilities"},
+					"severity": map[string]any{"type": "string", "description": "Optional severity filter (CRITICAL, HIGH, MEDIUM, LOW)"},
+				},
+			},
+		},
+		{
+			Name:        "karon_get_sbom_diff",
+			Description: "Compare two stored CycloneDX SBOM snapshots for an application, reporting added, removed, and upgraded components plus newly introduced CVEs and high-risk licenses.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"app_id":        map[string]any{"type": "string", "description": "Application ID (e.g. order-fulfilment-api::prod) or application name"},
+					"from_snapshot": map[string]any{"type": "integer", "description": "Optional baseline snapshot ID"},
+					"to_snapshot":   map[string]any{"type": "integer", "description": "Optional target snapshot ID"},
+				},
+				"required": []string{"app_id"},
+			},
+		},
+		{
+			Name:        "karon_get_ai_mlbom",
+			Description: "Inspect discovered AI/LLM inference runtimes (Ollama, vLLM, Triton, TGI, llama.cpp, LiteLLM), vector DBs, CycloneDX 1.5 ML-BOM model components, and shadow-ai-exposed / unsafe-ml-pickle findings.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"app_id": map[string]any{"type": "string", "description": "Optional application ID or name filter"},
+					"team":   map[string]any{"type": "string", "description": "Optional owning team filter (enforced against caller RBAC scope)"},
+				},
+			},
 		},
 	}
 }
@@ -264,7 +313,7 @@ func (s *Server) dispatchMCP(ctx context.Context, req mcpRequest, acc AccessCont
 			status = "error"
 		}
 		s.audit.Record(AuditEvent{
-			Action:   "mcp.tool_called",
+			Action:   "mcp.tool.call",
 			Actor:    actor,
 			Role:     acc.Role,
 			SourceIP: sourceIP,
@@ -336,6 +385,37 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		return ""
 	}
 
+	intArg := func(k string, fallback int) int {
+		if args == nil {
+			return fallback
+		}
+		switch v := args[k].(type) {
+		case float64:
+			return int(v)
+		case int:
+			return v
+		case int64:
+			return int(v)
+		case string:
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				return n
+			}
+		}
+		return fallback
+	}
+	boolArg := func(k string) bool {
+		if args == nil {
+			return false
+		}
+		switch v := args[k].(type) {
+		case bool:
+			return v
+		case string:
+			return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
+		}
+		return false
+	}
+
 	switch name {
 	case "karon_overview":
 		ov, err := s.store.GetOverviewForAccess(ctx, acc)
@@ -349,7 +429,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 			out["org_hygiene_score"] = sc.OrgScore
 			out["org_hygiene_grade"] = sc.OrgGrade
 		}
-		return marshalCleanJSON(out), false
+		return marshalSanitizedJSON(out), false
 
 	case "karon_search_blast_radius":
 		q := strArg("query")
@@ -364,7 +444,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if err != nil {
 			return "search filter failed: " + err.Error(), true
 		}
-		return marshalCleanJSON(res), false
+		return marshalSanitizedJSON(res), false
 
 	case "karon_get_app_context":
 		appID := strArg("app_id")
@@ -403,7 +483,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 			"vulnerabilities":  detail.Vulnerabilities,
 			"posture_findings": posture,
 		}
-		return marshalCleanJSON(out), false
+		return marshalSanitizedJSON(out), false
 
 	case "karon_get_fix_kit":
 		appID := strArg("app_id")
@@ -421,7 +501,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if err != nil {
 			return "fix kit error: " + err.Error(), true
 		}
-		return marshalCleanJSON(kit), false
+		return marshalSanitizedJSON(kit), false
 
 	case "karon_get_attack_paths":
 		topo, err := s.store.GetServiceTopology(ctx)
@@ -429,7 +509,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 			return "topology error: " + err.Error(), true
 		}
 		topo = FilterTopologyForAccess(topo, acc)
-		return marshalCleanJSON(map[string]any{
+		return marshalSanitizedJSON(map[string]any{
 			"attack_paths": topo.AttackPaths,
 			"edge_count":   len(topo.Edges),
 			"node_count":   len(topo.Nodes),
@@ -446,7 +526,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 			return "policy evaluation error: " + err.Error(), true
 		}
 		rep = FilterPoliciesForAccess(rep, acc)
-		return marshalCleanJSON(rep), false
+		return marshalSanitizedJSON(rep), false
 
 	case "karon_get_team_scorecards":
 		sc, err := s.store.GetScorecards(ctx)
@@ -454,7 +534,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 			return "scorecards error: " + err.Error(), true
 		}
 		sc = FilterScorecardsForAccess(sc, acc)
-		return marshalCleanJSON(sc), false
+		return marshalSanitizedJSON(sc), false
 
 	case "karon_get_cbom_summary":
 		rep, err := s.store.GetCBOMReport(ctx, acc)
@@ -465,7 +545,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if len(topMigrations) > 15 {
 			topMigrations = topMigrations[:15]
 		}
-		return marshalCleanJSON(map[string]any{
+		return marshalSanitizedJSON(map[string]any{
 			"spec_version":        rep.SpecVersion,
 			"generated_at":        rep.GeneratedAt,
 			"summary":             rep.Summary,
@@ -493,7 +573,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 				"protocol":        e.Protocol,
 			})
 		}
-		return marshalCleanJSON(map[string]any{
+		return marshalSanitizedJSON(map[string]any{
 			"generated_at":        rep.GeneratedAt,
 			"summary":             rep.Summary,
 			"local_models":        rep.LocalModels,
@@ -508,9 +588,298 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if err != nil {
 			return "campaigns error: " + err.Error(), true
 		}
-		return marshalCleanJSON(map[string]any{
+		return marshalSanitizedJSON(map[string]any{
 			"total_campaigns": len(camps),
 			"campaigns":       camps,
+		}), false
+
+	case "karon_get_top_fixes":
+		limit := intArg("limit", 5)
+		if limit < 1 {
+			limit = 1
+		}
+		if limit > 25 {
+			limit = 25
+		}
+		teamFilter := strArg("team")
+		envFilter := strArg("env")
+		scopedAcc := acc
+		if teamFilter != "" {
+			if !acc.CanAccessTeam(teamFilter) {
+				return "access denied: team outside caller RBAC scope", true
+			}
+			scopedAcc.AllowedTeams = []string{teamFilter}
+		}
+		queryLimit := limit
+		if envFilter != "" {
+			queryLimit = 25
+		}
+		sim, err := s.store.SimulateRemediationImpact(ctx, scopedAcc, queryLimit)
+		if err != nil {
+			return "top fixes simulation error: " + err.Error(), true
+		}
+		if envFilter != "" {
+			filteredFixes := make([]RemediationImpactItem, 0, len(sim.TopFixes))
+			for _, fx := range sim.TopFixes {
+				matchedApps := make([]ImpactAppRef, 0, len(fx.AffectedApps))
+				for _, a := range fx.AffectedApps {
+					if strings.EqualFold(strings.TrimSpace(a.Environment), envFilter) {
+						matchedApps = append(matchedApps, a)
+					}
+				}
+				if len(matchedApps) == 0 {
+					continue
+				}
+				fx.AffectedApps = matchedApps
+				fx.AffectedAppsCount = len(matchedApps)
+				fx.Rank = len(filteredFixes) + 1
+				filteredFixes = append(filteredFixes, fx)
+				if len(filteredFixes) >= limit {
+					break
+				}
+			}
+			sim.TopFixes = filteredFixes
+			sim.Limit = limit
+		}
+		return marshalSanitizedJSON(sim), false
+
+	case "karon_get_loaded_cves":
+		appQuery := strArg("app_id")
+		kevOnly := boolArg("kev_only")
+		sevFilter := strings.ToUpper(strArg("severity"))
+		resolvedAppID := ""
+		if appQuery != "" {
+			aid, detail, err := s.resolveAppForMCP(ctx, appQuery, acc)
+			if err != nil {
+				return err.Error(), true
+			}
+			if !acc.CanAccessTeam(detail.App.Team) {
+				return "application not found or access denied", true
+			}
+			resolvedAppID = aid
+		}
+		querySev := sevFilter
+		if kevOnly {
+			querySev = "KEV"
+		}
+		vulns, err := s.store.ListVulnerabilities(ctx, querySev, "", resolvedAppID)
+		if err != nil {
+			return "vulnerabilities query error: " + err.Error(), true
+		}
+		vulns = FilterVulnerabilitiesForAccess(vulns, acc)
+
+		attackPathApps := map[string]bool{}
+		if topo, terr := s.store.GetServiceTopology(ctx); terr == nil && topo != nil {
+			topo = FilterTopologyForAccess(topo, acc)
+			for _, ap := range topo.AttackPaths {
+				if ap.EntryAppID != "" {
+					attackPathApps[ap.EntryAppID] = true
+				}
+				for _, nid := range ap.NodeIDs {
+					attackPathApps[nid] = true
+				}
+			}
+		}
+
+		type loadedTarget struct {
+			AppID             string `json:"app_id"`
+			AppName           string `json:"app_name"`
+			Environment       string `json:"environment"`
+			Team              string `json:"team"`
+			PackageName       string `json:"package_name"`
+			InstalledVersion  string `json:"installed_version"`
+			FixedVersion      string `json:"fixed_version,omitempty"`
+			Ecosystem         string `json:"ecosystem,omitempty"`
+			PURL              string `json:"purl,omitempty"`
+			Exposure          string `json:"exposure,omitempty"`
+			LoadedInMemory    bool   `json:"loaded_in_memory"`
+			AttackPathExposed bool   `json:"attack_path_exposed"`
+		}
+		type loadedCVEItem struct {
+			CVEID             string         `json:"cve_id"`
+			Severity          string         `json:"severity"`
+			CVSSScore         float64        `json:"cvss_score"`
+			IsKEV             bool           `json:"is_kev"`
+			EPSSScore         float64        `json:"epss_score"`
+			Summary           string         `json:"summary"`
+			AttackPathExposed bool           `json:"attack_path_exposed"`
+			Targets           []loadedTarget `json:"targets"`
+		}
+
+		confirmedLoaded := make([]loadedCVEItem, 0)
+		onDiskOnlyIDs := make([]string, 0)
+		kevLoadedCount := 0
+		attackPathExposedCount := 0
+
+		for _, v := range vulns {
+			if v.IsSuppressed {
+				continue
+			}
+			if sevFilter != "" && !strings.EqualFold(v.Severity, sevFilter) {
+				continue
+			}
+			if kevOnly && !v.IsKEV {
+				continue
+			}
+			var loadedTargets []loadedTarget
+			cveOnAttackPath := false
+			hasActiveTarget := false
+			for _, br := range v.BlastRadius {
+				if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+					continue
+				}
+				hasActiveTarget = true
+				if br.LoadedInMemory {
+					onPath := attackPathApps[br.AppID] || br.Exposure == "internet-exposed"
+					if onPath {
+						cveOnAttackPath = true
+					}
+					loadedTargets = append(loadedTargets, loadedTarget{
+						AppID:             br.AppID,
+						AppName:           br.AppName,
+						Environment:       br.Environment,
+						Team:              br.Team,
+						PackageName:       br.PackageName,
+						InstalledVersion:  br.InstalledVersion,
+						FixedVersion:      br.FixedVersion,
+						Ecosystem:         br.Ecosystem,
+						PURL:              br.PURL,
+						Exposure:          br.Exposure,
+						LoadedInMemory:    true,
+						AttackPathExposed: onPath,
+					})
+				}
+			}
+			if !hasActiveTarget {
+				continue
+			}
+			if len(loadedTargets) > 0 {
+				if v.IsKEV {
+					kevLoadedCount++
+				}
+				if cveOnAttackPath {
+					attackPathExposedCount++
+				}
+				confirmedLoaded = append(confirmedLoaded, loadedCVEItem{
+					CVEID:             v.ID,
+					Severity:          v.Severity,
+					CVSSScore:         v.CVSSScore,
+					IsKEV:             v.IsKEV,
+					EPSSScore:         v.EPSSScore,
+					Summary:           v.Summary,
+					AttackPathExposed: cveOnAttackPath,
+					Targets:           loadedTargets,
+				})
+			} else {
+				onDiskOnlyIDs = append(onDiskOnlyIDs, v.ID)
+			}
+		}
+		return marshalSanitizedJSON(map[string]any{
+			"confirmed_loaded_count":    len(confirmedLoaded),
+			"on_disk_only_count":        len(onDiskOnlyIDs),
+			"kev_loaded_count":          kevLoadedCount,
+			"attack_path_exposed_count": attackPathExposedCount,
+			"confirmed_loaded":          confirmedLoaded,
+			"on_disk_only_cve_ids":      onDiskOnlyIDs,
+		}), false
+
+	case "karon_get_sbom_diff":
+		appID := strArg("app_id")
+		if appID == "" {
+			return "app_id parameter is required", true
+		}
+		resolvedID, detail, err := s.resolveAppForMCP(ctx, appID, acc)
+		if err != nil {
+			return err.Error(), true
+		}
+		if !acc.CanAccessTeam(detail.App.Team) {
+			return "application not found or access denied", true
+		}
+		fromSnap := int64(intArg("from_snapshot", 0))
+		toSnap := int64(intArg("to_snapshot", 0))
+		diff, err := s.store.GetAppSBOMDiffRange(ctx, resolvedID, fromSnap, toSnap)
+		if err != nil {
+			return "sbom diff error: " + err.Error(), true
+		}
+		return marshalSanitizedJSON(diff), false
+
+	case "karon_get_ai_mlbom":
+		appQuery := strArg("app_id")
+		teamFilter := strArg("team")
+		scopedAcc := acc
+		if teamFilter != "" {
+			if !acc.CanAccessTeam(teamFilter) {
+				return "access denied: team outside caller RBAC scope", true
+			}
+			scopedAcc.AllowedTeams = []string{teamFilter}
+		}
+		resolvedAppID := ""
+		if appQuery != "" {
+			aid, detail, err := s.resolveAppForMCP(ctx, appQuery, scopedAcc)
+			if err != nil {
+				return err.Error(), true
+			}
+			if !scopedAcc.CanAccessTeam(detail.App.Team) {
+				return "application not found or access denied", true
+			}
+			resolvedAppID = aid
+		}
+		rep, err := s.store.GetAIRadar(ctx, scopedAcc)
+		if err != nil {
+			return "ai ml-bom error: " + err.Error(), true
+		}
+		aiRuntimes := make([]AILocalModelView, 0)
+		vectorDBs := make([]AILocalModelView, 0)
+		mlBOMModels := make([]AILocalModelView, 0)
+		for _, m := range rep.LocalModels {
+			if resolvedAppID != "" && m.AppID != resolvedAppID {
+				continue
+			}
+			switch m.Kind {
+			case "inference_server":
+				aiRuntimes = append(aiRuntimes, m)
+			case "vector_db":
+				vectorDBs = append(vectorDBs, m)
+			case "ml_bom_model":
+				mlBOMModels = append(mlBOMModels, m)
+			}
+		}
+		saasWorkloads := make([]AISaaSLLMWorkload, 0)
+		for _, w := range rep.SaaSLLMWorkloads {
+			if resolvedAppID != "" && w.AppID != resolvedAppID {
+				continue
+			}
+			saasWorkloads = append(saasWorkloads, w)
+		}
+		mcpServers := make([]AIMCPServerView, 0)
+		for _, m := range rep.MCPServers {
+			if resolvedAppID != "" && m.AppID != resolvedAppID {
+				continue
+			}
+			mcpServers = append(mcpServers, m)
+		}
+		aiFindings := make([]SecurityFindingView, 0)
+		if posture, perr := s.store.GetPostureSummary(ctx, "", resolvedAppID); perr == nil && posture != nil {
+			for _, f := range posture.Findings {
+				if !scopedAcc.CanAccessTeam(f.Team) {
+					continue
+				}
+				cid := strings.ToLower(f.CheckID)
+				if strings.Contains(cid, "shadow-ai") || strings.Contains(cid, "unsafe-ml") ||
+					strings.Contains(cid, "pickle") || strings.Contains(cid, "mcp") || strings.HasPrefix(cid, "ai-") {
+					aiFindings = append(aiFindings, f)
+				}
+			}
+		}
+		return marshalSanitizedJSON(map[string]any{
+			"generated_at":       rep.GeneratedAt,
+			"summary":            rep.Summary,
+			"ai_runtimes":        aiRuntimes,
+			"vector_dbs":         vectorDBs,
+			"ml_bom_components":  mlBOMModels,
+			"saas_llm_workloads": saasWorkloads,
+			"mcp_servers":        mcpServers,
+			"ai_findings":        aiFindings,
 		}), false
 
 	default:

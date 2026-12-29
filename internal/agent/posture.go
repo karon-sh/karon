@@ -332,6 +332,10 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 		}
 	}
 
+	for _, f := range AuditDeepHardening(host, procs, DeepHardeningOptions{}) {
+		add(f)
+	}
+
 	return findings
 }
 

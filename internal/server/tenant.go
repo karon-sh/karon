@@ -47,6 +47,8 @@ var TenantScopedTables = []string{
 	"intel_bundle_imports",
 	"remediation_campaigns",
 	"campaign_targets",
+	"bot_actions",
+	"vex_drafts",
 }
 
 // TenantUsageSummary reports live billable/quota resource counts for a single tenant workspace.

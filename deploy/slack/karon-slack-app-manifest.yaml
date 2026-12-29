@@ -1,0 +1,47 @@
+# Karon Slack App Manifest (v2)
+#
+# Quick Setup:
+#   1. Open https://api.slack.com/apps -> "Create New App" -> "From a manifest"
+#   2. Select your Slack workspace and paste this YAML manifest.
+#   3. Replace REPLACE_WITH_YOUR_KARON_URL with your public HTTPS Karon server base URL
+#      (e.g. https://karon.example.org — never commit real signing secrets or tokens).
+#   4. Copy the Signing Secret from Basic Information -> App Credentials into:
+#        KARON_SLACK_SIGNING_SECRET
+#   5. Map allowed Slack channels to explicit RBAC scopes (fail-closed by default):
+#        KARON_SOC_BOT_CHANNEL_SCOPES="C0123SECOPS=admin:*,C0456TEAM=team_member:checkout,C0789AUDIT=security_auditor:*"
+
+display_information:
+  name: Karon
+  description: Runtime landscape, SBOM, CISA KEV alerts & guardrailed remediation bot
+  background_color: "#0F172A"
+
+features:
+  bot_user:
+    display_name: karon
+    always_online: true
+  slash_commands:
+    - command: /karon
+      url: https://REPLACE_WITH_YOUR_KARON_URL/api/v1/bots/slack/commands
+      description: Query live runtime blast radius, Top-3 Fixes, attack paths, PR diffs & VEX drafts
+      usage_hint: "cve <CVE-ID> | blast <pkg> | top-fixes | attack-paths | fix <app> <pkg> | draft-vex <app> <cve> | help"
+      should_escape: false
+
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - commands
+      - incoming-webhook
+
+settings:
+  event_subscriptions:
+    request_url: https://REPLACE_WITH_YOUR_KARON_URL/api/v1/bots/slack/events
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: true
+    request_url: https://REPLACE_WITH_YOUR_KARON_URL/api/v1/bots/slack/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

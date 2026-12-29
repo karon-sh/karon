@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Award,
   BookOpen,
+  Bot,
   Boxes,
   Clock,
   Cpu,
@@ -12,6 +13,7 @@ import {
   FileText,
   GitCommitHorizontal,
   Home,
+  KeyRound,
   Layers,
   Lock,
   LogOut,
@@ -25,7 +27,9 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Target,
   UserCheck,
+  WifiOff,
 } from 'lucide-react';
 import { api } from './api';
 import { OverviewPage } from './components/OverviewPage';
@@ -54,6 +58,7 @@ const ChangesPage = lazy(() => import('./components/ChangesPage').then((m) => ({
 const CompliancePage = lazy(() => import('./components/CompliancePage').then((m) => ({ default: m.CompliancePage })));
 const CBOMPage = lazy(() => import('./components/CBOMPage').then((m) => ({ default: m.CBOMPage })));
 const AIRadarPage = lazy(() => import('./components/AIRadarPage').then((m) => ({ default: m.AIRadarPage })));
+const CampaignsPage = lazy(() => import('./components/CampaignsPage').then((m) => ({ default: m.CampaignsPage })));
 const ScorecardsPage = lazy(() => import('./components/ScorecardsPage').then((m) => ({ default: m.ScorecardsPage })));
 const PoliciesPage = lazy(() => import('./components/PoliciesPage').then((m) => ({ default: m.PoliciesPage })));
 const LicensesPage = lazy(() => import('./components/LicensesPage').then((m) => ({ default: m.LicensesPage })));
@@ -264,23 +269,58 @@ export default function App() {
     );
   }
 
-  const navItems: { id: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
-    { id: 'overview', label: 'Landscape Overview', icon: Activity },
-    { id: 'scorecards', label: 'Scorecards & Trends', icon: Award },
-    { id: 'policies', label: 'Runtime Policies', icon: ShieldCheck },
-    { id: 'posture', label: 'Runtime Hardening', icon: Shield, badge: overview?.posture_findings },
-    { id: 'licenses', label: 'License Risk', icon: Scale, badge: overview?.high_risk_licenses },
-    { id: 'map', label: 'Org Topology Map', icon: Network },
-    { id: 'legacy', label: 'Legacy & EOL Radar', icon: Clock, badge: legacyItems.length },
-    { id: 'changes', label: 'Change Timeline', icon: GitCommitHorizontal, badge: changes.length },
-    { id: 'compliance', label: 'Compliance & Audit', icon: FileCheck2 },
-    { id: 'integrations', label: 'Slack & ServiceNow', icon: Plug },
-    { id: 'apps', label: 'Applications', icon: Boxes, badge: overview ? overview.total_apps : apps.length },
-    { id: 'runtimes', label: 'Runtimes & Folders', icon: Cpu, badge: overview?.total_processes },
-    { id: 'vulnerabilities', label: 'Vulnerabilities (CVEs)', icon: ShieldAlert, badge: overview ? overview.unique_cves : vulns.length },
-    { id: 'components', label: 'Libraries (SBOM)', icon: Layers },
-    { id: 'hosts', label: 'Hosts & OS', icon: Server, badge: overview ? overview.total_hosts : hosts.length },
+  type NavItem = { id: Tab; label: string; icon: typeof Activity; badge?: number };
+  const navPillars: { id: string; title: string; items: NavItem[] }[] = [
+    {
+      id: 'command',
+      title: 'Command Center',
+      items: [
+        { id: 'overview', label: 'Landscape Overview', icon: Activity },
+        { id: 'campaigns', label: 'Remediation Campaigns', icon: Target, badge: overview?.active_campaigns },
+        { id: 'map', label: 'Org Topology Map', icon: Network },
+        { id: 'changes', label: 'Change Timeline', icon: GitCommitHorizontal, badge: changes.length },
+      ],
+    },
+    {
+      id: 'security',
+      title: 'Risk & Security',
+      items: [
+        { id: 'vulnerabilities', label: 'Vulnerabilities (CVEs)', icon: ShieldAlert, badge: overview ? overview.unique_cves : vulns.length },
+        { id: 'posture', label: 'Runtime Hardening', icon: Shield, badge: overview?.posture_findings },
+        { id: 'ai', label: 'AI & MCP Radar', icon: Bot, badge: overview?.ai_apps_count },
+        { id: 'cbom', label: 'Crypto & PQC CBOM', icon: KeyRound, badge: overview?.weak_crypto_assets },
+      ],
+    },
+    {
+      id: 'inventory',
+      title: 'Fleet Inventory',
+      items: [
+        { id: 'apps', label: 'Applications', icon: Boxes, badge: overview ? overview.total_apps : apps.length },
+        { id: 'runtimes', label: 'Runtimes & Folders', icon: Cpu, badge: overview?.total_processes },
+        { id: 'components', label: 'Libraries (SBOM)', icon: Layers },
+        { id: 'hosts', label: 'Hosts & OS', icon: Server, badge: overview ? overview.total_hosts : hosts.length },
+        { id: 'legacy', label: 'Legacy & EOL Radar', icon: Clock, badge: legacyItems.length },
+      ],
+    },
+    {
+      id: 'governance',
+      title: 'Governance & Audit',
+      items: [
+        { id: 'compliance', label: 'Compliance & Audit', icon: FileCheck2 },
+        { id: 'policies', label: 'Runtime Policies', icon: ShieldCheck },
+        { id: 'licenses', label: 'License Risk', icon: Scale, badge: overview?.high_risk_licenses },
+        { id: 'scorecards', label: 'Scorecards & Trends', icon: Award },
+      ],
+    },
+    {
+      id: 'ops',
+      title: 'Platform & Ops',
+      items: [
+        { id: 'integrations', label: 'Slack & ServiceNow', icon: Plug },
+      ],
+    },
   ];
+  const navItems: NavItem[] = navPillars.flatMap((p) => p.items);
 
   return (
     <div className="flex min-h-screen bg-slate-950 text-slate-100">
@@ -305,32 +345,39 @@ export default function App() {
           <Home className="h-3.5 w-3.5 text-slate-500" />
         </button>
 
-        <nav className="flex-1 space-y-1 p-3">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => navigateTab(item.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium transition ${
-                  active
-                    ? 'bg-indigo-600/20 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
-                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon className={`h-4 w-4 ${active ? 'text-indigo-400' : 'text-slate-500'}`} />
-                  {item.label}
-                </span>
-                {item.badge !== undefined && (
-                  <span className="rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <nav aria-label="Console Navigation" className="flex-1 space-y-4 overflow-y-auto p-3">
+          {navPillars.map((pillar) => (
+            <div key={pillar.id} className="space-y-0.5">
+              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+                {pillar.title}
+              </div>
+              {pillar.items.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => navigateTab(item.id)}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
+                      active
+                        ? 'bg-indigo-600/20 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
+                        : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-indigo-400' : 'text-slate-500'}`} />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge !== undefined && (
+                      <span className="ml-1.5 shrink-0 rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="border-t border-slate-800/80 p-4 text-[11px] text-slate-500">
@@ -390,15 +437,24 @@ export default function App() {
               </div>
             </div>
           )}
+          {syncStatus?.offline_mode && (
+            <div className="mb-2 flex items-center justify-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 font-mono text-[10px] font-semibold uppercase text-amber-200">
+              <WifiOff className="h-3 w-3" /> Air-Gapped Offline
+            </div>
+          )}
           <div className="flex items-center justify-between">
             <span>CVE Engine</span>
             <span className="font-mono text-emerald-400">
-              {syncStatus?.grype_available ? 'Grype + OSV + KEV + EPSS' : 'OSV + KEV + EPSS'}
+              {syncStatus?.offline_mode
+                ? 'Offline Intel Bundle'
+                : syncStatus?.grype_available
+                ? 'Grype + OSV + KEV + EPSS'
+                : 'OSV + KEV + EPSS'}
             </span>
           </div>
           <div className="mt-1 flex items-center justify-between">
             <span>SBOM Format</span>
-            <span className="font-mono text-slate-300">CycloneDX 1.5</span>
+            <span className="font-mono text-slate-300">CycloneDX 1.6</span>
           </div>
           <div className="mt-1 flex items-center justify-between">
             <span>Version</span>
@@ -484,12 +540,24 @@ export default function App() {
             </button>
             <button
               onClick={handleSyncCVEs}
-              disabled={syncing || !canAdmin}
-              title={!canAdmin ? 'Admin RBAC role required to trigger global CVE sync' : undefined}
+              disabled={syncing || !canAdmin || Boolean(syncStatus?.offline_mode)}
+              title={
+                syncStatus?.offline_mode
+                  ? 'Server running in --offline air-gap mode; import signed intel bundles under Platform & Ops'
+                  : !canAdmin
+                  ? 'Admin RBAC role required to trigger global CVE sync'
+                  : undefined
+              }
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <ShieldAlert className={`h-3.5 w-3.5 ${syncing ? 'animate-pulse' : ''}`} />
-              {syncing ? 'Syncing OSV.dev...' : !canAdmin ? 'Sync CVEs (Admin)' : 'Sync CVEs'}
+              {syncStatus?.offline_mode
+                ? 'Offline Air-Gap'
+                : syncing
+                ? 'Syncing OSV.dev...'
+                : !canAdmin
+                ? 'Sync CVEs (Admin)'
+                : 'Sync CVEs'}
             </button>
           </div>
         </header>
@@ -627,12 +695,24 @@ export default function App() {
 
               {tab === 'ai' && <AIRadarPage key={`ai-${contentKey}`} onSelectApp={openApp} />}
 
+              {tab === 'campaigns' && (
+                <CampaignsPage
+                  key={`campaigns-${contentKey}`}
+                  onSelectApp={openApp}
+                  canWrite={canWriteVEX}
+                  canAdmin={canAdmin}
+                  onCampaignsUpdated={() => loadAll(true)}
+                />
+              )}
+
               {tab === 'apps' &&
                 (selectedAppId ? (
                   <AppDetailPage
                     key={`appdetail-${selectedAppId}-${contentKey}`}
                     appId={selectedAppId}
                     onBack={closeApp}
+                    canWrite={canWriteVEX}
+                    role={effectiveRole}
                   />
                 ) : (
                   <AppsPage key={`apps-${roleRenderKey}`} apps={apps} onSelectApp={openApp} />
@@ -648,6 +728,8 @@ export default function App() {
                   vulns={vulns}
                   onSelectApp={openApp}
                   canWriteVEX={canWriteVEX}
+                  canAdmin={canAdmin}
+                  role={effectiveRole}
                   onVEXUpdated={() => loadAll(true)}
                 />
               )}
