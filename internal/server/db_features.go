@@ -64,6 +64,8 @@ type priorProcessState struct {
 	IsUnmapped     bool
 }
 
+type driftEventInserter func(appID, appName, evType, sev, summary, details string)
+
 // detectAndRecordHostDrift compares a host's previous live processes & SBOM PURLs against the incoming snapshot
 // and records concrete drift events inside the same database transaction (zero false alerts on first host discovery).
 func (s *Store) detectAndRecordHostDrift(
@@ -73,41 +75,11 @@ func (s *Store) detectAndRecordHostDrift(
 	snap *model.Snapshot,
 ) {
 	tenantID := TenantFromContext(ctx)
-	// Load previous processes on this host
-	rows, err := tx.QueryContext(ctx, rebindSQL(s.dialect, `
-		SELECT app_id, runtime, runtime_version, served_dir, name, is_unmapped
-		FROM processes WHERE tenant_id = ? AND host_id = ?
-	`), tenantID, hostID)
-	if err != nil {
+	prevProcs, ok := s.loadPriorHostProcessesTx(ctx, tx, tenantID, hostID)
+	if !ok {
 		return
 	}
-	var prevProcs []priorProcessState
-	for rows.Next() {
-		var p priorProcessState
-		var unmapped int
-		if rows.Scan(&p.AppID, &p.Runtime, &p.RuntimeVersion, &p.ServedDir, &p.Name, &unmapped) == nil {
-			p.IsUnmapped = unmapped != 0
-			prevProcs = append(prevProcs, p)
-		}
-	}
-	rows.Close()
-
-	// Load previous distinct component PURLs on this host
-	cRows, err := tx.QueryContext(ctx, rebindSQL(s.dialect, `
-		SELECT DISTINCT purl FROM components WHERE tenant_id = ? AND host_id = ? AND purl != ''
-	`), tenantID, hostID)
-	prevPURLs := map[string]bool{}
-	if err == nil {
-		for cRows.Next() {
-			var p string
-			if cRows.Scan(&p) == nil {
-				prevPURLs[p] = true
-			}
-		}
-		cRows.Close()
-	}
-
-	// Skip drift diff on brand-new host first ingestion (no baseline yet)
+	prevPURLs := s.loadPriorHostPURLsTx(ctx, tx, tenantID, hostID)
 	if len(prevProcs) == 0 && len(prevPURLs) == 0 {
 		return
 	}
@@ -119,21 +91,59 @@ func (s *Store) detectAndRecordHostDrift(
 		`, tenantID, nowStr, appID, appName, hostID, hostname, evType, sev, summary, details)
 	}
 
-	// Build previous signature map by (served_dir + runtime) to detect runtime upgrades/downgrades cleanly
+	diffHostProcessesDrift(prevProcs, snap, hostname, defaultAppName, insertEvent)
+	diffHostSBOMDrift(prevPURLs, snap.SBOM.Components, hostname, defaultAppID, defaultAppName, insertEvent)
+}
+
+func (s *Store) loadPriorHostProcessesTx(ctx context.Context, tx *sql.Tx, tenantID, hostID string) ([]priorProcessState, bool) {
+	rows, err := tx.QueryContext(ctx, rebindSQL(s.dialect, `
+		SELECT app_id, runtime, runtime_version, served_dir, name, is_unmapped
+		FROM processes WHERE tenant_id = ? AND host_id = ?
+	`), tenantID, hostID)
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	var prevProcs []priorProcessState
+	for rows.Next() {
+		var p priorProcessState
+		var unmapped int
+		if rows.Scan(&p.AppID, &p.Runtime, &p.RuntimeVersion, &p.ServedDir, &p.Name, &unmapped) == nil {
+			p.IsUnmapped = unmapped != 0
+			prevProcs = append(prevProcs, p)
+		}
+	}
+	return prevProcs, true
+}
+
+func (s *Store) loadPriorHostPURLsTx(ctx context.Context, tx *sql.Tx, tenantID, hostID string) map[string]bool {
+	prevPURLs := map[string]bool{}
+	cRows, err := tx.QueryContext(ctx, rebindSQL(s.dialect, `
+		SELECT DISTINCT purl FROM components WHERE tenant_id = ? AND host_id = ? AND purl != ''
+	`), tenantID, hostID)
+	if err != nil {
+		return prevPURLs
+	}
+	defer cRows.Close()
+	for cRows.Next() {
+		var p string
+		if cRows.Scan(&p) == nil {
+			prevPURLs[p] = true
+		}
+	}
+	return prevPURLs
+}
+
+func diffHostProcessesDrift(prevProcs []priorProcessState, snap *model.Snapshot, hostname, defaultAppName string, insertEvent driftEventInserter) {
 	prevBySlot := map[string]priorProcessState{}
 	for _, pp := range prevProcs {
-		slot := pp.ServedDir + "|" + pp.Runtime
-		prevBySlot[slot] = pp
+		prevBySlot[pp.ServedDir+"|"+pp.Runtime] = pp
 	}
 	newBySlot := map[string]model.ProcessInfo{}
 	for _, np := range snap.Processes {
 		slot := np.ServedDir + "|" + np.Runtime
 		newBySlot[slot] = np
-
-		appName := defaultAppName
-		if np.AppName != "" {
-			appName = np.AppName
-		}
+		appName := firstNonEmpty(np.AppName, defaultAppName)
 		aid := makeAppID(appName, snap.App.Environment)
 
 		if old, existed := prevBySlot[slot]; existed {
@@ -152,7 +162,6 @@ func (s *Store) detectAndRecordHostDrift(
 				fmt.Sprintf("Served folder: %s", firstNonEmpty(np.ServedDir, np.Cwd)))
 		}
 	}
-
 	for slot, old := range prevBySlot {
 		if _, stillRunning := newBySlot[slot]; !stillRunning && old.Runtime != "" {
 			insertEvent(old.AppID, defaultAppName, "process_removed", "info",
@@ -160,11 +169,12 @@ func (s *Store) detectAndRecordHostDrift(
 				fmt.Sprintf("Previous folder: %s", old.ServedDir))
 		}
 	}
+}
 
-	// Diff SBOM PURLs
+func diffHostSBOMDrift(prevPURLs map[string]bool, comps []model.CycloneDXComponent, hostname, defaultAppID, defaultAppName string, insertEvent driftEventInserter) {
 	newPURLs := map[string]bool{}
 	var addedPURLs []string
-	for _, c := range snap.SBOM.Components {
+	for _, c := range comps {
 		if c.PURL == "" {
 			continue
 		}
@@ -179,19 +189,20 @@ func (s *Store) detectAndRecordHostDrift(
 			removedCount++
 		}
 	}
-	if len(addedPURLs) > 0 || removedCount > 0 {
-		sample := addedPURLs
-		if len(sample) > 5 {
-			sample = sample[:5]
-		}
-		detail := ""
-		if len(sample) > 0 {
-			detail = "Added: " + strings.Join(sample, ", ")
-		}
-		insertEvent(defaultAppID, defaultAppName, "sbom_changed", "info",
-			fmt.Sprintf("SBOM changed on %s (%s): +%d / -%d components", hostname, defaultAppName, len(addedPURLs), removedCount),
-			detail)
+	if len(addedPURLs) == 0 && removedCount == 0 {
+		return
 	}
+	sample := addedPURLs
+	if len(sample) > 5 {
+		sample = sample[:5]
+	}
+	detail := ""
+	if len(sample) > 0 {
+		detail = "Added: " + strings.Join(sample, ", ")
+	}
+	insertEvent(defaultAppID, defaultAppName, "sbom_changed", "info",
+		fmt.Sprintf("SBOM changed on %s (%s): +%d / -%d components", hostname, defaultAppName, len(addedPURLs), removedCount),
+		detail)
 }
 
 // RecordChangeEvent explicitly persists a drift/change event (used by seed data and external hooks).

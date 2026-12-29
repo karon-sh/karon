@@ -325,197 +325,187 @@ func (s *Server) dispatchMCP(ctx context.Context, req mcpRequest, acc AccessCont
 	}
 }
 
-func (s *Server) executeMCPTool(ctx context.Context, name string, args map[string]any, acc AccessContext) (string, bool) {
-	strArg := func(k string) string {
-		if args == nil {
-			return ""
-		}
-		if v, ok := args[k].(string); ok {
-			return strings.TrimSpace(v)
-		}
+type mcpToolHandler func(s *Server, ctx context.Context, args map[string]any, acc AccessContext) (string, bool)
+
+var mcpToolDispatch = map[string]mcpToolHandler{
+	"karon_overview":               (*Server).mcpToolOverview,
+	"karon_search_blast_radius":    (*Server).mcpToolSearchBlastRadius,
+	"karon_get_app_context":        (*Server).mcpToolGetAppContext,
+	"karon_get_fix_kit":            (*Server).mcpToolGetFixKit,
+	"karon_get_attack_paths":       (*Server).mcpToolGetAttackPaths,
+	"karon_list_policy_violations": (*Server).mcpToolListPolicyViolations,
+	"karon_get_team_scorecards":    (*Server).mcpToolGetTeamScorecards,
+	"karon_get_cbom_summary":       (*Server).mcpToolGetCBOMSummary,
+	"karon_get_ai_radar":           (*Server).mcpToolGetAIRadar,
+	"karon_list_campaigns":         (*Server).mcpToolListCampaigns,
+}
+
+func mcpStrArg(args map[string]any, k string) string {
+	if args == nil {
 		return ""
 	}
+	if v, ok := args[k].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
 
-	switch name {
-	case "karon_overview":
-		ov, err := s.store.GetOverviewForAccess(ctx, acc)
-		if err != nil {
-			return "error loading overview: " + err.Error(), true
-		}
-		sc, _ := s.store.GetScorecards(ctx)
-		sc = FilterScorecardsForAccess(sc, acc)
-		out := map[string]any{"overview": ov}
-		if sc != nil {
-			out["org_hygiene_score"] = sc.OrgScore
-			out["org_hygiene_grade"] = sc.OrgGrade
-		}
-		return marshalCleanJSON(out), false
-
-	case "karon_search_blast_radius":
-		q := strArg("query")
-		if q == "" {
-			return "query parameter is required", true
-		}
-		res, err := s.store.GlobalSearch(ctx, q)
-		if err != nil {
-			return "search failed: " + err.Error(), true
-		}
-		res, err = s.store.FilterSearchForAccess(ctx, res, acc)
-		if err != nil {
-			return "search filter failed: " + err.Error(), true
-		}
-		return marshalCleanJSON(res), false
-
-	case "karon_get_app_context":
-		appID := strArg("app_id")
-		if appID == "" {
-			return "app_id parameter is required", true
-		}
-		resolvedID, detail, err := s.resolveAppForMCP(ctx, appID, acc)
-		if err != nil {
-			return err.Error(), true
-		}
-		if !acc.CanAccessTeam(detail.App.Team) {
-			return "application not found or access denied", true
-		}
-		// Sanitize out host IPs and raw process cmdlines before returning to AI IDE context
-		runtimes := make([]map[string]any, 0, len(detail.Processes))
-		for _, p := range detail.Processes {
-			runtimes = append(runtimes, map[string]any{
-				"runtime":        p.Runtime,
-				"version":        p.RuntimeVersion,
-				"framework":      p.Framework,
-				"served_dir":     p.ServedDir,
-				"eol_status":     p.EOLStatus,
-				"eol_date":       p.EOLDate,
-				"latest_cycle":   p.LatestCycle,
-				"git_repo":       p.GitRepo,
-				"git_commit":     p.GitCommit,
-				"image_ref":      p.ImageRef,
-				"is_unmapped":    p.IsUnmapped,
-				"deployment_age": p.ArtifactAgeDays,
-			})
-		}
-		posture, _ := s.store.GetPostureSummary(ctx, "", resolvedID)
-		out := map[string]any{
-			"app":              detail.App,
-			"runtimes":         runtimes,
-			"vulnerabilities":  detail.Vulnerabilities,
-			"posture_findings": posture,
-		}
-		return marshalCleanJSON(out), false
-
-	case "karon_get_fix_kit":
-		appID := strArg("app_id")
-		if appID == "" {
-			return "app_id parameter is required", true
-		}
-		resolvedID, detail, err := s.resolveAppForMCP(ctx, appID, acc)
-		if err != nil {
-			return err.Error(), true
-		}
-		if !acc.CanAccessTeam(detail.App.Team) {
-			return "application not found or access denied", true
-		}
-		kit, err := s.store.GenerateAIFixKit(ctx, resolvedID)
-		if err != nil {
-			return "fix kit error: " + err.Error(), true
-		}
-		return marshalCleanJSON(kit), false
-
-	case "karon_get_attack_paths":
-		topo, err := s.store.GetServiceTopology(ctx)
-		if err != nil {
-			return "topology error: " + err.Error(), true
-		}
-		topo = FilterTopologyForAccess(topo, acc)
-		return marshalCleanJSON(map[string]any{
-			"attack_paths": topo.AttackPaths,
-			"edge_count":   len(topo.Edges),
-			"node_count":   len(topo.Nodes),
-		}), false
-
-	case "karon_list_policy_violations":
-		appID := strArg("app_id")
-		failOn := strArg("fail_on")
-		if failOn == "" {
-			failOn = "high"
-		}
-		rep, err := s.store.EvaluatePolicies(ctx, s.policyRules, s.policySource, appID, failOn)
-		if err != nil {
-			return "policy evaluation error: " + err.Error(), true
-		}
-		rep = FilterPoliciesForAccess(rep, acc)
-		return marshalCleanJSON(rep), false
-
-	case "karon_get_team_scorecards":
-		sc, err := s.store.GetScorecards(ctx)
-		if err != nil {
-			return "scorecards error: " + err.Error(), true
-		}
-		sc = FilterScorecardsForAccess(sc, acc)
-		return marshalCleanJSON(sc), false
-
-	case "karon_get_cbom_summary":
-		rep, err := s.store.GetCBOMReport(ctx, acc)
-		if err != nil {
-			return "cbom error: " + err.Error(), true
-		}
-		topMigrations := rep.PriorityMigrations
-		if len(topMigrations) > 15 {
-			topMigrations = topMigrations[:15]
-		}
-		return marshalCleanJSON(map[string]any{
-			"spec_version":        rep.SpecVersion,
-			"generated_at":        rep.GeneratedAt,
-			"summary":             rep.Summary,
-			"algorithms":          rep.Algorithms,
-			"priority_migrations": topMigrations,
-			"crypto_libraries":    len(rep.CryptoLibraries),
-		}), false
-
-	case "karon_get_ai_radar":
-		rep, err := s.store.GetAIRadar(ctx, acc)
-		if err != nil {
-			return "ai radar error: " + err.Error(), true
-		}
-		// Strip raw target IPs from external egress before returning to AI coding agent context
-		egress := make([]map[string]any, 0, len(rep.ExternalLLMEgress))
-		for _, e := range rep.ExternalLLMEgress {
-			egress = append(egress, map[string]any{
-				"source_app_id":   e.SourceAppID,
-				"source_app_name": e.SourceAppName,
-				"environment":     e.Environment,
-				"team":            e.Team,
-				"provider":        e.Provider,
-				"target_host":     e.TargetHost,
-				"target_port":     e.TargetPort,
-				"protocol":        e.Protocol,
-			})
-		}
-		return marshalCleanJSON(map[string]any{
-			"generated_at":        rep.GeneratedAt,
-			"summary":             rep.Summary,
-			"local_models":        rep.LocalModels,
-			"saas_llm_workloads":  rep.SaaSLLMWorkloads,
-			"mcp_servers":         rep.MCPServers,
-			"external_llm_egress": egress,
-			"ai_data_flow_paths":  rep.AIDataFlowPaths,
-		}), false
-
-	case "karon_list_campaigns":
-		camps, err := s.store.ListCampaigns(ctx, acc)
-		if err != nil {
-			return "campaigns error: " + err.Error(), true
-		}
-		return marshalCleanJSON(map[string]any{
-			"total_campaigns": len(camps),
-			"campaigns":       camps,
-		}), false
-
-	default:
+func (s *Server) executeMCPTool(ctx context.Context, name string, args map[string]any, acc AccessContext) (string, bool) {
+	fn, ok := mcpToolDispatch[name]
+	if !ok {
 		return "unknown MCP tool: " + name, true
 	}
+	return fn(s, ctx, args, acc)
+}
+
+func (s *Server) mcpToolOverview(ctx context.Context, _ map[string]any, acc AccessContext) (string, bool) {
+	ov, err := s.store.GetOverviewForAccess(ctx, acc)
+	if err != nil {
+		return "error loading overview: " + err.Error(), true
+	}
+	sc, _ := s.store.GetScorecards(ctx)
+	sc = FilterScorecardsForAccess(sc, acc)
+	out := map[string]any{"overview": ov}
+	if sc != nil {
+		out["org_hygiene_score"] = sc.OrgScore
+		out["org_hygiene_grade"] = sc.OrgGrade
+	}
+	return marshalCleanJSON(out), false
+}
+
+func (s *Server) mcpToolSearchBlastRadius(ctx context.Context, args map[string]any, acc AccessContext) (string, bool) {
+	q := mcpStrArg(args, "query")
+	if q == "" {
+		return "query parameter is required", true
+	}
+	res, err := s.store.GlobalSearch(ctx, q)
+	if err != nil {
+		return "search failed: " + err.Error(), true
+	}
+	res, err = s.store.FilterSearchForAccess(ctx, res, acc)
+	if err != nil {
+		return "search filter failed: " + err.Error(), true
+	}
+	return marshalCleanJSON(res), false
+}
+
+func (s *Server) mcpToolGetAppContext(ctx context.Context, args map[string]any, acc AccessContext) (string, bool) {
+	appID := mcpStrArg(args, "app_id")
+	if appID == "" {
+		return "app_id parameter is required", true
+	}
+	resolvedID, detail, err := s.resolveAppForMCP(ctx, appID, acc)
+	if err != nil {
+		return err.Error(), true
+	}
+	if !acc.CanAccessTeam(detail.App.Team) {
+		return "application not found or access denied", true
+	}
+	// Sanitize out host IPs and raw process cmdlines before returning to AI IDE context
+	runtimes := make([]map[string]any, 0, len(detail.Processes))
+	for _, p := range detail.Processes {
+		runtimes = append(runtimes, map[string]any{
+			"runtime": p.Runtime, "version": p.RuntimeVersion, "framework": p.Framework,
+			"served_dir": p.ServedDir, "eol_status": p.EOLStatus, "eol_date": p.EOLDate,
+			"latest_cycle": p.LatestCycle, "git_repo": p.GitRepo, "git_commit": p.GitCommit,
+			"image_ref": p.ImageRef, "is_unmapped": p.IsUnmapped, "deployment_age": p.ArtifactAgeDays,
+		})
+	}
+	posture, _ := s.store.GetPostureSummary(ctx, "", resolvedID)
+	return marshalCleanJSON(map[string]any{
+		"app": detail.App, "runtimes": runtimes, "vulnerabilities": detail.Vulnerabilities, "posture_findings": posture,
+	}), false
+}
+
+func (s *Server) mcpToolGetFixKit(ctx context.Context, args map[string]any, acc AccessContext) (string, bool) {
+	appID := mcpStrArg(args, "app_id")
+	if appID == "" {
+		return "app_id parameter is required", true
+	}
+	resolvedID, detail, err := s.resolveAppForMCP(ctx, appID, acc)
+	if err != nil {
+		return err.Error(), true
+	}
+	if !acc.CanAccessTeam(detail.App.Team) {
+		return "application not found or access denied", true
+	}
+	kit, err := s.store.GenerateAIFixKit(ctx, resolvedID)
+	if err != nil {
+		return "fix kit error: " + err.Error(), true
+	}
+	return marshalCleanJSON(kit), false
+}
+
+func (s *Server) mcpToolGetAttackPaths(ctx context.Context, _ map[string]any, acc AccessContext) (string, bool) {
+	topo, err := s.store.GetServiceTopology(ctx)
+	if err != nil {
+		return "topology error: " + err.Error(), true
+	}
+	topo = FilterTopologyForAccess(topo, acc)
+	return marshalCleanJSON(map[string]any{
+		"attack_paths": topo.AttackPaths, "edge_count": len(topo.Edges), "node_count": len(topo.Nodes),
+	}), false
+}
+
+func (s *Server) mcpToolListPolicyViolations(ctx context.Context, args map[string]any, acc AccessContext) (string, bool) {
+	appID := mcpStrArg(args, "app_id")
+	failOn := firstNonEmpty(mcpStrArg(args, "fail_on"), "high")
+	rep, err := s.store.EvaluatePolicies(ctx, s.policyRules, s.policySource, appID, failOn)
+	if err != nil {
+		return "policy evaluation error: " + err.Error(), true
+	}
+	return marshalCleanJSON(FilterPoliciesForAccess(rep, acc)), false
+}
+
+func (s *Server) mcpToolGetTeamScorecards(ctx context.Context, _ map[string]any, acc AccessContext) (string, bool) {
+	sc, err := s.store.GetScorecards(ctx)
+	if err != nil {
+		return "scorecards error: " + err.Error(), true
+	}
+	return marshalCleanJSON(FilterScorecardsForAccess(sc, acc)), false
+}
+
+func (s *Server) mcpToolGetCBOMSummary(ctx context.Context, _ map[string]any, acc AccessContext) (string, bool) {
+	rep, err := s.store.GetCBOMReport(ctx, acc)
+	if err != nil {
+		return "cbom error: " + err.Error(), true
+	}
+	topMigrations := rep.PriorityMigrations
+	if len(topMigrations) > 15 {
+		topMigrations = topMigrations[:15]
+	}
+	return marshalCleanJSON(map[string]any{
+		"spec_version": rep.SpecVersion, "generated_at": rep.GeneratedAt, "summary": rep.Summary,
+		"algorithms": rep.Algorithms, "priority_migrations": topMigrations, "crypto_libraries": len(rep.CryptoLibraries),
+	}), false
+}
+
+func (s *Server) mcpToolGetAIRadar(ctx context.Context, _ map[string]any, acc AccessContext) (string, bool) {
+	rep, err := s.store.GetAIRadar(ctx, acc)
+	if err != nil {
+		return "ai radar error: " + err.Error(), true
+	}
+	egress := make([]map[string]any, 0, len(rep.ExternalLLMEgress))
+	for _, e := range rep.ExternalLLMEgress {
+		egress = append(egress, map[string]any{
+			"source_app_id": e.SourceAppID, "source_app_name": e.SourceAppName,
+			"environment": e.Environment, "team": e.Team, "provider": e.Provider,
+			"target_host": e.TargetHost, "target_port": e.TargetPort, "protocol": e.Protocol,
+		})
+	}
+	return marshalCleanJSON(map[string]any{
+		"generated_at": rep.GeneratedAt, "summary": rep.Summary, "local_models": rep.LocalModels,
+		"saas_llm_workloads": rep.SaaSLLMWorkloads, "mcp_servers": rep.MCPServers,
+		"external_llm_egress": egress, "ai_data_flow_paths": rep.AIDataFlowPaths,
+	}), false
+}
+
+func (s *Server) mcpToolListCampaigns(ctx context.Context, _ map[string]any, acc AccessContext) (string, bool) {
+	camps, err := s.store.ListCampaigns(ctx, acc)
+	if err != nil {
+		return "campaigns error: " + err.Error(), true
+	}
+	return marshalCleanJSON(map[string]any{"total_campaigns": len(camps), "campaigns": camps}), false
 }
 
 func (s *Server) readMCPResource(ctx context.Context, uri string, acc AccessContext) (string, error) {

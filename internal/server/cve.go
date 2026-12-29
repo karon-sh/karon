@@ -205,85 +205,115 @@ func (e *CVEEnricher) syncAll(ctx context.Context, force bool) (int, error) {
 	return e.syncAllWithComponents(ctx, force, nil)
 }
 
-func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, overrideComps []DistinctQueryComponent) (int, error) {
+type syncRunConfig struct {
+	runGrype   bool
+	offline    bool
+	prevDigest string
+	prevSyncAt time.Time
+	notifier   *AlertNotifier
+}
+
+func (e *CVEEnricher) beginSyncRun() (syncRunConfig, bool) {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.syncing {
 		e.resyncPending = true
-		e.mu.Unlock()
-		return 0, nil
+		return syncRunConfig{}, false
 	}
 	e.syncing = true
 	e.resyncPending = false
 	useGrype := e.grypeAvailable && e.grypeEnabled
-	runGrype := useGrype && !e.grypeWarming.Load()
-	offline := e.offlineMode
-	prevDigest := e.lastSyncedDigest
-	prevSyncAt := e.lastSyncAt
-	notifier := e.notifier
-	e.mu.Unlock()
+	return syncRunConfig{
+		runGrype:   useGrype && !e.grypeWarming.Load(),
+		offline:    e.offlineMode,
+		prevDigest: e.lastSyncedDigest,
+		prevSyncAt: e.lastSyncAt,
+		notifier:   e.notifier,
+	}, true
+}
 
-	ranFullSync := false
-	currentDigest := ""
-	defer func() {
-		e.mu.Lock()
-		e.syncing = false
-		if ranFullSync {
-			e.lastSyncAt = time.Now().UTC()
-			if currentDigest != "" {
-				e.lastSyncedDigest = currentDigest
-			}
-		}
-		shouldResync := e.resyncPending
-		e.resyncPending = false
-		e.mu.Unlock()
-		if shouldResync {
-			go func() {
-				time.Sleep(2 * time.Second)
-				e.triggerAsyncSync(true, false)
-			}()
-		}
-	}()
-
-	var (
-		comps []DistinctQueryComponent
-		err   error
-	)
-	if overrideComps != nil {
-		comps = overrideComps
-	} else {
-		comps, err = e.store.ListUniqueQueryableComponents(ctx)
-		if err != nil {
-			return 0, err
+func (e *CVEEnricher) finishSyncRun(ranFullSync bool, currentDigest string) {
+	e.mu.Lock()
+	e.syncing = false
+	if ranFullSync {
+		e.lastSyncAt = time.Now().UTC()
+		if currentDigest != "" {
+			e.lastSyncedDigest = currentDigest
 		}
 	}
-	if len(comps) == 0 {
+	shouldResync := e.resyncPending
+	e.resyncPending = false
+	e.mu.Unlock()
+	if shouldResync {
+		go func() {
+			time.Sleep(2 * time.Second)
+			e.triggerAsyncSync(true, false)
+		}()
+	}
+}
+
+func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, overrideComps []DistinctQueryComponent) (int, error) {
+	cfg, acquired := e.beginSyncRun()
+	if !acquired {
 		return 0, nil
 	}
+	ranFullSync := false
+	currentDigest := ""
+	defer func() { e.finishSyncRun(ranFullSync, currentDigest) }()
 
-	// Deduplicate steady-state background syncs when distinct PURLs + Grype readiness are unchanged (<10m).
-	currentDigest = computeComponentSyncDigest(comps, runGrype)
-	if !force && prevDigest != "" && currentDigest == prevDigest && !prevSyncAt.IsZero() && time.Since(prevSyncAt) < 10*time.Minute {
+	comps, err := e.resolveSyncComponents(ctx, overrideComps)
+	if err != nil || len(comps) == 0 {
+		return 0, err
+	}
+
+	currentDigest = computeComponentSyncDigest(comps, cfg.runGrype)
+	if !force && cfg.prevDigest != "" && currentDigest == cfg.prevDigest && !cfg.prevSyncAt.IsZero() && time.Since(cfg.prevSyncAt) < 10*time.Minute {
 		return 0, nil
 	}
 	ranFullSync = true
 
-	// 0. Refresh CISA Known Exploited Vulnerabilities (KEV) catalog (12h cached; zero outbound HTTP in offline mode)
-	if kev := e.store.KEV(); kev != nil {
-		if offline {
-			_ = e.store.RefreshKEVFlags(ctx)
-		} else {
-			kevCtx, kevCancel := context.WithTimeout(ctx, 15*time.Second)
-			if _, err := kev.Refresh(kevCtx, e.httpClient); err == nil {
-				_ = e.store.RefreshKEVFlags(ctx)
-			}
-			kevCancel()
-		}
-	}
+	e.refreshKEVCatalog(ctx, cfg.offline)
+	totalMatched, warnings := e.enrichComponentsFromSources(ctx, comps, cfg.offline, cfg.runGrype)
+	e.refreshEPSSScores(ctx, cfg.offline)
 
+	e.mu.Lock()
+	e.lastSyncCount = totalMatched
+	e.mu.Unlock()
+
+	e.dispatchSyncWebhookAlerts(ctx, cfg.notifier)
+
+	if len(warnings) > 0 && totalMatched == 0 {
+		return totalMatched, fmt.Errorf("%s", strings.Join(warnings, "; "))
+	}
+	return totalMatched, nil
+}
+
+func (e *CVEEnricher) resolveSyncComponents(ctx context.Context, overrideComps []DistinctQueryComponent) ([]DistinctQueryComponent, error) {
+	if overrideComps != nil {
+		return overrideComps, nil
+	}
+	return e.store.ListUniqueQueryableComponents(ctx)
+}
+
+func (e *CVEEnricher) refreshKEVCatalog(ctx context.Context, offline bool) {
+	kev := e.store.KEV()
+	if kev == nil {
+		return
+	}
+	if offline {
+		_ = e.store.RefreshKEVFlags(ctx)
+		return
+	}
+	kevCtx, kevCancel := context.WithTimeout(ctx, 15*time.Second)
+	defer kevCancel()
+	if _, err := kev.Refresh(kevCtx, e.httpClient); err == nil {
+		_ = e.store.RefreshKEVFlags(ctx)
+	}
+}
+
+func (e *CVEEnricher) enrichComponentsFromSources(ctx context.Context, comps []DistinctQueryComponent, offline, runGrype bool) (int, []string) {
 	totalMatched := 0
 	var warnings []string
-
-	// 1. OSV.dev Batch API (skipped strictly in air-gapped --offline mode; rely on imported intel bundle + cached DB)
 	if offline {
 		if cached, cerr := e.store.CountMatchedCachedVulns(ctx, comps); cerr == nil {
 			totalMatched += cached
@@ -298,8 +328,6 @@ func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, ove
 			warnings = append(warnings, osvErr.Error())
 		}
 	}
-
-	// 2. Anchore Grype (serialized via grypeMu; local offline DB still works cleanly in air-gapped mode)
 	if runGrype {
 		bom := buildConsolidatedBOM(comps)
 		gCount, gErr := e.EnrichSBOMWithGrype(ctx, bom)
@@ -309,51 +337,52 @@ func (e *CVEEnricher) syncAllWithComponents(ctx context.Context, force bool, ove
 			warnings = append(warnings, "grype: "+gErr.Error())
 		}
 	}
+	return totalMatched, warnings
+}
 
-	// 2b. Refresh FIRST.org EPSS 30-day exploitation probability scores (offline mode applies imported/local baselines only)
-	if epss := e.store.EPSS(); epss != nil {
-		if cveIDs, err := e.store.ListAllCVEIDs(ctx); err == nil && len(cveIDs) > 0 {
-			if offline {
-				localScores := make(map[string]EPSSScore)
-				for _, cid := range cveIDs {
-					if base, ok := epss.Baseline(cid); ok {
-						localScores[cid] = base
-					}
-				}
-				if len(localScores) > 0 {
-					_ = e.store.UpdateEPSSScores(ctx, localScores)
-				}
-			} else {
-				epssCtx, epssCancel := context.WithTimeout(ctx, 15*time.Second)
-				if scores, err := epss.FetchBatch(epssCtx, e.httpClient, cveIDs); err == nil && len(scores) > 0 {
-					_ = e.store.UpdateEPSSScores(ctx, scores)
-				}
-				epssCancel()
+func (e *CVEEnricher) refreshEPSSScores(ctx context.Context, offline bool) {
+	epss := e.store.EPSS()
+	if epss == nil {
+		return
+	}
+	cveIDs, err := e.store.ListAllCVEIDs(ctx)
+	if err != nil || len(cveIDs) == 0 {
+		return
+	}
+	if offline {
+		localScores := make(map[string]EPSSScore)
+		for _, cid := range cveIDs {
+			if base, ok := epss.Baseline(cid); ok {
+				localScores[cid] = base
 			}
 		}
-	}
-
-	e.mu.Lock()
-	e.lastSyncCount = totalMatched
-	e.mu.Unlock()
-
-	// 3. Fire deduplicated webhook alerts for newly discovered CRITICAL or CISA KEV vulnerabilities
-	if notifier != nil {
-		if vulns, vErr := e.store.ListVulnerabilities(ctx, "", "", ""); vErr == nil {
-			alertCtx, alertCancel := context.WithTimeout(ctx, 15*time.Second)
-			if sent, aErr := notifier.NotifyNewCriticalOrKEV(alertCtx, vulns); aErr != nil {
-				log.Printf("[cve-enricher] alert webhook warning: %v", aErr)
-			} else if sent > 0 {
-				log.Printf("[cve-enricher] dispatched webhook alert for %d new CRITICAL/KEV findings", sent)
-			}
-			alertCancel()
+		if len(localScores) > 0 {
+			_ = e.store.UpdateEPSSScores(ctx, localScores)
 		}
+		return
 	}
+	epssCtx, epssCancel := context.WithTimeout(ctx, 15*time.Second)
+	defer epssCancel()
+	if scores, err := epss.FetchBatch(epssCtx, e.httpClient, cveIDs); err == nil && len(scores) > 0 {
+		_ = e.store.UpdateEPSSScores(ctx, scores)
+	}
+}
 
-	if len(warnings) > 0 && totalMatched == 0 {
-		return totalMatched, fmt.Errorf("%s", strings.Join(warnings, "; "))
+func (e *CVEEnricher) dispatchSyncWebhookAlerts(ctx context.Context, notifier *AlertNotifier) {
+	if notifier == nil {
+		return
 	}
-	return totalMatched, nil
+	vulns, vErr := e.store.ListVulnerabilities(ctx, "", "", "")
+	if vErr != nil {
+		return
+	}
+	alertCtx, alertCancel := context.WithTimeout(ctx, 15*time.Second)
+	defer alertCancel()
+	if sent, aErr := notifier.NotifyNewCriticalOrKEV(alertCtx, vulns); aErr != nil {
+		log.Printf("[cve-enricher] alert webhook warning: %v", aErr)
+	} else if sent > 0 {
+		log.Printf("[cve-enricher] dispatched webhook alert for %d new CRITICAL/KEV findings", sent)
+	}
 }
 
 func computeComponentSyncDigest(comps []DistinctQueryComponent, runGrype bool) string {
@@ -569,10 +598,12 @@ type osvVulnDetail struct {
 	} `json:"affected"`
 }
 
-func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComponent) (int, error) {
-	// Filter PURLs that OSV.dev supports well (skip empty, generic, unknown) and prioritize
-	// fast application-ecosystem PURLs ahead of large OS distro package lists so a slow OS batch
-	// never prevents application CVEs (npm/PyPI/Maven/Go/NuGet) from enriching immediately.
+type osvVulnMatch struct {
+	comp   DistinctQueryComponent
+	vulnID string
+}
+
+func filterAndPrioritizeOSVComponents(comps []DistinctQueryComponent) []DistinctQueryComponent {
 	var appComps, osComps []DistinctQueryComponent
 	for _, c := range comps {
 		p := strings.TrimSpace(c.PURL)
@@ -585,86 +616,110 @@ func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComp
 			appComps = append(appComps, c)
 		}
 	}
-	queryComps := append(appComps, osComps...)
+	return append(appComps, osComps...)
+}
+
+func (e *CVEEnricher) queryOSVBatchChunk(ctx context.Context, chunk []DistinctQueryComponent, batchNum, totalBatches int) ([]osvVulnMatch, error) {
+	reqPayload := osvBatchReq{Queries: make([]osvQuery, len(chunk))}
+	for i, c := range chunk {
+		reqPayload.Queries[i] = osvQuery{Package: &osvPackage{PURL: c.PURL}}
+	}
+	bodyBytes, _ := json.Marshal(reqPayload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.osvBaseURL+"/v1/querybatch", bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := e.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("osv querybatch (batch %d/%d): %w", batchNum, totalBatches, err)
+	}
+	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("osv querybatch status %d", resp.StatusCode)
+	}
+	var batchResp osvBatchResp
+	if err := json.Unmarshal(respBytes, &batchResp); err != nil {
+		return nil, err
+	}
+	var chunkMatches []osvVulnMatch
+	for i, r := range batchResp.Results {
+		if i >= len(chunk) {
+			break
+		}
+		for _, v := range r.Vulns {
+			chunkMatches = append(chunkMatches, osvVulnMatch{comp: chunk[i], vulnID: v.ID})
+		}
+	}
+	return chunkMatches, nil
+}
+
+func (e *CVEEnricher) fetchOSVDetailsConcurrently(ctx context.Context, toFetch []string) map[string]*osvVulnDetail {
+	detailsCache := map[string]*osvVulnDetail{}
+	if len(toFetch) == 0 {
+		return detailsCache
+	}
+	workers := minInt(8, len(toFetch))
+	jobs := make(chan string, len(toFetch))
+	for _, vid := range toFetch {
+		jobs <- vid
+	}
+	close(jobs)
+
+	var (
+		cacheMu sync.Mutex
+		wg      sync.WaitGroup
+	)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for vid := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				if d, err := e.fetchOSVVuln(ctx, vid); err == nil && d != nil {
+					cacheMu.Lock()
+					detailsCache[vid] = d
+					cacheMu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return detailsCache
+}
+
+func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComponent) (int, error) {
+	queryComps := filterAndPrioritizeOSVComponents(comps)
 	if len(queryComps) == 0 {
 		return 0, nil
 	}
 
-	type vulnMatch struct {
-		comp   DistinctQueryComponent
-		vulnID string
-	}
-	var matches []vulnMatch
-	uniqueVulnIDs := map[string]bool{}
-	var batchErr error
-
-	// Batch in chunks of 100 (smaller chunks avoid OSV.dev server-side timeouts on distro PURLs).
 	const batchSize = 100
+	totalBatches := (len(queryComps) + batchSize - 1) / batchSize
+	var matches []osvVulnMatch
+	uniqueVulnIDs := map[string]bool{}
+
 	for start := 0; start < len(queryComps); start += batchSize {
-		end := start + batchSize
-		if end > len(queryComps) {
-			end = len(queryComps)
-		}
-		chunk := queryComps[start:end]
-
-		reqPayload := osvBatchReq{Queries: make([]osvQuery, len(chunk))}
-		for i, c := range chunk {
-			reqPayload.Queries[i] = osvQuery{
-				Package: &osvPackage{PURL: c.PURL},
-			}
-		}
-
-		bodyBytes, _ := json.Marshal(reqPayload)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.osvBaseURL+"/v1/querybatch", bytes.NewReader(bodyBytes))
+		end := minInt(start+batchSize, len(queryComps))
+		chunkMatches, err := e.queryOSVBatchChunk(ctx, queryComps[start:end], start/batchSize+1, totalBatches)
 		if err != nil {
-			batchErr = err
-			break
-		}
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := e.httpClient.Do(req)
-		if err != nil {
-			batchErr = fmt.Errorf("osv querybatch (batch %d/%d): %w", start/batchSize+1, (len(queryComps)+batchSize-1)/batchSize, err)
-			// Preserve matches already found in earlier batches (especially app ecosystems) instead of discarding them.
 			if len(matches) > 0 {
-				log.Printf("[cve-enricher] %v (keeping %d matches from prior batches)", batchErr, len(matches))
-				break
-			}
-			return 0, batchErr
-		}
-		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-		resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			batchErr = fmt.Errorf("osv querybatch status %d", resp.StatusCode)
-			if len(matches) > 0 {
-				log.Printf("[cve-enricher] %v (keeping %d matches from prior batches)", batchErr, len(matches))
-				break
-			}
-			return 0, batchErr
-		}
-
-		var batchResp osvBatchResp
-		if err := json.Unmarshal(respBytes, &batchResp); err != nil {
-			batchErr = err
-			if len(matches) > 0 {
+				log.Printf("[cve-enricher] %v (keeping %d matches from prior batches)", err, len(matches))
 				break
 			}
 			return 0, err
 		}
-
-		for i, r := range batchResp.Results {
-			if i >= len(chunk) {
-				break
-			}
-			for _, v := range r.Vulns {
-				matches = append(matches, vulnMatch{comp: chunk[i], vulnID: v.ID})
-				uniqueVulnIDs[v.ID] = true
-			}
+		for _, m := range chunkMatches {
+			matches = append(matches, m)
+			uniqueVulnIDs[m.vulnID] = true
 		}
 	}
 
-	// Reuse recently cached vulnerabilities in SQLite (24h freshness) so repeat syncs avoid redundant HTTP calls.
 	freshMap, _ := e.store.ListFreshVulnerabilityIDs(ctx, 24*time.Hour)
 	var toFetch []string
 	for vid := range uniqueVulnIDs {
@@ -672,49 +727,12 @@ func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComp
 			toFetch = append(toFetch, vid)
 		}
 	}
-
-	// Fetch uncached vulnerability details concurrently via a bounded worker pool (no silent 150-CVE cap).
-	detailsCache := map[string]*osvVulnDetail{}
-	if len(toFetch) > 0 {
-		const maxWorkers = 8
-		workers := maxWorkers
-		if len(toFetch) < workers {
-			workers = len(toFetch)
-		}
-		jobs := make(chan string, len(toFetch))
-		for _, vid := range toFetch {
-			jobs <- vid
-		}
-		close(jobs)
-
-		var (
-			cacheMu sync.Mutex
-			wg      sync.WaitGroup
-		)
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for vid := range jobs {
-					if ctx.Err() != nil {
-						return
-					}
-					if d, err := e.fetchOSVVuln(ctx, vid); err == nil && d != nil {
-						cacheMu.Lock()
-						detailsCache[vid] = d
-						cacheMu.Unlock()
-					}
-				}
-			}()
-		}
-		wg.Wait()
-	}
+	detailsCache := e.fetchOSVDetailsConcurrently(ctx, toFetch)
 
 	saved := 0
 	for _, m := range matches {
 		if d, ok := detailsCache[m.vulnID]; ok {
-			rec := osvDetailToRecord(d, m.comp)
-			if err := e.store.UpsertVulnerability(ctx, rec); err == nil {
+			if err := e.store.UpsertVulnerability(ctx, osvDetailToRecord(d, m.comp)); err == nil {
 				saved++
 			}
 			continue

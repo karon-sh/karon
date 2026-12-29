@@ -29,127 +29,116 @@ func rebindSQL(dialect dbDialect, query string) string {
 	var b strings.Builder
 	b.Grow(len(query) + 16)
 	paramIdx := 1
-	n := len(query)
-	for i := 0; i < n; {
-		ch := query[i]
-		// PostgreSQL escape string literal (E'...' / e'...' with \' and '' escapes)
-		if (ch == 'E' || ch == 'e') && i+1 < n && query[i+1] == '\'' && (i == 0 || !isSQLIdentChar(query[i-1])) {
-			b.WriteByte(ch)
-			b.WriteByte('\'')
-			i += 2
-			for i < n {
-				b.WriteByte(query[i])
-				if query[i] == '\\' && i+1 < n {
-					b.WriteByte(query[i+1])
-					i += 2
-					continue
-				}
-				if query[i] == '\'' {
-					if i+1 < n && query[i+1] == '\'' {
-						b.WriteByte(query[i+1])
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
+	for i := 0; i < len(query); {
+		if next, ok := scanSQLOpaqueToken(query, i); ok {
+			b.WriteString(query[i:next])
+			i = next
 			continue
 		}
-		// Single-quoted string literal ('...' with '' escapes)
-		if ch == '\'' {
-			b.WriteByte(ch)
-			i++
-			for i < n {
-				b.WriteByte(query[i])
-				if query[i] == '\'' {
-					if i+1 < n && query[i+1] == '\'' {
-						b.WriteByte(query[i+1])
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
-			continue
-		}
-		// Double-quoted identifier ("..." with "" escapes)
-		if ch == '"' {
-			b.WriteByte(ch)
-			i++
-			for i < n {
-				b.WriteByte(query[i])
-				if query[i] == '"' {
-					if i+1 < n && query[i+1] == '"' {
-						b.WriteByte(query[i+1])
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
-			continue
-		}
-		// SQL single-line comment (-- ... \n)
-		if ch == '-' && i+1 < n && query[i+1] == '-' {
-			start := i
-			i += 2
-			for i < n && query[i] != '\n' {
-				i++
-			}
-			b.WriteString(query[start:i])
-			continue
-		}
-		// SQL block comment (/* ... */ with PostgreSQL nesting support)
-		if ch == '/' && i+1 < n && query[i+1] == '*' {
-			start := i
-			i += 2
-			depth := 1
-			for i < n && depth > 0 {
-				if query[i] == '/' && i+1 < n && query[i+1] == '*' {
-					depth++
-					i += 2
-				} else if query[i] == '*' && i+1 < n && query[i+1] == '/' {
-					depth--
-					i += 2
-				} else {
-					i++
-				}
-			}
-			b.WriteString(query[start:i])
-			continue
-		}
-		// PostgreSQL dollar-quoted string ($$...$$ or $tag$...$tag$)
-		if ch == '$' {
-			if tag, ok := matchDollarQuoteTag(query[i:]); ok {
-				b.WriteString(tag)
-				i += len(tag)
-				if end := strings.Index(query[i:], tag); end >= 0 {
-					b.WriteString(query[i : i+end+len(tag)])
-					i += end + len(tag)
-				} else {
-					b.WriteString(query[i:])
-					i = n
-				}
-				continue
-			}
-		}
-		if ch == '?' {
+		if query[i] == '?' {
 			b.WriteByte('$')
 			b.WriteString(strconv.Itoa(paramIdx))
 			paramIdx++
 			i++
 			continue
 		}
-		b.WriteByte(ch)
+		b.WriteByte(query[i])
 		i++
 	}
 	return b.String()
+}
+
+func scanSQLOpaqueToken(query string, i int) (int, bool) {
+	ch := query[i]
+	n := len(query)
+	switch {
+	case (ch == 'E' || ch == 'e') && i+1 < n && query[i+1] == '\'' && (i == 0 || !isSQLIdentChar(query[i-1])):
+		return scanSQLEscapeString(query, i), true
+	case ch == '\'' || ch == '"':
+		return scanSQLQuotedLiteral(query, i, ch), true
+	case ch == '-' && i+1 < n && query[i+1] == '-':
+		return scanSQLLineComment(query, i), true
+	case ch == '/' && i+1 < n && query[i+1] == '*':
+		return scanSQLBlockComment(query, i), true
+	case ch == '$':
+		return scanSQLDollarQuoted(query, i)
+	default:
+		return i, false
+	}
+}
+
+func scanSQLEscapeString(query string, start int) int {
+	n := len(query)
+	i := start + 2
+	for i < n {
+		if query[i] == '\\' && i+1 < n {
+			i += 2
+			continue
+		}
+		if query[i] == '\'' {
+			if i+1 < n && query[i+1] == '\'' {
+				i += 2
+				continue
+			}
+			return i + 1
+		}
+		i++
+	}
+	return n
+}
+
+func scanSQLQuotedLiteral(query string, start int, quote byte) int {
+	n := len(query)
+	i := start + 1
+	for i < n {
+		if query[i] == quote {
+			if i+1 < n && query[i+1] == quote {
+				i += 2
+				continue
+			}
+			return i + 1
+		}
+		i++
+	}
+	return n
+}
+
+func scanSQLLineComment(query string, start int) int {
+	i := start + 2
+	for i < len(query) && query[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func scanSQLBlockComment(query string, start int) int {
+	n := len(query)
+	i := start + 2
+	depth := 1
+	for i < n && depth > 0 {
+		if query[i] == '/' && i+1 < n && query[i+1] == '*' {
+			depth++
+			i += 2
+		} else if query[i] == '*' && i+1 < n && query[i+1] == '/' {
+			depth--
+			i += 2
+		} else {
+			i++
+		}
+	}
+	return i
+}
+
+func scanSQLDollarQuoted(query string, start int) (int, bool) {
+	tag, ok := matchDollarQuoteTag(query[start:])
+	if !ok {
+		return start, false
+	}
+	afterTag := start + len(tag)
+	if end := strings.Index(query[afterTag:], tag); end >= 0 {
+		return afterTag + end + len(tag), true
+	}
+	return len(query), true
 }
 
 func isSQLIdentChar(c byte) bool {

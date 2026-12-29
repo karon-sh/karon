@@ -302,125 +302,156 @@ func (s *Store) EvaluateCompliance(ctx context.Context, framework string) (*Comp
 	return s.EvaluateComplianceWithPacksForAccess(ctx, framework, nil, AccessContext{})
 }
 
+type complianceInventory struct {
+	ov    *OverviewResponse
+	apps  []AppSummary
+	hosts []HostSummary
+	vulns []VulnerabilitySummary
+	certs []TLSCertView
+	procs []ProcessView
+}
+
 // EvaluateComplianceWithPacksForAccess evaluates built-in OR custom YAML compliance packs strictly scoped to acc.
 func (s *Store) EvaluateComplianceWithPacksForAccess(ctx context.Context, framework string, customPacks []ComplianceFrameworkDef, acc AccessContext) (*ComplianceReport, error) {
 	fw := strings.ToLower(strings.TrimSpace(framework))
 	if fw == "" {
 		fw = "dora"
 	}
+	matchedCustom := findCustomCompliancePack(customPacks, fw)
 
-	var matchedCustom *ComplianceFrameworkDef
-	for i := range customPacks {
-		if strings.EqualFold(customPacks[i].ID, fw) {
-			matchedCustom = &customPacks[i]
-			break
+	inv, err := s.loadComplianceInventory(ctx, acc)
+	if err != nil {
+		return nil, err
+	}
+	extra := s.loadComplianceExtraContext(ctx, fw, matchedCustom, inv.procs, acc)
+
+	if matchedCustom != nil {
+		return evaluateCustomCompliancePack(*matchedCustom, inv.ov, inv.apps, inv.hosts, inv.vulns, inv.certs, extra), nil
+	}
+	return evaluateComplianceFromDataWithExtra(fw, inv.ov, inv.apps, inv.hosts, inv.vulns, inv.certs, extra), nil
+}
+
+func findCustomCompliancePack(packs []ComplianceFrameworkDef, fw string) *ComplianceFrameworkDef {
+	for i := range packs {
+		if strings.EqualFold(packs[i].ID, fw) {
+			return &packs[i]
 		}
 	}
+	return nil
+}
 
+func (s *Store) loadComplianceInventory(ctx context.Context, acc AccessContext) (*complianceInventory, error) {
 	ov, err := s.GetOverviewForAccess(ctx, acc)
 	if err != nil {
 		return nil, err
 	}
-	var apps []AppSummary
-	var hosts []HostSummary
-	var vulns []VulnerabilitySummary
-	var certs []TLSCertView
-	var procs []ProcessView
-
-	if acc.IsTeamScoped() {
-		scope, serr := s.resolveScopeSets(ctx, acc)
-		if serr != nil {
-			return nil, serr
-		}
-		apps = scope.apps
-		procs = scope.processes
-		allHosts, herr := s.ListHosts(ctx, "")
-		if herr != nil {
-			return nil, herr
-		}
-		hosts, herr = s.FilterHostsForAccess(ctx, allHosts, acc)
-		if herr != nil {
-			return nil, herr
-		}
-		allVulns, verr := s.ListVulnerabilities(ctx, "", "", "")
-		if verr != nil {
-			return nil, verr
-		}
-		vulns = FilterVulnerabilitiesForAccess(allVulns, acc)
-		allCerts, cerr := s.ListTLSCerts(ctx, "")
-		if cerr != nil {
-			return nil, cerr
-		}
-		certs, cerr = s.FilterCertificatesForAccess(ctx, allCerts, acc)
-		if cerr != nil {
-			return nil, cerr
-		}
-	} else {
-		apps, err = s.ListApps(ctx, "", "", "")
-		if err != nil {
+	inv := &complianceInventory{ov: ov}
+	if !acc.IsTeamScoped() {
+		if inv.apps, err = s.ListApps(ctx, "", "", ""); err != nil {
 			return nil, err
 		}
-		hosts, err = s.ListHosts(ctx, "")
-		if err != nil {
+		if inv.hosts, err = s.ListHosts(ctx, ""); err != nil {
 			return nil, err
 		}
-		vulns, err = s.ListVulnerabilities(ctx, "", "", "")
-		if err != nil {
+		if inv.vulns, err = s.ListVulnerabilities(ctx, "", "", ""); err != nil {
 			return nil, err
 		}
-		certs, err = s.ListTLSCerts(ctx, "")
-		if err != nil {
+		if inv.certs, err = s.ListTLSCerts(ctx, ""); err != nil {
 			return nil, err
 		}
-		procs, _ = s.queryProcesses(ctx, "")
+		inv.procs, _ = s.queryProcesses(ctx, "")
+		return inv, nil
 	}
-
-	// Load extended telemetry for new built-in frameworks or custom YAML packs
-	needExtended := matchedCustom != nil ||
-		fw == "soc2" || fw == "soc-2" ||
-		fw == "fca-pra" || fw == "fca" || fw == "pra" || fw == "ps21-3" ||
-		fw == "eu-ai-act" || fw == "ai-act" || fw == "eu_ai_act"
-
-	var extra *complianceExtraContext
-	if needExtended {
-		extra = &complianceExtraContext{procs: procs}
-		posture, _ := s.GetPostureSummary(ctx, "", "")
-		if posture != nil && acc.IsTeamScoped() {
-			filtered := &PostureSummaryResponse{
-				SeverityCounts: map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0},
-				CheckCounts:    map[string]int{},
-				Findings:       []SecurityFindingView{},
-			}
-			for _, f := range posture.Findings {
-				if acc.CanAccessTeam(f.Team) {
-					filtered.Findings = append(filtered.Findings, f)
-					filtered.SeverityCounts[strings.ToUpper(f.Severity)]++
-					filtered.CheckCounts[f.CheckID]++
-				}
-			}
-			filtered.TotalFindings = len(filtered.Findings)
-			posture = filtered
-		}
-		extra.posture = posture
-		extra.cbom, _ = s.GetCBOMReport(ctx, acc)
-		extra.aiRadar, _ = s.GetAIRadar(ctx, acc)
-
-		if matchedCustom != nil {
-			needComps := false
-			for _, ctrl := range matchedCustom.Controls {
-				if ctrl.Match != nil && (ctrl.Match.ComponentMatch != "" || len(ctrl.Match.LicenseIn) > 0 || ctrl.Match.RequireLoaded) {
-					needComps = true
-					break
-				}
-			}
-			extra.dataset, _ = s.loadPolicyEvalDataset(ctx, acc, "", needComps)
-		}
+	scope, err := s.resolveScopeSets(ctx, acc)
+	if err != nil {
+		return nil, err
 	}
+	inv.apps, inv.procs = scope.apps, scope.processes
+	if inv.hosts, err = s.loadScopedHosts(ctx, acc); err != nil {
+		return nil, err
+	}
+	allVulns, err := s.ListVulnerabilities(ctx, "", "", "")
+	if err != nil {
+		return nil, err
+	}
+	inv.vulns = FilterVulnerabilitiesForAccess(allVulns, acc)
+	if inv.certs, err = s.loadScopedCerts(ctx, acc); err != nil {
+		return nil, err
+	}
+	return inv, nil
+}
 
+func (s *Store) loadScopedHosts(ctx context.Context, acc AccessContext) ([]HostSummary, error) {
+	allHosts, err := s.ListHosts(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return s.FilterHostsForAccess(ctx, allHosts, acc)
+}
+
+func (s *Store) loadScopedCerts(ctx context.Context, acc AccessContext) ([]TLSCertView, error) {
+	allCerts, err := s.ListTLSCerts(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return s.FilterCertificatesForAccess(ctx, allCerts, acc)
+}
+
+func complianceNeedsExtendedTelemetry(fw string, matchedCustom *ComplianceFrameworkDef) bool {
 	if matchedCustom != nil {
-		return evaluateCustomCompliancePack(*matchedCustom, ov, apps, hosts, vulns, certs, extra), nil
+		return true
 	}
-	return evaluateComplianceFromDataWithExtra(fw, ov, apps, hosts, vulns, certs, extra), nil
+	switch fw {
+	case "soc2", "soc-2", "fca-pra", "fca", "pra", "ps21-3", "eu-ai-act", "ai-act", "eu_ai_act":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Store) loadComplianceExtraContext(ctx context.Context, fw string, matchedCustom *ComplianceFrameworkDef, procs []ProcessView, acc AccessContext) *complianceExtraContext {
+	if !complianceNeedsExtendedTelemetry(fw, matchedCustom) {
+		return nil
+	}
+	extra := &complianceExtraContext{procs: procs}
+	posture, _ := s.GetPostureSummary(ctx, "", "")
+	if posture != nil && acc.IsTeamScoped() {
+		posture = filterPostureForAccess(posture, acc)
+	}
+	extra.posture = posture
+	extra.cbom, _ = s.GetCBOMReport(ctx, acc)
+	extra.aiRadar, _ = s.GetAIRadar(ctx, acc)
+	if matchedCustom != nil {
+		extra.dataset, _ = s.loadPolicyEvalDataset(ctx, acc, "", customPackNeedsComponents(*matchedCustom))
+	}
+	return extra
+}
+
+func filterPostureForAccess(posture *PostureSummaryResponse, acc AccessContext) *PostureSummaryResponse {
+	filtered := &PostureSummaryResponse{
+		SeverityCounts: map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0},
+		CheckCounts:    map[string]int{},
+		Findings:       []SecurityFindingView{},
+	}
+	for _, f := range posture.Findings {
+		if !acc.CanAccessTeam(f.Team) {
+			continue
+		}
+		filtered.Findings = append(filtered.Findings, f)
+		filtered.SeverityCounts[strings.ToUpper(f.Severity)]++
+		filtered.CheckCounts[f.CheckID]++
+	}
+	filtered.TotalFindings = len(filtered.Findings)
+	return filtered
+}
+
+func customPackNeedsComponents(pack ComplianceFrameworkDef) bool {
+	for _, ctrl := range pack.Controls {
+		if ctrl.Match != nil && (ctrl.Match.ComponentMatch != "" || len(ctrl.Match.LicenseIn) > 0 || ctrl.Match.RequireLoaded) {
+			return true
+		}
+	}
+	return false
 }
 
 // evaluateComplianceFromData preserves the pure deterministic signature used by compliance oracle tests.
@@ -446,6 +477,36 @@ type complianceMetricEvaluators struct {
 	unsafeModelZero    func(id, art, title string) ComplianceControl
 }
 
+type complianceEvalData struct {
+	ov             *OverviewResponse
+	apps           []AppSummary
+	hosts          []HostSummary
+	certs          []TLSCertView
+	extra          *complianceExtraContext
+	freshHosts     int
+	staleHostNames []string
+	noSBOMApps     []string
+	unownedApps    []string
+	shadowApps     []string
+	eolApps        []string
+	critApps       []string
+	kevApps        []string
+	activeKEVCount int
+	expiredCerts   []string
+	soonCerts      []string
+	weakCerts      []string
+}
+
+func makeComplianceControl(id, art, title, status, metric, details string, affected []string) ComplianceControl {
+	if affected == nil {
+		affected = []string{}
+	}
+	return ComplianceControl{
+		ID: id, Article: art, Title: title, Status: status,
+		Metric: metric, Details: details, AffectedApps: affected,
+	}
+}
+
 func buildComplianceEvaluators(ov *OverviewResponse, apps []AppSummary, hosts []HostSummary, vulns []VulnerabilitySummary, certs []TLSCertView, extra *complianceExtraContext, now time.Time) complianceMetricEvaluators {
 	if ov == nil {
 		ov = &OverviewResponse{}
@@ -453,48 +514,64 @@ func buildComplianceEvaluators(ov *OverviewResponse, apps []AppSummary, hosts []
 	if extra == nil {
 		extra = &complianceExtraContext{}
 	}
+	d := &complianceEvalData{ov: ov, apps: apps, hosts: hosts, certs: certs, extra: extra}
+	d.populateHostFreshness(now)
+	d.populateAppBuckets()
+	d.populateKEVBuckets(vulns)
+	d.populateCertBuckets()
 
-	freshHosts := 0
-	var staleHostNames []string
-	for _, h := range hosts {
+	return complianceMetricEvaluators{
+		inventoryFreshness: d.evalInventoryFreshness,
+		sbomCoverage:       d.evalSBOMCoverage,
+		kevZero:            d.evalKEVZero,
+		critCVE:            d.evalCritCVE,
+		eolZero:            d.evalEOLZero,
+		shadowOwnership:    d.evalShadowOwnership,
+		tlsHygiene:         d.evalTLSHygiene,
+		weakCryptoZero:     d.evalWeakCryptoZero,
+		postureHardening:   d.evalPostureHardening,
+		provenanceCoverage: d.evalProvenanceCoverage,
+		aiInventory:        d.evalAIInventory,
+		mcpHardening:       d.evalMCPHardening,
+		shadowAIZero:       d.evalShadowAIZero,
+		aiDataFlowZero:     d.evalAIDataFlowZero,
+		unsafeModelZero:    d.evalUnsafeModelZero,
+	}
+}
+
+func (d *complianceEvalData) populateHostFreshness(now time.Time) {
+	for _, h := range d.hosts {
 		if t, err := time.Parse(time.RFC3339, h.LastSeenAt); err == nil && now.Sub(t) <= 24*time.Hour {
-			freshHosts++
+			d.freshHosts++
 		} else {
-			staleHostNames = append(staleHostNames, h.Hostname)
+			d.staleHostNames = append(d.staleHostNames, h.Hostname)
 		}
 	}
+}
 
-	var (
-		noSBOMApps   []string
-		unownedApps  []string
-		shadowApps   []string
-		eolApps      []string
-		critApps     []string
-		kevApps      []string
-		expiredCerts []string
-		soonCerts    []string
-		weakCerts    []string
-	)
-	for _, a := range apps {
+func (d *complianceEvalData) populateAppBuckets() {
+	for _, a := range d.apps {
 		if a.ComponentCount == 0 {
-			noSBOMApps = append(noSBOMApps, a.Name)
+			d.noSBOMApps = append(d.noSBOMApps, a.Name)
 		}
 		if isUnownedApp(a) {
-			unownedApps = append(unownedApps, a.Name)
+			d.unownedApps = append(d.unownedApps, a.Name)
 		}
 		if a.HasShadow {
-			shadowApps = append(shadowApps, a.Name)
+			d.shadowApps = append(d.shadowApps, a.Name)
 		}
 		if a.HasEOL {
-			eolApps = append(eolApps, a.Name)
+			d.eolApps = append(d.eolApps, a.Name)
 		}
 		if a.VulnCounts["CRITICAL"] > 0 {
-			critApps = append(critApps, a.Name)
+			d.critApps = append(d.critApps, a.Name)
 		}
 	}
+}
+
+func (d *complianceEvalData) populateKEVBuckets(vulns []VulnerabilitySummary) {
 	kevAppSet := map[string]bool{}
 	sawAnyKEV := false
-	activeKEVCount := 0
 	for _, v := range vulns {
 		if !v.IsKEV {
 			continue
@@ -511,362 +588,358 @@ func buildComplianceEvaluators(ov *OverviewResponse, apps []AppSummary, hosts []
 			hasActiveTarget = true
 			if br.AppName != "" && !kevAppSet[br.AppName] {
 				kevAppSet[br.AppName] = true
-				kevApps = append(kevApps, br.AppName)
+				d.kevApps = append(d.kevApps, br.AppName)
 			}
 		}
 		if hasActiveTarget {
-			activeKEVCount++
+			d.activeKEVCount++
 		}
 	}
 	if !sawAnyKEV {
-		activeKEVCount = ov.KEVCount
+		d.activeKEVCount = d.ov.KEVCount
 	}
-	for _, c := range certs {
+}
+
+func (d *complianceEvalData) populateCertBuckets() {
+	for _, c := range d.certs {
 		lbl := fmt.Sprintf("%s (%s:%d)", c.SubjectCN, c.Hostname, c.Port)
-		qs := c.QuantumStatus
-		if qs == "" {
-			qs = classifyServerQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, c.SignatureAlgo, c.WeakAlgo, c.TLSVersion)
-		}
-		if qs == "weak_classic" || c.WeakAlgo || isServerWeakTLSVersion(c.TLSVersion) {
-			weakCerts = append(weakCerts, lbl)
+		if isCertWeakClassic(c) {
+			d.weakCerts = append(d.weakCerts, lbl)
 		}
 		if c.IsExpired || c.Status == "expired" {
-			expiredCerts = append(expiredCerts, lbl)
+			d.expiredCerts = append(d.expiredCerts, lbl)
 		} else if c.Status == "expiring_soon" || c.WeakAlgo {
-			soonCerts = append(soonCerts, lbl)
+			d.soonCerts = append(d.soonCerts, lbl)
 		}
 	}
+}
 
-	mkCtrl := func(id, art, title, status, metric, details string, affected []string) ComplianceControl {
-		if affected == nil {
-			affected = []string{}
-		}
-		return ComplianceControl{
-			ID: id, Article: art, Title: title, Status: status,
-			Metric: metric, Details: details, AffectedApps: affected,
-		}
+func (d *complianceEvalData) evalInventoryFreshness(id, art, title string) ComplianceControl {
+	status := "PASS"
+	if len(d.hosts) == 0 || len(d.staleHostNames) > 0 {
+		status = "WARN"
 	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d/%d hosts reported <24h", d.freshHosts, len(d.hosts)),
+		"Continuous agent discovery confirms live OS, process, and served-folder telemetry freshness.",
+		d.staleHostNames)
+}
 
-	return complianceMetricEvaluators{
-		inventoryFreshness: func(id, art, title string) ComplianceControl {
-			status := "PASS"
-			if len(hosts) == 0 || len(staleHostNames) > 0 {
-				status = "WARN"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d/%d hosts reported <24h", freshHosts, len(hosts)),
-				"Continuous agent discovery confirms live OS, process, and served-folder telemetry freshness.",
-				staleHostNames)
-		},
-		sbomCoverage: func(id, art, title string) ComplianceControl {
-			covered := len(apps) - len(noSBOMApps)
-			status := "PASS"
-			if len(apps) == 0 {
-				status = "WARN"
-			} else if len(noSBOMApps) > 0 {
-				status = "FAIL"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d/%d apps with CycloneDX 1.6 SBOM", covered, len(apps)),
-				"Every production workload must maintain an accurate third-party library & OS package bill of materials.",
-				noSBOMApps)
-		},
-		kevZero: func(id, art, title string) ComplianceControl {
-			status := "PASS"
-			if activeKEVCount > 0 {
-				status = "FAIL"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d active CISA KEVs", activeKEVCount),
-				"Actively exploited vulnerabilities (CISA KEV) require immediate emergency remediation.",
-				kevApps)
-		},
-		critCVE: func(id, art, title string) ComplianceControl {
-			crit := ov.SeverityCounts["CRITICAL"]
-			status := "PASS"
-			if crit > 0 {
-				status = "FAIL"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d CRITICAL CVE instances", crit),
-				"Critical severity CVEs must be patched within policy SLA across production workloads.",
-				critApps)
-		},
-		eolZero: func(id, art, title string) ComplianceControl {
-			status := "PASS"
-			if ov.EOLProcesses > 0 || ov.EOLHosts > 0 {
-				status = "FAIL"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d EOL runtimes · %d EOL hosts", ov.EOLProcesses, ov.EOLHosts),
-				"Unsupported End-of-Life runtimes and operating systems lack upstream security maintenance.",
-				eolApps)
-		},
-		shadowOwnership: func(id, art, title string) ComplianceControl {
-			combined := append([]string{}, shadowApps...)
-			for _, u := range unownedApps {
-				if !containsStr(combined, u) {
-					combined = append(combined, u)
-				}
-			}
-			status := "PASS"
-			if len(shadowApps) > 0 {
-				status = "FAIL"
-			} else if len(unownedApps) > 0 {
-				status = "WARN"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d shadow procs · %d unowned apps", ov.ShadowProcesses, len(unownedApps)),
-				"All running software must map to a formal owning team & application identity.",
-				combined)
-		},
-		tlsHygiene: func(id, art, title string) ComplianceControl {
-			status := "PASS"
-			affected := append([]string{}, expiredCerts...)
-			if len(expiredCerts) > 0 {
-				status = "FAIL"
-			} else if len(soonCerts) > 0 {
-				status = "WARN"
-				affected = soonCerts
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d expired · %d expiring ≤14d (%d total certs)", len(expiredCerts), len(soonCerts), len(certs)),
-				"TLS certificates protecting production endpoints must remain valid with modern cryptographic algorithms.",
-				affected)
-		},
-		weakCryptoZero: func(id, art, title string) ComplianceControl {
-			affected := append([]string{}, expiredCerts...)
-			for _, w := range weakCerts {
-				if !containsStr(affected, w) {
-					affected = append(affected, w)
-				}
-			}
-			weakLibs := 0
-			qScore := 100
-			if extra.cbom != nil {
-				qScore = extra.cbom.Summary.QuantumReadinessScore
-				for _, lib := range extra.cbom.CryptoLibraries {
-					if lib.QuantumStatus == "weak_classic" {
-						weakLibs++
-						lbl := fmt.Sprintf("%s (%s@%s)", lib.AppName, lib.Name, lib.Version)
-						if !containsStr(affected, lbl) {
-							affected = append(affected, lbl)
-						}
-					}
-				}
-			}
-			status := "PASS"
-			if len(expiredCerts) > 0 || len(weakCerts) > 0 || weakLibs > 0 {
-				status = "FAIL"
-			} else if len(soonCerts) > 0 {
-				status = "WARN"
-				affected = soonCerts
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d weak crypto · %d expired · PQC score %d/100", len(weakCerts)+weakLibs, len(expiredCerts), qScore),
-				"Endpoints must enforce TLS 1.2/1.3, RSA >= 2048 or ECDSA P-256+, SHA-256+ signatures, valid certificates, and PQC migration readiness.",
-				affected)
-		},
-		postureHardening: func(id, art, title string) ComplianceControl {
-			var critFindings, highFindings int
-			var affected []string
-			if extra.posture != nil {
-				for _, f := range extra.posture.Findings {
-					sev := strings.ToUpper(f.Severity)
-					if sev == "CRITICAL" {
-						critFindings++
-						if f.AppName != "" && !containsStr(affected, f.AppName) {
-							affected = append(affected, f.AppName)
-						}
-					} else if sev == "HIGH" {
-						highFindings++
-						if f.AppName != "" && !containsStr(affected, f.AppName) {
-							affected = append(affected, f.AppName)
-						}
-					}
-				}
-			}
-			status := "PASS"
-			if critFindings > 0 {
-				status = "FAIL"
-			} else if highFindings > 0 {
-				status = "WARN"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d CRITICAL · %d HIGH runtime hardening findings", critFindings, highFindings),
-				"Workloads must avoid root/privileged execution, exposed debuggers, plaintext credentials, and exposed MCP/AI endpoints.",
-				affected)
-		},
-		provenanceCoverage: func(id, art, title string) ComplianceControl {
-			appHasProv := map[string]bool{}
-			for _, p := range extra.procs {
-				if p.GitRepo != "" || p.GitCommit != "" {
-					appHasProv[p.AppID] = true
-				}
-			}
-			var missing []string
-			for _, a := range apps {
-				if a.ComponentCount == 0 || (len(extra.procs) > 0 && !appHasProv[a.ID]) {
-					if !containsStr(missing, a.Name) {
-						missing = append(missing, a.Name)
-					}
-				}
-			}
-			status := "PASS"
-			if len(apps) == 0 {
-				status = "WARN"
-			} else if len(noSBOMApps) > 0 {
-				status = "FAIL"
-			} else if len(missing) > 0 {
-				status = "WARN"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d/%d apps with SBOM & build provenance", len(apps)-len(missing), len(apps)),
-				"Production software deployments must maintain CycloneDX SBOMs and verifiable source/commit provenance.",
-				missing)
-		},
-		aiInventory: func(id, art, title string) ComplianceControl {
-			aiCount, mlModels := 0, 0
-			var unownedAI []string
-			if extra.aiRadar != nil {
-				aiCount = extra.aiRadar.Summary.TotalAIApps
-				mlModels = extra.aiRadar.Summary.MLBOMModels
-				for _, lm := range extra.aiRadar.LocalModels {
-					if lm.Team == "" || strings.EqualFold(lm.Team, "unassigned") {
-						if !containsStr(unownedAI, lm.AppName) {
-							unownedAI = append(unownedAI, lm.AppName)
-						}
-					}
-				}
-				for _, w := range extra.aiRadar.SaaSLLMWorkloads {
-					if w.IsShadow && !containsStr(unownedAI, w.AppName) {
-						unownedAI = append(unownedAI, w.AppName)
-					}
-				}
-			}
-			status := "PASS"
-			if len(unownedAI) > 0 {
-				status = "WARN"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d AI workloads · %d ML-BOM models · %d unowned", aiCount, mlModels, len(unownedAI)),
-				"All AI inference engines, ML-BOM model weights, and SaaS LLM integrations must be catalogued with accountable owners.",
-				unownedAI)
-		},
-		mcpHardening: func(id, art, title string) ComplianceControl {
-			exposedMCP := 0
-			exposedInf := 0
-			var affected []string
-			if extra.aiRadar != nil {
-				for _, m := range extra.aiRadar.MCPServers {
-					if m.HardeningStatus == "CRITICAL" || m.HardeningStatus == "HIGH" {
-						exposedMCP++
-						if !containsStr(affected, m.AppName) {
-							affected = append(affected, m.AppName)
-						}
-					}
-				}
-				for _, lm := range extra.aiRadar.LocalModels {
-					if lm.Kind == "inference_server" && (lm.Exposure == "internet-exposed" || lm.Exposure == "network-exposed") {
-						exposedInf++
-						if !containsStr(affected, lm.AppName) {
-							affected = append(affected, lm.AppName)
-						}
-					}
-				}
-			}
-			status := "PASS"
-			if exposedMCP > 0 {
-				status = "FAIL"
-			} else if exposedInf > 0 {
-				status = "WARN"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d unhardened/exposed MCP servers · %d exposed local inference engines", exposedMCP, exposedInf),
-				"AI inference endpoints and MCP tool servers must enforce network isolation, authentication, and non-root execution.",
-				affected)
-		},
-		shadowAIZero: func(id, art, title string) ComplianceControl {
-			shadowSDKs := 0
-			egressCount := 0
-			var affected []string
-			if extra.aiRadar != nil {
-				egressCount = len(extra.aiRadar.ExternalLLMEgress)
-				for _, w := range extra.aiRadar.SaaSLLMWorkloads {
-					if w.IsShadow {
-						shadowSDKs++
-						if !containsStr(affected, w.AppName) {
-							affected = append(affected, w.AppName)
-						}
-					}
-				}
-			}
-			status := "PASS"
-			if shadowSDKs > 0 {
-				status = "FAIL"
-			} else if egressCount > 0 {
-				status = "WARN"
-				for _, eg := range extra.aiRadar.ExternalLLMEgress {
-					if !containsStr(affected, eg.SourceAppName) {
-						affected = append(affected, eg.SourceAppName)
-					}
-				}
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d shadow AI workloads · %d external LLM API egress paths", shadowSDKs, egressCount),
-				"External SaaS LLM SDKs and outbound AI API connections must be formally owned and approved under AI governance policy.",
-				affected)
-		},
-		aiDataFlowZero: func(id, art, title string) ComplianceControl {
-			critFlows, highFlows := 0, 0
-			var affected []string
-			if extra.aiRadar != nil {
-				for _, f := range extra.aiRadar.AIDataFlowPaths {
-					if strings.EqualFold(f.Severity, "CRITICAL") {
-						critFlows++
-					} else {
-						highFlows++
-					}
-					if !containsStr(affected, f.AppName) {
-						affected = append(affected, f.AppName)
-					}
-				}
-			}
-			status := "PASS"
-			if critFlows > 0 {
-				status = "FAIL"
-			} else if highFlows > 0 {
-				status = "WARN"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d CRITICAL · %d HIGH datastore-to-external-AI flows", critFlows, highFlows),
-				"Applications accessing Tier-1/production datastores must prevent unreviewed PII/regulated data exfiltration to external SaaS LLMs.",
-				affected)
-		},
-		unsafeModelZero: func(id, art, title string) ComplianceControl {
-			unsafeCount := 0
-			var affected []string
-			if extra.aiRadar != nil {
-				for _, lm := range extra.aiRadar.LocalModels {
-					if lm.UnsafeFormat {
-						unsafeCount++
-						lbl := fmt.Sprintf("%s (%s)", lm.AppName, firstNonEmpty(lm.ModelName, lm.ModelFormat))
-						if !containsStr(affected, lbl) {
-							affected = append(affected, lbl)
-						}
-					}
-				}
-			}
-			status := "PASS"
-			if unsafeCount > 0 {
-				status = "FAIL"
-			}
-			return mkCtrl(id, art, title, status,
-				fmt.Sprintf("%d unsafe pickle-serialized model artifacts", unsafeCount),
-				"Production ML pipelines must load safe tensor formats (safetensors / GGUF / ONNX) rather than arbitrary-code-executing pickle weights (.pkl/.pt/.ckpt).",
-				affected)
-		},
+func (d *complianceEvalData) evalSBOMCoverage(id, art, title string) ComplianceControl {
+	covered := len(d.apps) - len(d.noSBOMApps)
+	status := "PASS"
+	if len(d.apps) == 0 {
+		status = "WARN"
+	} else if len(d.noSBOMApps) > 0 {
+		status = "FAIL"
 	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d/%d apps with CycloneDX 1.6 SBOM", covered, len(d.apps)),
+		"Every production workload must maintain an accurate third-party library & OS package bill of materials.",
+		d.noSBOMApps)
+}
+
+func (d *complianceEvalData) evalKEVZero(id, art, title string) ComplianceControl {
+	status := "PASS"
+	if d.activeKEVCount > 0 {
+		status = "FAIL"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d active CISA KEVs", d.activeKEVCount),
+		"Actively exploited vulnerabilities (CISA KEV) require immediate emergency remediation.",
+		d.kevApps)
+}
+
+func (d *complianceEvalData) evalCritCVE(id, art, title string) ComplianceControl {
+	crit := d.ov.SeverityCounts["CRITICAL"]
+	status := "PASS"
+	if crit > 0 {
+		status = "FAIL"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d CRITICAL CVE instances", crit),
+		"Critical severity CVEs must be patched within policy SLA across production workloads.",
+		d.critApps)
+}
+
+func (d *complianceEvalData) evalEOLZero(id, art, title string) ComplianceControl {
+	status := "PASS"
+	if d.ov.EOLProcesses > 0 || d.ov.EOLHosts > 0 {
+		status = "FAIL"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d EOL runtimes · %d EOL hosts", d.ov.EOLProcesses, d.ov.EOLHosts),
+		"Unsupported End-of-Life runtimes and operating systems lack upstream security maintenance.",
+		d.eolApps)
+}
+
+func (d *complianceEvalData) evalShadowOwnership(id, art, title string) ComplianceControl {
+	combined := append([]string{}, d.shadowApps...)
+	for _, u := range d.unownedApps {
+		if !containsStr(combined, u) {
+			combined = append(combined, u)
+		}
+	}
+	status := "PASS"
+	if len(d.shadowApps) > 0 {
+		status = "FAIL"
+	} else if len(d.unownedApps) > 0 {
+		status = "WARN"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d shadow procs · %d unowned apps", d.ov.ShadowProcesses, len(d.unownedApps)),
+		"All running software must map to a formal owning team & application identity.",
+		combined)
+}
+
+func (d *complianceEvalData) evalTLSHygiene(id, art, title string) ComplianceControl {
+	status := "PASS"
+	affected := append([]string{}, d.expiredCerts...)
+	if len(d.expiredCerts) > 0 {
+		status = "FAIL"
+	} else if len(d.soonCerts) > 0 {
+		status = "WARN"
+		affected = d.soonCerts
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d expired · %d expiring ≤14d (%d total certs)", len(d.expiredCerts), len(d.soonCerts), len(d.certs)),
+		"TLS certificates protecting production endpoints must remain valid with modern cryptographic algorithms.",
+		affected)
+}
+
+func (d *complianceEvalData) evalWeakCryptoZero(id, art, title string) ComplianceControl {
+	affected := append([]string{}, d.expiredCerts...)
+	for _, w := range d.weakCerts {
+		if !containsStr(affected, w) {
+			affected = append(affected, w)
+		}
+	}
+	weakLibs, qScore := 0, 100
+	if d.extra.cbom != nil {
+		qScore = d.extra.cbom.Summary.QuantumReadinessScore
+		for _, lib := range d.extra.cbom.CryptoLibraries {
+			if lib.QuantumStatus != "weak_classic" {
+				continue
+			}
+			weakLibs++
+			lbl := fmt.Sprintf("%s (%s@%s)", lib.AppName, lib.Name, lib.Version)
+			if !containsStr(affected, lbl) {
+				affected = append(affected, lbl)
+			}
+		}
+	}
+	status := "PASS"
+	if len(d.expiredCerts) > 0 || len(d.weakCerts) > 0 || weakLibs > 0 {
+		status = "FAIL"
+	} else if len(d.soonCerts) > 0 {
+		status = "WARN"
+		affected = d.soonCerts
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d weak crypto · %d expired · PQC score %d/100", len(d.weakCerts)+weakLibs, len(d.expiredCerts), qScore),
+		"Endpoints must enforce TLS 1.2/1.3, RSA >= 2048 or ECDSA P-256+, SHA-256+ signatures, valid certificates, and PQC migration readiness.",
+		affected)
+}
+
+func (d *complianceEvalData) evalPostureHardening(id, art, title string) ComplianceControl {
+	var critFindings, highFindings int
+	var affected []string
+	if d.extra.posture != nil {
+		for _, f := range d.extra.posture.Findings {
+			sev := strings.ToUpper(f.Severity)
+			if sev != "CRITICAL" && sev != "HIGH" {
+				continue
+			}
+			if sev == "CRITICAL" {
+				critFindings++
+			} else {
+				highFindings++
+			}
+			if f.AppName != "" && !containsStr(affected, f.AppName) {
+				affected = append(affected, f.AppName)
+			}
+		}
+	}
+	status := "PASS"
+	if critFindings > 0 {
+		status = "FAIL"
+	} else if highFindings > 0 {
+		status = "WARN"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d CRITICAL · %d HIGH runtime hardening findings", critFindings, highFindings),
+		"Workloads must avoid root/privileged execution, exposed debuggers, plaintext credentials, and exposed MCP/AI endpoints.",
+		affected)
+}
+
+func (d *complianceEvalData) evalProvenanceCoverage(id, art, title string) ComplianceControl {
+	appHasProv := map[string]bool{}
+	for _, p := range d.extra.procs {
+		if p.GitRepo != "" || p.GitCommit != "" {
+			appHasProv[p.AppID] = true
+		}
+	}
+	var missing []string
+	for _, a := range d.apps {
+		if (a.ComponentCount == 0 || (len(d.extra.procs) > 0 && !appHasProv[a.ID])) && !containsStr(missing, a.Name) {
+			missing = append(missing, a.Name)
+		}
+	}
+	status := "PASS"
+	if len(d.apps) == 0 {
+		status = "WARN"
+	} else if len(d.noSBOMApps) > 0 {
+		status = "FAIL"
+	} else if len(missing) > 0 {
+		status = "WARN"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d/%d apps with SBOM & build provenance", len(d.apps)-len(missing), len(d.apps)),
+		"Production software deployments must maintain CycloneDX SBOMs and verifiable source/commit provenance.",
+		missing)
+}
+
+func (d *complianceEvalData) evalAIInventory(id, art, title string) ComplianceControl {
+	aiCount, mlModels := 0, 0
+	var unownedAI []string
+	if d.extra.aiRadar != nil {
+		aiCount = d.extra.aiRadar.Summary.TotalAIApps
+		mlModels = d.extra.aiRadar.Summary.MLBOMModels
+		for _, lm := range d.extra.aiRadar.LocalModels {
+			if (lm.Team == "" || strings.EqualFold(lm.Team, "unassigned")) && !containsStr(unownedAI, lm.AppName) {
+				unownedAI = append(unownedAI, lm.AppName)
+			}
+		}
+		for _, w := range d.extra.aiRadar.SaaSLLMWorkloads {
+			if w.IsShadow && !containsStr(unownedAI, w.AppName) {
+				unownedAI = append(unownedAI, w.AppName)
+			}
+		}
+	}
+	status := "PASS"
+	if len(unownedAI) > 0 {
+		status = "WARN"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d AI workloads · %d ML-BOM models · %d unowned", aiCount, mlModels, len(unownedAI)),
+		"All AI inference engines, ML-BOM model weights, and SaaS LLM integrations must be catalogued with accountable owners.",
+		unownedAI)
+}
+
+func (d *complianceEvalData) evalMCPHardening(id, art, title string) ComplianceControl {
+	exposedMCP, exposedInf := 0, 0
+	var affected []string
+	if d.extra.aiRadar != nil {
+		for _, m := range d.extra.aiRadar.MCPServers {
+			if m.HardeningStatus == "CRITICAL" || m.HardeningStatus == "HIGH" {
+				exposedMCP++
+				if !containsStr(affected, m.AppName) {
+					affected = append(affected, m.AppName)
+				}
+			}
+		}
+		for _, lm := range d.extra.aiRadar.LocalModels {
+			if lm.Kind == "inference_server" && (lm.Exposure == "internet-exposed" || lm.Exposure == "network-exposed") {
+				exposedInf++
+				if !containsStr(affected, lm.AppName) {
+					affected = append(affected, lm.AppName)
+				}
+			}
+		}
+	}
+	status := "PASS"
+	if exposedMCP > 0 {
+		status = "FAIL"
+	} else if exposedInf > 0 {
+		status = "WARN"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d unhardened/exposed MCP servers · %d exposed local inference engines", exposedMCP, exposedInf),
+		"AI inference endpoints and MCP tool servers must enforce network isolation, authentication, and non-root execution.",
+		affected)
+}
+
+func (d *complianceEvalData) evalShadowAIZero(id, art, title string) ComplianceControl {
+	shadowSDKs, egressCount := 0, 0
+	var affected []string
+	if d.extra.aiRadar != nil {
+		egressCount = len(d.extra.aiRadar.ExternalLLMEgress)
+		for _, w := range d.extra.aiRadar.SaaSLLMWorkloads {
+			if w.IsShadow {
+				shadowSDKs++
+				if !containsStr(affected, w.AppName) {
+					affected = append(affected, w.AppName)
+				}
+			}
+		}
+	}
+	status := "PASS"
+	if shadowSDKs > 0 {
+		status = "FAIL"
+	} else if egressCount > 0 {
+		status = "WARN"
+		for _, eg := range d.extra.aiRadar.ExternalLLMEgress {
+			if !containsStr(affected, eg.SourceAppName) {
+				affected = append(affected, eg.SourceAppName)
+			}
+		}
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d shadow AI workloads · %d external LLM API egress paths", shadowSDKs, egressCount),
+		"External SaaS LLM SDKs and outbound AI API connections must be formally owned and approved under AI governance policy.",
+		affected)
+}
+
+func (d *complianceEvalData) evalAIDataFlowZero(id, art, title string) ComplianceControl {
+	critFlows, highFlows := 0, 0
+	var affected []string
+	if d.extra.aiRadar != nil {
+		for _, f := range d.extra.aiRadar.AIDataFlowPaths {
+			if strings.EqualFold(f.Severity, "CRITICAL") {
+				critFlows++
+			} else {
+				highFlows++
+			}
+			if !containsStr(affected, f.AppName) {
+				affected = append(affected, f.AppName)
+			}
+		}
+	}
+	status := "PASS"
+	if critFlows > 0 {
+		status = "FAIL"
+	} else if highFlows > 0 {
+		status = "WARN"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d CRITICAL · %d HIGH datastore-to-external-AI flows", critFlows, highFlows),
+		"Applications accessing Tier-1/production datastores must prevent unreviewed PII/regulated data exfiltration to external SaaS LLMs.",
+		affected)
+}
+
+func (d *complianceEvalData) evalUnsafeModelZero(id, art, title string) ComplianceControl {
+	unsafeCount := 0
+	var affected []string
+	if d.extra.aiRadar != nil {
+		for _, lm := range d.extra.aiRadar.LocalModels {
+			if !lm.UnsafeFormat {
+				continue
+			}
+			unsafeCount++
+			lbl := fmt.Sprintf("%s (%s)", lm.AppName, firstNonEmpty(lm.ModelName, lm.ModelFormat))
+			if !containsStr(affected, lbl) {
+				affected = append(affected, lbl)
+			}
+		}
+	}
+	status := "PASS"
+	if unsafeCount > 0 {
+		status = "FAIL"
+	}
+	return makeComplianceControl(id, art, title, status,
+		fmt.Sprintf("%d unsafe pickle-serialized model artifacts", unsafeCount),
+		"Production ML pipelines must load safe tensor formats (safetensors / GGUF / ONNX) rather than arbitrary-code-executing pickle weights (.pkl/.pt/.ckpt).",
+		affected)
 }
 
 func (e complianceMetricEvaluators) evalByKey(key, id, art, title string) ComplianceControl {

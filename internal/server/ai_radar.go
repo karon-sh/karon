@@ -138,17 +138,34 @@ func (s *Store) GetAIRadar(ctx context.Context, acc AccessContext) (*AIRadarRepo
 	return s.getAIRadarWithData(ctx, acc, nil, nil, nil)
 }
 
-func (s *Store) getAIRadarWithData(ctx context.Context, acc AccessContext, preApps []AppSummary, preProcs []ProcessView, preHosts []HostSummary) (*AIRadarReport, error) {
-	now := time.Now().UTC()
-	report := &AIRadarReport{
-		GeneratedAt:       now.Format(time.RFC3339),
-		LocalModels:       []AILocalModelView{},
-		SaaSLLMWorkloads:  []AISaaSLLMWorkload{},
-		MCPServers:        []AIMCPServerView{},
-		ExternalLLMEgress: []AIExternalEgressView{},
-		AIDataFlowPaths:   []AIDataFlowRisk{},
-	}
+type aiSaasAcc struct {
+	workload  AISaaSLLMWorkload
+	providers map[string]bool
+	seenSDK   map[string]bool
+}
 
+type aiRadarState struct {
+	report               *AIRadarReport
+	appByID              map[string]AppSummary
+	allowedAppIDs        map[string]bool
+	hostNameByID         map[string]string
+	hostPlatformByID     map[string]string
+	expByApp             map[string]string
+	aiAppIDs             map[string]bool
+	mcpByAppHost         map[string]*AIMCPServerView
+	mcpLiveAppIDs        map[string]bool
+	saasByApp            map[string]*aiSaasAcc
+	mcpSDKsByApp         map[string][]string
+	mcpSDKSeen           map[string]bool
+	seenMLModel          map[string]bool
+	datastoresByApp      map[string][]string
+	datastoreSeen        map[string]bool
+	egressProvidersByApp map[string]map[string]bool
+	egressHostsByApp     map[string][]string
+	egressSeen           map[string]bool
+}
+
+func (s *Store) getAIRadarWithData(ctx context.Context, acc AccessContext, preApps []AppSummary, preProcs []ProcessView, preHosts []HostSummary) (*AIRadarReport, error) {
 	apps := preApps
 	if apps == nil {
 		var err error
@@ -157,15 +174,6 @@ func (s *Store) getAIRadarWithData(ctx context.Context, acc AccessContext, preAp
 			return nil, err
 		}
 	}
-	appByID := make(map[string]AppSummary, len(apps))
-	allowedAppIDs := make(map[string]bool, len(apps))
-	for _, a := range apps {
-		if acc.CanAccessTeam(a.Team) {
-			appByID[a.ID] = a
-			allowedAppIDs[a.ID] = true
-		}
-	}
-
 	procs := preProcs
 	if procs == nil {
 		var err error
@@ -174,169 +182,195 @@ func (s *Store) getAIRadarWithData(ctx context.Context, acc AccessContext, preAp
 			return nil, err
 		}
 	}
-	hostNameByID := map[string]string{}
-	hostPlatformByID := map[string]string{}
-	for _, h := range preHosts {
-		hostNameByID[h.ID] = h.Hostname
-		hostPlatformByID[h.ID] = h.Platform
+
+	st := newAIRadarState(apps, preHosts, acc)
+	st.scanProcesses(procs)
+
+	tenantID := TenantFromContext(ctx)
+	s.ensureAIRadarHostMaps(ctx, tenantID, st)
+	s.scanAIComponents(ctx, tenantID, st)
+	st.mergeMCPSDKs()
+	s.mergeAIPostureFindings(ctx, st)
+	s.scanAIEgressEdges(ctx, tenantID, st)
+
+	st.finalizeSaaSWorkloads()
+	st.finalizeMCPServers()
+	st.correlateAIDataFlowPaths()
+	st.finalizeSummary()
+	return st.report, nil
+}
+
+func newAIRadarState(apps []AppSummary, preHosts []HostSummary, acc AccessContext) *aiRadarState {
+	st := &aiRadarState{
+		report: &AIRadarReport{
+			GeneratedAt:       time.Now().UTC().Format(time.RFC3339),
+			LocalModels:       []AILocalModelView{},
+			SaaSLLMWorkloads:  []AISaaSLLMWorkload{},
+			MCPServers:        []AIMCPServerView{},
+			ExternalLLMEgress: []AIExternalEgressView{},
+			AIDataFlowPaths:   []AIDataFlowRisk{},
+		},
+		appByID:              make(map[string]AppSummary, len(apps)),
+		allowedAppIDs:        make(map[string]bool, len(apps)),
+		hostNameByID:         map[string]string{},
+		hostPlatformByID:     map[string]string{},
+		expByApp:             map[string]string{},
+		aiAppIDs:             map[string]bool{},
+		mcpByAppHost:         map[string]*AIMCPServerView{},
+		mcpLiveAppIDs:        map[string]bool{},
+		saasByApp:            map[string]*aiSaasAcc{},
+		mcpSDKsByApp:         map[string][]string{},
+		mcpSDKSeen:           map[string]bool{},
+		seenMLModel:          map[string]bool{},
+		datastoresByApp:      map[string][]string{},
+		datastoreSeen:        map[string]bool{},
+		egressProvidersByApp: map[string]map[string]bool{},
+		egressHostsByApp:     map[string][]string{},
+		egressSeen:           map[string]bool{},
 	}
-	expByApp := map[string]string{}
-	for _, a := range appByID {
+	for _, a := range apps {
+		if !acc.CanAccessTeam(a.Team) {
+			continue
+		}
+		st.appByID[a.ID] = a
+		st.allowedAppIDs[a.ID] = true
 		if a.Tags != nil && strings.EqualFold(a.Tags["internet-facing"], "true") {
-			expByApp[a.ID] = "internet-exposed"
+			st.expByApp[a.ID] = "internet-exposed"
 		}
 	}
+	for _, h := range preHosts {
+		st.hostNameByID[h.ID] = h.Hostname
+		st.hostPlatformByID[h.ID] = h.Platform
+	}
+	return st
+}
 
-	aiAppIDs := map[string]bool{}
-	mcpByAppHost := map[string]*AIMCPServerView{}
-	mcpLiveAppIDs := map[string]bool{}
-
-	// 1. Scan live processes for local AI inference servers, vector DBs, and live MCP servers
+func (st *aiRadarState) scanProcesses(procs []ProcessView) {
 	for _, p := range procs {
-		if !allowedAppIDs[p.AppID] {
+		if !st.allowedAppIDs[p.AppID] {
 			continue
 		}
 		if p.HostID != "" && p.Hostname != "" {
-			hostNameByID[p.HostID] = p.Hostname
+			st.hostNameByID[p.HostID] = p.Hostname
 		}
 		normExp := normalizeReachabilityLabel(p.Exposure)
-		if exposureTierRank(normExp) > exposureTierRank(expByApp[p.AppID]) {
-			expByApp[p.AppID] = normExp
+		if exposureTierRank(normExp) > exposureTierRank(st.expByApp[p.AppID]) {
+			st.expByApp[p.AppID] = normExp
 		}
+		st.recordLocalAIProcess(p, normExp)
+		st.recordLiveMCPProcess(p, normExp)
+	}
+}
 
-		rtLower := strings.ToLower(strings.TrimSpace(p.Runtime))
-		isInf := isLocalAIRuntime(rtLower)
-		isVec := isVectorDBRuntime(rtLower)
-		if isInf || isVec {
-			aiAppIDs[p.AppID] = true
-			kind := "inference_server"
-			if isVec {
-				kind = "vector_db"
-			} else {
-				report.Summary.LocalInferenceServers++
-			}
-			risk := "LOW"
-			if normExp == "internet-exposed" {
-				risk = "CRITICAL"
-			} else if normExp == "network-exposed" || isPrivilegedUser(p.User) {
-				risk = "HIGH"
-			} else if p.IsUnmapped {
-				risk = "MEDIUM"
-			}
-			if p.IsUnmapped || isUnownedApp(appByID[p.AppID]) {
-				report.Summary.ShadowAIFindings++
-			}
-			report.LocalModels = append(report.LocalModels, AILocalModelView{
-				Kind:           kind,
-				AppID:          p.AppID,
-				AppName:        p.AppName,
-				Environment:    p.Environment,
-				Team:           p.Team,
-				HostID:         p.HostID,
-				Hostname:       p.Hostname,
-				Platform:       p.Platform,
-				Runtime:        p.Runtime,
-				RuntimeVersion: p.RuntimeVersion,
-				Framework:      p.Framework,
-				ModelName:      p.Entrypoint,
-				Exposure:       normExp,
-				User:           p.User,
-				ListeningPorts: p.ListeningPorts,
-				RiskLevel:      risk,
-				Detail:         firstNonEmpty(p.RuntimeDetail, p.Framework, p.Runtime),
-			})
+func (st *aiRadarState) recordLocalAIProcess(p ProcessView, normExp string) {
+	rtLower := strings.ToLower(strings.TrimSpace(p.Runtime))
+	isInf := isLocalAIRuntime(rtLower)
+	isVec := isVectorDBRuntime(rtLower)
+	if !isInf && !isVec {
+		return
+	}
+	st.aiAppIDs[p.AppID] = true
+	kind := "inference_server"
+	if isVec {
+		kind = "vector_db"
+	} else {
+		st.report.Summary.LocalInferenceServers++
+	}
+	risk := classifyLocalAIRisk(normExp, p.User, p.IsUnmapped)
+	if p.IsUnmapped || isUnownedApp(st.appByID[p.AppID]) {
+		st.report.Summary.ShadowAIFindings++
+	}
+	st.report.LocalModels = append(st.report.LocalModels, AILocalModelView{
+		Kind: kind, AppID: p.AppID, AppName: p.AppName, Environment: p.Environment, Team: p.Team,
+		HostID: p.HostID, Hostname: p.Hostname, Platform: p.Platform,
+		Runtime: p.Runtime, RuntimeVersion: p.RuntimeVersion, Framework: p.Framework,
+		ModelName: p.Entrypoint, Exposure: normExp, User: p.User, ListeningPorts: p.ListeningPorts,
+		RiskLevel: risk, Detail: firstNonEmpty(p.RuntimeDetail, p.Framework, p.Runtime),
+	})
+}
+
+func classifyLocalAIRisk(normExp, user string, isUnmapped bool) string {
+	switch {
+	case normExp == "internet-exposed":
+		return "CRITICAL"
+	case normExp == "network-exposed" || isPrivilegedUser(user):
+		return "HIGH"
+	case isUnmapped:
+		return "MEDIUM"
+	default:
+		return "LOW"
+	}
+}
+
+func (st *aiRadarState) recordLiveMCPProcess(p ProcessView, normExp string) {
+	if !isServerMCPProcess(p) {
+		return
+	}
+	st.aiAppIDs[p.AppID] = true
+	st.mcpLiveAppIDs[p.AppID] = true
+	key := p.AppID + "|" + p.HostID
+	if existing, ok := st.mcpByAppHost[key]; ok {
+		if exposureTierRank(normExp) > exposureTierRank(existing.Exposure) {
+			existing.Exposure = normExp
 		}
+		existing.ListeningPorts = mergePorts(existing.ListeningPorts, p.ListeningPorts)
+		return
+	}
+	status, issues := evaluateMCPHardening(normExp, p.User, p.IsUnmapped)
+	if p.IsUnmapped {
+		st.report.Summary.ShadowAIFindings++
+	}
+	st.mcpByAppHost[key] = &AIMCPServerView{
+		AppID: p.AppID, AppName: p.AppName, Environment: p.Environment, Team: p.Team,
+		HostID: p.HostID, Hostname: p.Hostname, DetectionSource: "live_process",
+		ProcessName: p.Name, Runtime: p.Runtime, Framework: firstNonEmpty(p.Framework, "MCP Server"),
+		User: p.User, Exposure: normExp, ListeningPorts: append([]uint32{}, p.ListeningPorts...),
+		HardeningStatus: status, Issues: issues,
+	}
+}
 
-		if isServerMCPProcess(p) {
-			aiAppIDs[p.AppID] = true
-			mcpLiveAppIDs[p.AppID] = true
-			key := p.AppID + "|" + p.HostID
-			if existing, ok := mcpByAppHost[key]; ok {
-				if exposureTierRank(normExp) > exposureTierRank(existing.Exposure) {
-					existing.Exposure = normExp
-				}
-				existing.ListeningPorts = mergePorts(existing.ListeningPorts, p.ListeningPorts)
-			} else {
-				var issues []string
-				status := "HARDENED"
-				if normExp == "internet-exposed" {
-					status = "CRITICAL"
-					issues = append(issues, "MCP server exposed on internet-facing interface")
-				} else if normExp == "network-exposed" {
-					status = "HIGH"
-					issues = append(issues, "MCP server listening on non-loopback network interface")
-				}
-				if isPrivilegedUser(p.User) {
-					if status == "HARDENED" {
-						status = "HIGH"
-					}
-					issues = append(issues, fmt.Sprintf("MCP server running as privileged user %q", p.User))
-				}
-				if p.IsUnmapped {
-					issues = append(issues, "Unmapped shadow MCP process")
-					report.Summary.ShadowAIFindings++
-				}
-				mcpByAppHost[key] = &AIMCPServerView{
-					AppID:           p.AppID,
-					AppName:         p.AppName,
-					Environment:     p.Environment,
-					Team:            p.Team,
-					HostID:          p.HostID,
-					Hostname:        p.Hostname,
-					DetectionSource: "live_process",
-					ProcessName:     p.Name,
-					Runtime:         p.Runtime,
-					Framework:       firstNonEmpty(p.Framework, "MCP Server"),
-					User:            p.User,
-					Exposure:        normExp,
-					ListeningPorts:  append([]uint32{}, p.ListeningPorts...),
-					HardeningStatus: status,
-					Issues:          issues,
-				}
-			}
+func evaluateMCPHardening(normExp, user string, isUnmapped bool) (string, []string) {
+	var issues []string
+	status := "HARDENED"
+	if normExp == "internet-exposed" {
+		status = "CRITICAL"
+		issues = append(issues, "MCP server exposed on internet-facing interface")
+	} else if normExp == "network-exposed" {
+		status = "HIGH"
+		issues = append(issues, "MCP server listening on non-loopback network interface")
+	}
+	if isPrivilegedUser(user) {
+		if status == "HARDENED" {
+			status = "HIGH"
+		}
+		issues = append(issues, fmt.Sprintf("MCP server running as privileged user %q", user))
+	}
+	if isUnmapped {
+		issues = append(issues, "Unmapped shadow MCP process")
+	}
+	return status, issues
+}
+
+func (s *Store) ensureAIRadarHostMaps(ctx context.Context, tenantID string, st *aiRadarState) {
+	if len(st.hostNameByID) > 0 {
+		return
+	}
+	hRows, herr := s.query(ctx, `SELECT id, hostname, platform FROM hosts WHERE tenant_id = ?`, tenantID)
+	if herr != nil {
+		return
+	}
+	defer hRows.Close()
+	for hRows.Next() {
+		var hid, hname, hplat string
+		if hRows.Scan(&hid, &hname, &hplat) == nil {
+			st.hostNameByID[hid] = hname
+			st.hostPlatformByID[hid] = hplat
 		}
 	}
+}
 
-	// 2. Scan SBOM components for ML-BOM models, SaaS LLM/Agent SDKs, and MCP SDKs
-	tenantID := TenantFromContext(ctx)
-	type saasAcc struct {
-		workload  AISaaSLLMWorkload
-		providers map[string]bool
-		seenSDK   map[string]bool
-	}
-	saasByApp := map[string]*saasAcc{}
-	mcpSDKsByApp := map[string][]string{}
-	mcpSDKSeen := map[string]bool{}
-	seenMLModel := map[string]bool{}
-
-	if len(hostNameByID) == 0 {
-		if hRows, herr := s.query(ctx, `SELECT id, hostname, platform FROM hosts WHERE tenant_id = ?`, tenantID); herr == nil {
-			for hRows.Next() {
-				var hid, hname, hplat string
-				if hRows.Scan(&hid, &hname, &hplat) == nil {
-					hostNameByID[hid] = hname
-					hostPlatformByID[hid] = hplat
-				}
-			}
-			hRows.Close()
-		}
-	}
-
-	var matchedAINames []string
-	if nRows, nerr := s.query(ctx, `SELECT DISTINCT name FROM components WHERE tenant_id = ?`, tenantID); nerr == nil {
-		for nRows.Next() {
-			var cname string
-			if nRows.Scan(&cname) == nil {
-				if matchMCPSDK(cname, "") {
-					matchedAINames = append(matchedAINames, cname)
-				} else if _, ok := matchSaaSLLMSDK(cname, ""); ok {
-					matchedAINames = append(matchedAINames, cname)
-				}
-			}
-		}
-		nRows.Close()
-	}
-
+func (s *Store) scanAIComponents(ctx context.Context, tenantID string, st *aiRadarState) {
+	matchedAINames := s.findMatchedAIComponentNames(ctx, tenantID)
 	compWhere := `WHERE tenant_id = ? AND LOWER(type) = 'machine-learning-model'`
 	compArgs := []any{tenantID}
 	if len(matchedAINames) > 0 {
@@ -347,424 +381,412 @@ func (s *Store) getAIRadarWithData(ctx context.Context, acc AccessContext, preAp
 		}
 	}
 
-	if rows, qerr := s.query(ctx, `
+	rows, qerr := s.query(ctx, `
 		SELECT app_id, host_id, type, name, version, purl, ecosystem, source_dir, loaded_in_memory
 		FROM components
 		`+compWhere+`
-	`, compArgs...); qerr == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				appID, hostID                         string
-				compType, name, ver, purl, eco, srcDir string
-				loadedInt                             int
-			)
-			if rows.Scan(&appID, &hostID, &compType, &name, &ver, &purl, &eco, &srcDir, &loadedInt) != nil {
-				continue
-			}
-			app, ok := appByID[appID]
-			if !ok {
-				continue
-			}
-			appName, env, team := app.Name, app.Environment, app.Team
-			hostname := hostNameByID[hostID]
-			platform := hostPlatformByID[hostID]
-			loaded := loadedInt != 0
-
-			// 2a. ML-BOM machine-learning-model components
-			if strings.EqualFold(compType, "machine-learning-model") {
-				aiAppIDs[appID] = true
-				mk := appID + "|" + hostID + "|" + name + "|" + ver
-				if !seenMLModel[mk] {
-					seenMLModel[mk] = true
-					report.Summary.MLBOMModels++
-					fmtLabel, unsafe := classifyModelArtifactFormat(name, ver, purl, srcDir)
-					risk := "LOW"
-					detail := "ML-BOM model artifact"
-					if unsafe {
-						risk = "HIGH"
-						detail = fmt.Sprintf("Unsafe pickle-based model format (%s) allows arbitrary code execution on load", fmtLabel)
-					}
-					report.LocalModels = append(report.LocalModels, AILocalModelView{
-						Kind:         "ml_bom_model",
-						AppID:        appID,
-						AppName:      appName,
-						Environment:  env,
-						Team:         team,
-						HostID:       hostID,
-						Hostname:     hostname,
-						Platform:     platform,
-						ModelName:    name,
-						ModelFormat:  fmtLabel,
-						Exposure:     firstNonEmpty(expByApp[appID], "local-only"),
-						UnsafeFormat: unsafe,
-						RiskLevel:    risk,
-						Detail:       detail,
-					})
-				}
-				continue
-			}
-
-			// 2b. MCP SDKs
-			if matchMCPSDK(name, purl) {
-				aiAppIDs[appID] = true
-				pkgLabel := name
-				if ver != "" {
-					pkgLabel = name + "@" + ver
-				}
-				sk := appID + "|" + strings.ToLower(pkgLabel)
-				if !mcpSDKSeen[sk] {
-					mcpSDKSeen[sk] = true
-					mcpSDKsByApp[appID] = append(mcpSDKsByApp[appID], pkgLabel)
-				}
-			}
-
-			// 2c. SaaS LLM / Agent SDKs
-			if provider, ok := matchSaaSLLMSDK(name, purl); ok {
-				aiAppIDs[appID] = true
-				entry, exists := saasByApp[appID]
-				if !exists {
-					app := appByID[appID]
-					entry = &saasAcc{
-						workload: AISaaSLLMWorkload{
-							AppID:       appID,
-							AppName:     appName,
-							Environment: env,
-							Team:        team,
-							Criticality: app.Criticality,
-							Exposure:    firstNonEmpty(expByApp[appID], "local-only"),
-							Providers:   []string{},
-							SDKs:        []AISDKRef{},
-							IsShadow:    app.HasShadow || isUnownedApp(app),
-						},
-						providers: map[string]bool{},
-						seenSDK:   map[string]bool{},
-					}
-					saasByApp[appID] = entry
-				}
-				entry.providers[provider] = true
-				sdkKey := strings.ToLower(name) + "|" + ver + "|" + eco
-				if !entry.seenSDK[sdkKey] {
-					entry.seenSDK[sdkKey] = true
-					entry.workload.SDKs = append(entry.workload.SDKs, AISDKRef{
-						Name:           name,
-						Version:        ver,
-						Ecosystem:      eco,
-						Provider:       provider,
-						PURL:           purl,
-						LoadedInMemory: loaded,
-					})
-				}
-			}
+	`, compArgs...)
+	if qerr != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var appID, hostID, compType, name, ver, purl, eco, srcDir string
+		var loadedInt int
+		if rows.Scan(&appID, &hostID, &compType, &name, &ver, &purl, &eco, &srcDir, &loadedInt) != nil {
+			continue
+		}
+		app, ok := st.appByID[appID]
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(compType, "machine-learning-model") {
+			st.recordMLBOMModel(app, hostID, name, ver, purl, srcDir)
+			continue
+		}
+		if matchMCPSDK(name, purl) {
+			st.recordMCPSDK(appID, name, ver)
+		}
+		if provider, ok := matchSaaSLLMSDK(name, purl); ok {
+			st.recordSaaSLLMSDK(app, name, ver, purl, eco, provider, loadedInt != 0)
 		}
 	}
+}
 
-	// Merge MCP SDK detections with live MCP server entries (or create SBOM-detected MCP entries)
-	for appID, pkgs := range mcpSDKsByApp {
+func (s *Store) findMatchedAIComponentNames(ctx context.Context, tenantID string) []string {
+	var matched []string
+	nRows, nerr := s.query(ctx, `SELECT DISTINCT name FROM components WHERE tenant_id = ?`, tenantID)
+	if nerr != nil {
+		return matched
+	}
+	defer nRows.Close()
+	for nRows.Next() {
+		var cname string
+		if nRows.Scan(&cname) != nil {
+			continue
+		}
+		if matchMCPSDK(cname, "") {
+			matched = append(matched, cname)
+		} else if _, ok := matchSaaSLLMSDK(cname, ""); ok {
+			matched = append(matched, cname)
+		}
+	}
+	return matched
+}
+
+func (st *aiRadarState) recordMLBOMModel(app AppSummary, hostID, name, ver, purl, srcDir string) {
+	st.aiAppIDs[app.ID] = true
+	mk := app.ID + "|" + hostID + "|" + name + "|" + ver
+	if st.seenMLModel[mk] {
+		return
+	}
+	st.seenMLModel[mk] = true
+	st.report.Summary.MLBOMModels++
+	fmtLabel, unsafe := classifyModelArtifactFormat(name, ver, purl, srcDir)
+	risk := "LOW"
+	detail := "ML-BOM model artifact"
+	if unsafe {
+		risk = "HIGH"
+		detail = fmt.Sprintf("Unsafe pickle-based model format (%s) allows arbitrary code execution on load", fmtLabel)
+	}
+	st.report.LocalModels = append(st.report.LocalModels, AILocalModelView{
+		Kind: "ml_bom_model", AppID: app.ID, AppName: app.Name, Environment: app.Environment, Team: app.Team,
+		HostID: hostID, Hostname: st.hostNameByID[hostID], Platform: st.hostPlatformByID[hostID],
+		ModelName: name, ModelFormat: fmtLabel, Exposure: firstNonEmpty(st.expByApp[app.ID], "local-only"),
+		UnsafeFormat: unsafe, RiskLevel: risk, Detail: detail,
+	})
+}
+
+func (st *aiRadarState) recordMCPSDK(appID, name, ver string) {
+	st.aiAppIDs[appID] = true
+	pkgLabel := name
+	if ver != "" {
+		pkgLabel = name + "@" + ver
+	}
+	sk := appID + "|" + strings.ToLower(pkgLabel)
+	if !st.mcpSDKSeen[sk] {
+		st.mcpSDKSeen[sk] = true
+		st.mcpSDKsByApp[appID] = append(st.mcpSDKsByApp[appID], pkgLabel)
+	}
+}
+
+func (st *aiRadarState) recordSaaSLLMSDK(app AppSummary, name, ver, purl, eco, provider string, loaded bool) {
+	st.aiAppIDs[app.ID] = true
+	entry, exists := st.saasByApp[app.ID]
+	if !exists {
+		entry = &aiSaasAcc{
+			workload: AISaaSLLMWorkload{
+				AppID: app.ID, AppName: app.Name, Environment: app.Environment, Team: app.Team,
+				Criticality: app.Criticality, Exposure: firstNonEmpty(st.expByApp[app.ID], "local-only"),
+				Providers: []string{}, SDKs: []AISDKRef{}, IsShadow: app.HasShadow || isUnownedApp(app),
+			},
+			providers: map[string]bool{},
+			seenSDK:   map[string]bool{},
+		}
+		st.saasByApp[app.ID] = entry
+	}
+	entry.providers[provider] = true
+	sdkKey := strings.ToLower(name) + "|" + ver + "|" + eco
+	if !entry.seenSDK[sdkKey] {
+		entry.seenSDK[sdkKey] = true
+		entry.workload.SDKs = append(entry.workload.SDKs, AISDKRef{
+			Name: name, Version: ver, Ecosystem: eco, Provider: provider, PURL: purl, LoadedInMemory: loaded,
+		})
+	}
+}
+
+func (st *aiRadarState) mergeMCPSDKs() {
+	for appID, pkgs := range st.mcpSDKsByApp {
 		sort.Strings(pkgs)
 		matchedLive := false
-		for _, srv := range mcpByAppHost {
+		for _, srv := range st.mcpByAppHost {
 			if srv.AppID == appID {
 				srv.DetectionSource = "both"
 				srv.SDKPackages = pkgs
 				matchedLive = true
 			}
 		}
-		if !matchedLive {
-			app := appByID[appID]
-			exp := firstNonEmpty(expByApp[appID], "local-only")
-			status := "HARDENED"
-			var issues []string
-			if exp == "internet-exposed" {
-				status = "HIGH"
-				issues = append(issues, "Application ships MCP SDK on internet-exposed workload")
+		if matchedLive {
+			continue
+		}
+		app := st.appByID[appID]
+		exp := firstNonEmpty(st.expByApp[appID], "local-only")
+		status := "HARDENED"
+		var issues []string
+		if exp == "internet-exposed" {
+			status = "HIGH"
+			issues = append(issues, "Application ships MCP SDK on internet-exposed workload")
+		}
+		st.mcpByAppHost[appID+"|sbom"] = &AIMCPServerView{
+			AppID: app.ID, AppName: app.Name, Environment: app.Environment, Team: app.Team,
+			DetectionSource: "sbom_sdk", Exposure: exp, SDKPackages: pkgs, HardeningStatus: status, Issues: issues,
+		}
+	}
+}
+
+func (s *Store) mergeAIPostureFindings(ctx context.Context, st *aiRadarState) {
+	posture, perr := s.GetPostureSummary(ctx, "", "")
+	if perr != nil || posture == nil {
+		return
+	}
+	for _, f := range posture.Findings {
+		if !st.allowedAppIDs[f.AppID] || (f.CheckID != "mcp-server-exposed" && f.CheckID != "ai-agent-root") {
+			continue
+		}
+		st.aiAppIDs[f.AppID] = true
+		key := f.AppID + "|" + f.HostID
+		if srv, ok := st.mcpByAppHost[key]; ok {
+			if !containsStr(srv.Issues, f.Title) {
+				srv.Issues = append(srv.Issues, f.Title)
 			}
-			mcpByAppHost[appID+"|sbom"] = &AIMCPServerView{
-				AppID:           app.ID,
-				AppName:         app.Name,
-				Environment:     app.Environment,
-				Team:            app.Team,
-				DetectionSource: "sbom_sdk",
-				Exposure:        exp,
-				SDKPackages:     pkgs,
-				HardeningStatus: status,
-				Issues:          issues,
+			if strings.EqualFold(f.Severity, "CRITICAL") {
+				srv.HardeningStatus = "CRITICAL"
+			} else if srv.HardeningStatus == "HARDENED" {
+				srv.HardeningStatus = "HIGH"
+			}
+		} else if f.CheckID == "mcp-server-exposed" {
+			st.mcpLiveAppIDs[f.AppID] = true
+			sev := "HIGH"
+			if strings.EqualFold(f.Severity, "CRITICAL") {
+				sev = "CRITICAL"
+			}
+			st.mcpByAppHost[key] = &AIMCPServerView{
+				AppID: f.AppID, AppName: f.AppName, Environment: f.Environment, Team: f.Team,
+				HostID: f.HostID, Hostname: f.Hostname, DetectionSource: "live_process",
+				ProcessName: f.ProcessName, Framework: "MCP Server",
+				Exposure:        firstNonEmpty(st.expByApp[f.AppID], "network-exposed"),
+				HardeningStatus: sev, Issues: []string{f.Title},
 			}
 		}
 	}
+}
 
-	// Also inspect security_findings for explicit mcp-server-exposed / ai-agent-root posture findings
-	if posture, perr := s.GetPostureSummary(ctx, "", ""); perr == nil && posture != nil {
-		for _, f := range posture.Findings {
-			if !allowedAppIDs[f.AppID] {
-				continue
-			}
-			if f.CheckID != "mcp-server-exposed" && f.CheckID != "ai-agent-root" {
-				continue
-			}
-			aiAppIDs[f.AppID] = true
-			key := f.AppID + "|" + f.HostID
-			if srv, ok := mcpByAppHost[key]; ok {
-				if !containsStr(srv.Issues, f.Title) {
-					srv.Issues = append(srv.Issues, f.Title)
-				}
-				if strings.EqualFold(f.Severity, "CRITICAL") {
-					srv.HardeningStatus = "CRITICAL"
-				} else if srv.HardeningStatus == "HARDENED" {
-					srv.HardeningStatus = "HIGH"
-				}
-			} else if f.CheckID == "mcp-server-exposed" {
-				mcpLiveAppIDs[f.AppID] = true
-				sev := "HIGH"
-				if strings.EqualFold(f.Severity, "CRITICAL") {
-					sev = "CRITICAL"
-				}
-				mcpByAppHost[key] = &AIMCPServerView{
-					AppID:           f.AppID,
-					AppName:         f.AppName,
-					Environment:     f.Environment,
-					Team:            f.Team,
-					HostID:          f.HostID,
-					Hostname:        f.Hostname,
-					DetectionSource: "live_process",
-					ProcessName:     f.ProcessName,
-					Framework:       "MCP Server",
-					Exposure:        firstNonEmpty(expByApp[f.AppID], "network-exposed"),
-					HardeningStatus: sev,
-					Issues:          []string{f.Title},
-				}
-			}
-		}
-	}
-
-	// 3. Inspect service_edges for external LLM API egress AND datastore connections per app
-	datastoresByApp := map[string][]string{}
-	datastoreSeen := map[string]bool{}
-	egressProvidersByApp := map[string]map[string]bool{}
-	egressHostsByApp := map[string][]string{}
-	egressSeen := map[string]bool{}
-
-	if rows, qerr := s.query(ctx, `
+func (s *Store) scanAIEgressEdges(ctx context.Context, tenantID string, st *aiRadarState) {
+	rows, qerr := s.query(ctx, `
 		SELECT e.source_app_id, e.source_host_id, COALESCE(h.hostname, ''),
 		       e.target_ip, e.target_host, e.target_port, e.protocol
 		FROM service_edges e
 		LEFT JOIN hosts h ON e.source_host_id = h.id AND h.tenant_id = e.tenant_id
 		WHERE e.tenant_id = ?
 		ORDER BY e.source_app_id ASC, e.target_host ASC, e.target_port ASC
-	`, tenantID); qerr == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var srcApp, srcHost, srcHostname, tgtIP, tgtHost, proto string
-			var port int
-			if rows.Scan(&srcApp, &srcHost, &srcHostname, &tgtIP, &tgtHost, &port, &proto) != nil {
-				continue
-			}
-			if !allowedAppIDs[srcApp] {
-				continue
-			}
-			app := appByID[srcApp]
-			if srcHostname == "" {
-				srcHostname = hostNameByID[srcHost]
-			}
-
-			// 3a. Datastore edge detection
-			if isAIDatastoreEdge(proto, port, tgtHost) {
-				dsProto := strings.ToUpper(firstNonEmpty(proto, inferDatastoreProtoFromPort(port)))
-				dsHost := firstNonEmpty(tgtHost, tgtIP)
-				dsLabel := fmt.Sprintf("%s (%s:%d)", dsProto, dsHost, port)
-				if dsHost == "" {
-					dsLabel = fmt.Sprintf("%s :%d", dsProto, port)
-				}
-				dk := srcApp + "|" + dsLabel
-				if !datastoreSeen[dk] {
-					datastoreSeen[dk] = true
-					datastoresByApp[srcApp] = append(datastoresByApp[srcApp], dsLabel)
-				}
-			}
-
-			// 3b. External SaaS LLM egress detection
-			if provider, ok := matchExternalAIHost(tgtHost); ok {
-				aiAppIDs[srcApp] = true
-				ek := fmt.Sprintf("%s|%s|%s|%d", srcApp, srcHost, strings.ToLower(tgtHost), port)
-				if !egressSeen[ek] {
-					egressSeen[ek] = true
-					report.ExternalLLMEgress = append(report.ExternalLLMEgress, AIExternalEgressView{
-						SourceAppID:    srcApp,
-						SourceAppName:  app.Name,
-						Environment:    app.Environment,
-						Team:           app.Team,
-						SourceHostID:   srcHost,
-						SourceHostname: srcHostname,
-						Provider:       provider,
-						TargetHost:     tgtHost,
-						TargetIP:       tgtIP,
-						TargetPort:     port,
-						Protocol:       firstNonEmpty(proto, "https"),
-					})
-				}
-				if egressProvidersByApp[srcApp] == nil {
-					egressProvidersByApp[srcApp] = map[string]bool{}
-				}
-				egressProvidersByApp[srcApp][provider] = true
-				if !containsStr(egressHostsByApp[srcApp], tgtHost) {
-					egressHostsByApp[srcApp] = append(egressHostsByApp[srcApp], tgtHost)
-				}
-			}
-		}
+	`, tenantID)
+	if qerr != nil {
+		return
 	}
+	defer rows.Close()
+	for rows.Next() {
+		var srcApp, srcHost, srcHostname, tgtIP, tgtHost, proto string
+		var port int
+		if rows.Scan(&srcApp, &srcHost, &srcHostname, &tgtIP, &tgtHost, &port, &proto) != nil || !st.allowedAppIDs[srcApp] {
+			continue
+		}
+		if srcHostname == "" {
+			srcHostname = st.hostNameByID[srcHost]
+		}
+		st.recordAIDatastoreEdge(srcApp, tgtIP, tgtHost, port, proto)
+		st.recordExternalLLMEgress(srcApp, srcHost, srcHostname, tgtIP, tgtHost, port, proto)
+	}
+}
 
-	// Finalize SaaS LLM workloads
-	for appID, accItem := range saasByApp {
-		if provs, ok := egressProvidersByApp[appID]; ok {
+func (st *aiRadarState) recordAIDatastoreEdge(srcApp, tgtIP, tgtHost string, port int, proto string) {
+	if !isAIDatastoreEdge(proto, port, tgtHost) {
+		return
+	}
+	dsProto := strings.ToUpper(firstNonEmpty(proto, inferDatastoreProtoFromPort(port)))
+	dsHost := firstNonEmpty(tgtHost, tgtIP)
+	dsLabel := fmt.Sprintf("%s :%d", dsProto, port)
+	if dsHost != "" {
+		dsLabel = fmt.Sprintf("%s (%s:%d)", dsProto, dsHost, port)
+	}
+	dk := srcApp + "|" + dsLabel
+	if !st.datastoreSeen[dk] {
+		st.datastoreSeen[dk] = true
+		st.datastoresByApp[srcApp] = append(st.datastoresByApp[srcApp], dsLabel)
+	}
+}
+
+func (st *aiRadarState) recordExternalLLMEgress(srcApp, srcHost, srcHostname, tgtIP, tgtHost string, port int, proto string) {
+	provider, ok := matchExternalAIHost(tgtHost)
+	if !ok {
+		return
+	}
+	app := st.appByID[srcApp]
+	st.aiAppIDs[srcApp] = true
+	ek := fmt.Sprintf("%s|%s|%s|%d", srcApp, srcHost, strings.ToLower(tgtHost), port)
+	if !st.egressSeen[ek] {
+		st.egressSeen[ek] = true
+		st.report.ExternalLLMEgress = append(st.report.ExternalLLMEgress, AIExternalEgressView{
+			SourceAppID: srcApp, SourceAppName: app.Name, Environment: app.Environment, Team: app.Team,
+			SourceHostID: srcHost, SourceHostname: srcHostname, Provider: provider,
+			TargetHost: tgtHost, TargetIP: tgtIP, TargetPort: port, Protocol: firstNonEmpty(proto, "https"),
+		})
+	}
+	if st.egressProvidersByApp[srcApp] == nil {
+		st.egressProvidersByApp[srcApp] = map[string]bool{}
+	}
+	st.egressProvidersByApp[srcApp][provider] = true
+	if !containsStr(st.egressHostsByApp[srcApp], tgtHost) {
+		st.egressHostsByApp[srcApp] = append(st.egressHostsByApp[srcApp], tgtHost)
+	}
+}
+
+func (st *aiRadarState) finalizeSaaSWorkloads() {
+	for appID, accItem := range st.saasByApp {
+		if provs, ok := st.egressProvidersByApp[appID]; ok {
 			accItem.workload.HasExternalEgress = true
 			for p := range provs {
 				accItem.providers[p] = true
 			}
 		}
-		if ds := datastoresByApp[appID]; len(ds) > 0 {
+		if ds := st.datastoresByApp[appID]; len(ds) > 0 {
 			sort.Strings(ds)
 			accItem.workload.ConnectedDatastores = ds
 		}
-		provs := make([]string, 0, len(accItem.providers))
-		for p := range accItem.providers {
-			provs = append(provs, p)
-		}
-		sort.Strings(provs)
+		provs := sortedMapKeys(accItem.providers)
 		accItem.workload.Providers = provs
-		if len(provs) == 1 {
-			accItem.workload.PrimaryProvider = provs[0]
-		} else if len(provs) > 1 {
-			accItem.workload.PrimaryProvider = "Multi-Provider"
-		} else {
-			accItem.workload.PrimaryProvider = "Unknown"
-		}
+		accItem.workload.PrimaryProvider = pickPrimaryProvider(provs)
 		if accItem.workload.IsShadow {
-			report.Summary.ShadowAIFindings++
+			st.report.Summary.ShadowAIFindings++
 		}
-		report.SaaSLLMWorkloads = append(report.SaaSLLMWorkloads, accItem.workload)
+		st.report.SaaSLLMWorkloads = append(st.report.SaaSLLMWorkloads, accItem.workload)
 	}
-	sort.Slice(report.SaaSLLMWorkloads, func(i, j int) bool {
-		if report.SaaSLLMWorkloads[i].HasExternalEgress != report.SaaSLLMWorkloads[j].HasExternalEgress {
-			return report.SaaSLLMWorkloads[i].HasExternalEgress
+	sort.Slice(st.report.SaaSLLMWorkloads, func(i, j int) bool {
+		if st.report.SaaSLLMWorkloads[i].HasExternalEgress != st.report.SaaSLLMWorkloads[j].HasExternalEgress {
+			return st.report.SaaSLLMWorkloads[i].HasExternalEgress
 		}
-		return report.SaaSLLMWorkloads[i].AppName < report.SaaSLLMWorkloads[j].AppName
+		return st.report.SaaSLLMWorkloads[i].AppName < st.report.SaaSLLMWorkloads[j].AppName
 	})
+}
 
-	// Finalize MCP Servers list and counts
-	for _, srv := range mcpByAppHost {
+func (st *aiRadarState) finalizeMCPServers() {
+	for _, srv := range st.mcpByAppHost {
 		if srv.DetectionSource == "live_process" || srv.DetectionSource == "both" {
-			report.Summary.LiveMCPServers++
+			st.report.Summary.LiveMCPServers++
 			if srv.Exposure == "internet-exposed" || srv.Exposure == "network-exposed" || srv.HardeningStatus == "CRITICAL" {
-				report.Summary.ExposedMCPServers++
+				st.report.Summary.ExposedMCPServers++
 			}
 		}
-		report.MCPServers = append(report.MCPServers, *srv)
+		st.report.MCPServers = append(st.report.MCPServers, *srv)
 	}
-	sort.Slice(report.MCPServers, func(i, j int) bool {
-		ri, rj := hardeningRank(report.MCPServers[i].HardeningStatus), hardeningRank(report.MCPServers[j].HardeningStatus)
+	sort.Slice(st.report.MCPServers, func(i, j int) bool {
+		ri, rj := hardeningRank(st.report.MCPServers[i].HardeningStatus), hardeningRank(st.report.MCPServers[j].HardeningStatus)
 		if ri != rj {
 			return ri > rj
 		}
-		return report.MCPServers[i].AppName < report.MCPServers[j].AppName
+		return st.report.MCPServers[i].AppName < st.report.MCPServers[j].AppName
 	})
+}
 
-	// 4. Correlate AI Data Flow Paths: apps connecting to BOTH a datastore AND external SaaS LLM SDK or LLM egress
+func (st *aiRadarState) correlateAIDataFlowPaths() {
 	candidateApps := map[string]bool{}
-	for aid := range saasByApp {
+	for aid := range st.saasByApp {
 		candidateApps[aid] = true
 	}
-	for aid := range egressProvidersByApp {
+	for aid := range st.egressProvidersByApp {
 		candidateApps[aid] = true
 	}
 	for appID := range candidateApps {
-		ds := datastoresByApp[appID]
-		if len(ds) == 0 {
-			continue
+		if risk, ok := st.buildAIDataFlowRisk(appID); ok {
+			st.report.AIDataFlowPaths = append(st.report.AIDataFlowPaths, risk)
 		}
-		app := appByID[appID]
-		provSet := map[string]bool{}
-		hasExternalSDK := false
-		if w, ok := saasByApp[appID]; ok {
-			for p := range w.providers {
-				if p != "HuggingFace / Local ML" {
-					hasExternalSDK = true
-				}
-				provSet[p] = true
+	}
+	sort.Slice(st.report.AIDataFlowPaths, func(i, j int) bool {
+		if st.report.AIDataFlowPaths[i].Severity != st.report.AIDataFlowPaths[j].Severity {
+			return st.report.AIDataFlowPaths[i].Severity < st.report.AIDataFlowPaths[j].Severity
+		}
+		return st.report.AIDataFlowPaths[i].AppName < st.report.AIDataFlowPaths[j].AppName
+	})
+	for i := range st.report.AIDataFlowPaths {
+		st.report.AIDataFlowPaths[i].ID = fmt.Sprintf("ai-flow-%d", i+1)
+	}
+}
+
+func (st *aiRadarState) buildAIDataFlowRisk(appID string) (AIDataFlowRisk, bool) {
+	ds := st.datastoresByApp[appID]
+	if len(ds) == 0 {
+		return AIDataFlowRisk{}, false
+	}
+	provSet := map[string]bool{}
+	hasExternalSDK := false
+	if w, ok := st.saasByApp[appID]; ok {
+		for p := range w.providers {
+			if p != "HuggingFace / Local ML" {
+				hasExternalSDK = true
 			}
-		}
-		hasEgress := len(egressProvidersByApp[appID]) > 0
-		for p := range egressProvidersByApp[appID] {
 			provSet[p] = true
 		}
-		if !hasExternalSDK && !hasEgress {
-			continue
-		}
-		provs := make([]string, 0, len(provSet))
-		for p := range provSet {
-			provs = append(provs, p)
-		}
-		sort.Strings(provs)
-		egressHosts := append([]string{}, egressHostsByApp[appID]...)
-		sort.Strings(egressHosts)
-		dsSorted := append([]string{}, ds...)
-		sort.Strings(dsSorted)
-
-		sev := "HIGH"
-		reason := fmt.Sprintf("Application connects to %d datastore(s) while shipping external SaaS LLM SDKs (%s)", len(dsSorted), strings.Join(provs, ", "))
-		if hasEgress && (strings.EqualFold(app.Criticality, "tier-1") || strings.EqualFold(app.Environment, "prod")) {
-			sev = "CRITICAL"
-			reason = fmt.Sprintf("Production/Tier-1 app reads from %s and maintains live outbound egress to external AI API (%s)", dsSorted[0], strings.Join(egressHosts, ", "))
-		} else if strings.EqualFold(app.Criticality, "tier-1") {
-			sev = "CRITICAL"
-			reason = fmt.Sprintf("Tier-1 application connects to datastore %s with external LLM integration (%s) — potential sensitive-data exfiltration path", dsSorted[0], strings.Join(provs, ", "))
-		}
-
-		dstLabel := strings.Join(provs, "/")
-		if len(egressHosts) > 0 {
-			dstLabel = fmt.Sprintf("%s (%s)", dstLabel, egressHosts[0])
-		}
-		pathSummary := fmt.Sprintf("%s → %s → %s", dsSorted[0], app.Name, dstLabel)
-		report.AIDataFlowPaths = append(report.AIDataFlowPaths, AIDataFlowRisk{
-			Severity:    sev,
-			AppID:       app.ID,
-			AppName:     app.Name,
-			Environment: app.Environment,
-			Team:        app.Team,
-			Criticality: app.Criticality,
-			Datastores:  dsSorted,
-			AIProviders: provs,
-			EgressHosts: egressHosts,
-			PathSummary: pathSummary,
-			Reason:      reason,
-		})
+	}
+	hasEgress := len(st.egressProvidersByApp[appID]) > 0
+	for p := range st.egressProvidersByApp[appID] {
+		provSet[p] = true
+	}
+	if !hasExternalSDK && !hasEgress {
+		return AIDataFlowRisk{}, false
 	}
 
-	sort.Slice(report.AIDataFlowPaths, func(i, j int) bool {
-		if report.AIDataFlowPaths[i].Severity != report.AIDataFlowPaths[j].Severity {
-			return report.AIDataFlowPaths[i].Severity < report.AIDataFlowPaths[j].Severity // CRITICAL before HIGH
-		}
-		return report.AIDataFlowPaths[i].AppName < report.AIDataFlowPaths[j].AppName
-	})
-	for i := range report.AIDataFlowPaths {
-		report.AIDataFlowPaths[i].ID = fmt.Sprintf("ai-flow-%d", i+1)
-	}
+	app := st.appByID[appID]
+	provs := sortedMapKeys(provSet)
+	egressHosts := append([]string{}, st.egressHostsByApp[appID]...)
+	sort.Strings(egressHosts)
+	dsSorted := append([]string{}, ds...)
+	sort.Strings(dsSorted)
 
-	sort.Slice(report.LocalModels, func(i, j int) bool {
-		ri, rj := hardeningRank(report.LocalModels[i].RiskLevel), hardeningRank(report.LocalModels[j].RiskLevel)
+	sev, reason := classifyAIDataFlowSeverity(app, dsSorted, provs, egressHosts, hasEgress)
+	dstLabel := strings.Join(provs, "/")
+	if len(egressHosts) > 0 {
+		dstLabel = fmt.Sprintf("%s (%s)", dstLabel, egressHosts[0])
+	}
+	return AIDataFlowRisk{
+		Severity: sev, AppID: app.ID, AppName: app.Name, Environment: app.Environment,
+		Team: app.Team, Criticality: app.Criticality, Datastores: dsSorted, AIProviders: provs,
+		EgressHosts: egressHosts, PathSummary: fmt.Sprintf("%s → %s → %s", dsSorted[0], app.Name, dstLabel), Reason: reason,
+	}, true
+}
+
+func classifyAIDataFlowSeverity(app AppSummary, dsSorted, provs, egressHosts []string, hasEgress bool) (string, string) {
+	if hasEgress && (strings.EqualFold(app.Criticality, "tier-1") || strings.EqualFold(app.Environment, "prod")) {
+		return "CRITICAL", fmt.Sprintf("Production/Tier-1 app reads from %s and maintains live outbound egress to external AI API (%s)", dsSorted[0], strings.Join(egressHosts, ", "))
+	}
+	if strings.EqualFold(app.Criticality, "tier-1") {
+		return "CRITICAL", fmt.Sprintf("Tier-1 application connects to datastore %s with external LLM integration (%s) — potential sensitive-data exfiltration path", dsSorted[0], strings.Join(provs, ", "))
+	}
+	return "HIGH", fmt.Sprintf("Application connects to %d datastore(s) while shipping external SaaS LLM SDKs (%s)", len(dsSorted), strings.Join(provs, ", "))
+}
+
+func (st *aiRadarState) finalizeSummary() {
+	sort.Slice(st.report.LocalModels, func(i, j int) bool {
+		ri, rj := hardeningRank(st.report.LocalModels[i].RiskLevel), hardeningRank(st.report.LocalModels[j].RiskLevel)
 		if ri != rj {
 			return ri > rj
 		}
-		if report.LocalModels[i].AppName != report.LocalModels[j].AppName {
-			return report.LocalModels[i].AppName < report.LocalModels[j].AppName
+		if st.report.LocalModels[i].AppName != st.report.LocalModels[j].AppName {
+			return st.report.LocalModels[i].AppName < st.report.LocalModels[j].AppName
 		}
-		return report.LocalModels[i].ModelName < report.LocalModels[j].ModelName
+		return st.report.LocalModels[i].ModelName < st.report.LocalModels[j].ModelName
 	})
+	st.report.Summary.TotalAIApps = len(st.aiAppIDs)
+	st.report.Summary.SaaSLLMSDKApps = len(st.report.SaaSLLMWorkloads)
+	st.report.Summary.AIDataFlowRisks = len(st.report.AIDataFlowPaths)
+}
 
-	report.Summary.TotalAIApps = len(aiAppIDs)
-	report.Summary.SaaSLLMSDKApps = len(report.SaaSLLMWorkloads)
-	report.Summary.AIDataFlowRisks = len(report.AIDataFlowPaths)
+func sortedMapKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
 
-	return report, nil
+func pickPrimaryProvider(provs []string) string {
+	switch len(provs) {
+	case 0:
+		return "Unknown"
+	case 1:
+		return provs[0]
+	default:
+		return "Multi-Provider"
+	}
 }
 
 func isLocalAIRuntime(rtLower string) bool {
@@ -834,45 +856,59 @@ func matchMCPSDK(name, purl string) bool {
 	return false
 }
 
+type saasLLMSDKRule struct {
+	provider     string
+	exactNames   []string
+	namePrefixes []string
+	nameContains []string
+	purlContains []string
+}
+
+var saasLLMSDKRules = []saasLLMSDKRule{
+	{provider: "OpenAI", exactNames: []string{"openai", "langchain-openai", "@langchain/openai"}, namePrefixes: []string{"@openai/"}, purlContains: []string{"/openai@", "%40openai/"}},
+	{provider: "Anthropic", exactNames: []string{"anthropic", "@anthropic-ai/sdk", "langchain-anthropic", "@langchain/anthropic"}, namePrefixes: []string{"@anthropic-ai/"}, purlContains: []string{"/anthropic@", "%40anthropic-ai/"}},
+	{provider: "Google", exactNames: []string{"@google/genai", "google-generativeai", "google-genai", "@google-cloud/vertexai", "vertexai"}, purlContains: []string{"/google-generativeai@", "%40google/genai@"}},
+	{provider: "AWS Bedrock", exactNames: []string{"@aws-sdk/client-bedrock-runtime", "@aws-sdk/client-bedrock"}, nameContains: []string{"bedrock-runtime"}, purlContains: []string{"client-bedrock-runtime"}},
+	{provider: "Cohere", exactNames: []string{"cohere", "cohere-ai"}, purlContains: []string{"/cohere@"}},
+	{provider: "Mistral", exactNames: []string{"mistralai", "@mistralai/mistralai"}, purlContains: []string{"/mistralai@"}},
+	{provider: "Multi-Provider", exactNames: []string{"langchain", "llama-index", "llamaindex", "litellm", "crewai", "autogen", "pyautogen", "pydantic-ai", "smolagents", "dspy", "dspy-ai"}, namePrefixes: []string{"langchain-", "@langchain/", "llama-index-"}, purlContains: []string{"%40langchain/", "/langchain@", "/llama-index@", "/llamaindex@"}},
+	{provider: "HuggingFace / Local ML", exactNames: []string{"transformers", "torch", "huggingface-hub", "diffusers"}},
+}
+
+func (r saasLLMSDKRule) matches(lowName, lowPURL string) bool {
+	for _, n := range r.exactNames {
+		if lowName == n {
+			return true
+		}
+	}
+	for _, p := range r.namePrefixes {
+		if strings.HasPrefix(lowName, p) {
+			return true
+		}
+	}
+	for _, sub := range r.nameContains {
+		if strings.Contains(lowName, sub) {
+			return true
+		}
+	}
+	for _, sub := range r.purlContains {
+		if strings.Contains(lowPURL, sub) {
+			return true
+		}
+	}
+	return false
+}
+
 func matchSaaSLLMSDK(name, purl string) (string, bool) {
 	lowName := strings.ToLower(strings.TrimSpace(name))
 	lowPURL := strings.ToLower(strings.TrimSpace(purl))
 	if lowName == "" {
 		return "", false
 	}
-
-	switch {
-	case lowName == "openai" || strings.HasPrefix(lowName, "@openai/") || strings.Contains(lowPURL, "/openai@") || strings.Contains(lowPURL, "%40openai/"):
-		return "OpenAI", true
-	case lowName == "anthropic" || lowName == "@anthropic-ai/sdk" || strings.HasPrefix(lowName, "@anthropic-ai/") ||
-		strings.Contains(lowPURL, "/anthropic@") || strings.Contains(lowPURL, "%40anthropic-ai/"):
-		return "Anthropic", true
-	case lowName == "@google/genai" || lowName == "google-generativeai" || lowName == "google-genai" ||
-		lowName == "@google-cloud/vertexai" || lowName == "vertexai" ||
-		strings.Contains(lowPURL, "/google-generativeai@") || strings.Contains(lowPURL, "%40google/genai@"):
-		return "Google", true
-	case lowName == "@aws-sdk/client-bedrock-runtime" || lowName == "@aws-sdk/client-bedrock" ||
-		strings.Contains(lowName, "bedrock-runtime") || strings.Contains(lowPURL, "client-bedrock-runtime"):
-		return "AWS Bedrock", true
-	case lowName == "cohere" || lowName == "cohere-ai" || strings.Contains(lowPURL, "/cohere@"):
-		return "Cohere", true
-	case lowName == "mistralai" || lowName == "@mistralai/mistralai" || strings.Contains(lowPURL, "/mistralai@"):
-		return "Mistral", true
-	case lowName == "langchain-openai" || lowName == "@langchain/openai":
-		return "OpenAI", true
-	case lowName == "langchain-anthropic" || lowName == "@langchain/anthropic":
-		return "Anthropic", true
-	case lowName == "langchain" || strings.HasPrefix(lowName, "langchain-") || strings.HasPrefix(lowName, "@langchain/") ||
-		strings.Contains(lowPURL, "%40langchain/") || strings.Contains(lowPURL, "/langchain@"):
-		return "Multi-Provider", true
-	case lowName == "llama-index" || lowName == "llamaindex" || strings.HasPrefix(lowName, "llama-index-") ||
-		strings.Contains(lowPURL, "/llama-index@") || strings.Contains(lowPURL, "/llamaindex@"):
-		return "Multi-Provider", true
-	case lowName == "litellm" || lowName == "crewai" || lowName == "autogen" || lowName == "pyautogen" ||
-		lowName == "pydantic-ai" || lowName == "smolagents" || lowName == "dspy" || lowName == "dspy-ai":
-		return "Multi-Provider", true
-	case lowName == "transformers" || lowName == "torch" || lowName == "huggingface-hub" || lowName == "diffusers":
-		return "HuggingFace / Local ML", true
+	for _, rule := range saasLLMSDKRules {
+		if rule.matches(lowName, lowPURL) {
+			return rule.provider, true
+		}
 	}
 	return "", false
 }

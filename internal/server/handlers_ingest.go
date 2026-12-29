@@ -25,51 +25,78 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "server busy processing snapshots; retry shortly")
 		return
 	}
+
 	certCN, certNotAfter, certOK := verifiedClientCertInfo(r)
-	cloudIngestActor := ""
+	authedReq, cloudIngestActor, ok := s.authenticateIngestRequest(w, r, certCN, certOK)
+	if !ok {
+		return
+	}
+	r = authedReq
+
+	snap, status, errMsg := s.decodeIngestSnapshotBody(r)
+	if status != 0 {
+		writeError(w, status, errMsg)
+		return
+	}
+	if !s.enforceIngestQuota(w, r, snap, cloudIngestActor, certCN) {
+		return
+	}
+
+	appID, err := s.store.IngestSnapshot(r.Context(), snap)
+	if err != nil {
+		log.Printf("[karon-server] ingest error: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to store snapshot")
+		return
+	}
+	_ = s.store.RecordAgentHeartbeat(r.Context(), snap, appID, certCN, certNotAfter)
+	s.ingestedSnapshots.Add(1)
+	s.recordIngestAuditAndAlerts(r, snap, appID, cloudIngestActor, certCN, certNotAfter, certOK)
+	s.enricher.TriggerAsyncSync()
+
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":     "accepted",
+		"app_id":     appID,
+		"processes":  len(snap.Processes),
+		"components": len(snap.SBOM.Components),
+	})
+}
+
+func (s *Server) authenticateIngestRequest(w http.ResponseWriter, r *http.Request, certCN string, certOK bool) (*http.Request, string, bool) {
 	if s.ingestAuth != nil {
 		tid, actor, ok, errMsg := s.ingestAuth(r)
 		if !ok {
 			s.audit.Record(AuditEvent{
-				Action:   "auth.denied",
-				Actor:    firstNonEmpty(certCN, "anonymous-agent"),
-				SourceIP: requestSourceIP(r),
-				Target:   "POST /api/v1/snapshots",
-				Status:   "denied",
-				Details:  map[string]any{"reason": firstNonEmpty(errMsg, "invalid_tenant_api_key")},
+				Action: "auth.denied", Actor: firstNonEmpty(certCN, "anonymous-agent"),
+				SourceIP: requestSourceIP(r), Target: "POST /api/v1/snapshots", Status: "denied",
+				Details: map[string]any{"reason": firstNonEmpty(errMsg, "invalid_tenant_api_key")},
 			})
 			writeError(w, http.StatusUnauthorized, firstNonEmpty(errMsg, "invalid agent api key"))
-			return
+			return r, "", false
 		}
-		r = r.WithContext(WithTenant(r.Context(), tid))
-		cloudIngestActor = actor
-	} else {
-		if s.requireAgentMTLS && !certOK {
-			s.audit.Record(AuditEvent{
-				Action:   "auth.denied",
-				Actor:    "anonymous-agent",
-				SourceIP: requestSourceIP(r),
-				Target:   "POST /api/v1/snapshots",
-				Status:   "denied",
-				Details:  map[string]any{"reason": "missing_or_unverified_mtls_client_cert"},
-			})
-			writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for agent ingestion")
-			return
-		}
-		if !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
-			s.audit.Record(AuditEvent{
-				Action:   "auth.denied",
-				Actor:    firstNonEmpty(certCN, "anonymous-agent"),
-				SourceIP: requestSourceIP(r),
-				Target:   "POST /api/v1/snapshots",
-				Status:   "denied",
-				Details:  map[string]any{"reason": "invalid_api_key"},
-			})
-			writeError(w, http.StatusUnauthorized, "invalid api key")
-			return
-		}
+		return r.WithContext(WithTenant(r.Context(), tid)), actor, true
 	}
+	if s.requireAgentMTLS && !certOK {
+		s.audit.Record(AuditEvent{
+			Action: "auth.denied", Actor: "anonymous-agent",
+			SourceIP: requestSourceIP(r), Target: "POST /api/v1/snapshots", Status: "denied",
+			Details: map[string]any{"reason": "missing_or_unverified_mtls_client_cert"},
+		})
+		writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for agent ingestion")
+		return r, "", false
+	}
+	if !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
+		s.audit.Record(AuditEvent{
+			Action: "auth.denied", Actor: firstNonEmpty(certCN, "anonymous-agent"),
+			SourceIP: requestSourceIP(r), Target: "POST /api/v1/snapshots", Status: "denied",
+			Details: map[string]any{"reason": "invalid_api_key"},
+		})
+		writeError(w, http.StatusUnauthorized, "invalid api key")
+		return r, "", false
+	}
+	return r, "", true
+}
 
+func (s *Server) decodeIngestSnapshotBody(r *http.Request) (*model.Snapshot, int, string) {
 	wireLimited := &io.LimitedReader{R: r.Body, N: maxCompressedPayloadBytes + 1}
 	var reader io.Reader = wireLimited
 	var decompLimited *io.LimitedReader
@@ -77,8 +104,7 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
 		gz, err := gzip.NewReader(wireLimited)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid gzip body")
-			return
+			return nil, http.StatusBadRequest, "invalid gzip body"
 		}
 		defer gz.Close()
 		decompLimited = &io.LimitedReader{R: gz, N: s.effectiveMaxDecompBytes() + 1}
@@ -88,20 +114,16 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 	var snap model.Snapshot
 	err := json.NewDecoder(reader).Decode(&snap)
 	if wireLimited.N == 0 {
-		writeError(w, http.StatusRequestEntityTooLarge, "snapshot payload exceeds 32MB compressed limit")
-		return
+		return nil, http.StatusRequestEntityTooLarge, "snapshot payload exceeds 32MB compressed limit"
 	}
 	if decompLimited != nil && decompLimited.N == 0 {
-		writeError(w, http.StatusRequestEntityTooLarge, "decompressed snapshot payload exceeds 64MB limit")
-		return
+		return nil, http.StatusRequestEntityTooLarge, "decompressed snapshot payload exceeds 64MB limit"
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid snapshot JSON: "+err.Error())
-		return
+		return nil, http.StatusBadRequest, "invalid snapshot JSON: " + err.Error()
 	}
 	if err := validateSnapshotBounds(&snap); err != nil {
-		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
-		return
+		return nil, http.StatusRequestEntityTooLarge, err.Error()
 	}
 	if snap.App.Name == "" {
 		snap.App.Name = snap.Host.Hostname
@@ -109,81 +131,58 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 	if snap.App.Environment == "" {
 		snap.App.Environment = "default"
 	}
-	if s.quotaChecker != nil {
-		if qerr := s.quotaChecker(r.Context(), TenantFromContext(r.Context()), &snap); qerr != nil {
-			s.audit.Record(AuditEvent{
-				Action:   "snapshot.quota_exceeded",
-				Actor:    firstNonEmpty(cloudIngestActor, certCN, snap.AgentID),
-				Role:     "agent",
-				SourceIP: requestSourceIP(r),
-				Target:   snap.Host.Hostname,
-				Status:   "denied",
-				Details:  map[string]any{"tenant_id": TenantFromContext(r.Context()), "reason": qerr.Error()},
-			})
-			writeError(w, http.StatusPaymentRequired, qerr.Error())
-			return
-		}
-	}
+	return &snap, 0, ""
+}
 
-	appID, err := s.store.IngestSnapshot(r.Context(), &snap)
-	if err != nil {
-		log.Printf("[karon-server] ingest error: %v", err)
-		writeError(w, http.StatusInternalServerError, "failed to store snapshot")
-		return
+func (s *Server) enforceIngestQuota(w http.ResponseWriter, r *http.Request, snap *model.Snapshot, cloudIngestActor, certCN string) bool {
+	if s.quotaChecker == nil {
+		return true
 	}
-	_ = s.store.RecordAgentHeartbeat(r.Context(), &snap, appID, certCN, certNotAfter)
-	s.ingestedSnapshots.Add(1)
+	if qerr := s.quotaChecker(r.Context(), TenantFromContext(r.Context()), snap); qerr != nil {
+		s.audit.Record(AuditEvent{
+			Action: "snapshot.quota_exceeded", Actor: firstNonEmpty(cloudIngestActor, certCN, snap.AgentID),
+			Role: "agent", SourceIP: requestSourceIP(r), Target: snap.Host.Hostname, Status: "denied",
+			Details: map[string]any{"tenant_id": TenantFromContext(r.Context()), "reason": qerr.Error()},
+		})
+		writeError(w, http.StatusPaymentRequired, qerr.Error())
+		return false
+	}
+	return true
+}
+
+func (s *Server) recordIngestAuditAndAlerts(r *http.Request, snap *model.Snapshot, appID, cloudIngestActor, certCN string, certNotAfter time.Time, certOK bool) {
 	ingestActor := firstNonEmpty(cloudIngestActor, snap.AgentID)
 	if certOK {
 		ingestActor = "mtls:" + certCN
 	}
 	auditDetails := map[string]any{
-		"agent_id":   snap.AgentID,
-		"hostname":   snap.Host.Hostname,
-		"processes":  len(snap.Processes),
-		"components": len(snap.SBOM.Components),
-		"mtls":       certOK,
+		"agent_id": snap.AgentID, "hostname": snap.Host.Hostname,
+		"processes": len(snap.Processes), "components": len(snap.SBOM.Components), "mtls": certOK,
 	}
 	if tid := TenantFromContext(r.Context()); tid != DefaultTenantID {
 		auditDetails["tenant_id"] = tid
 	}
 	s.audit.Record(AuditEvent{
-		Action:   "snapshot.ingested",
-		Actor:    ingestActor,
-		Role:     "agent",
-		SourceIP: requestSourceIP(r),
-		Target:   appID,
-		Status:   "ok",
-		Details:  auditDetails,
+		Action: "snapshot.ingested", Actor: ingestActor, Role: "agent",
+		SourceIP: requestSourceIP(r), Target: appID, Status: "ok", Details: auditDetails,
 	})
-
 	log.Printf("[karon-server] ingested snapshot agent=%s app=%s host=%s procs=%d components=%d",
 		snap.AgentID, appID, snap.Host.Hostname, len(snap.Processes), len(snap.SBOM.Components))
 
-	// Fire non-blocking real-time drift & expiry webhook alerts (shadow workloads, expiring TLS <=14d, expiring mTLS <=30d)
-	if s.notifier != nil {
-		if opAlerts := EvaluateSnapshotAlerts(&snap, certCN, certNotAfter, time.Now().UTC()); len(opAlerts) > 0 {
-			go func(alerts []OperationalAlert) {
-				aCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				if sent, aerr := s.notifier.NotifyOperationalAlerts(aCtx, alerts); aerr != nil {
-					log.Printf("[karon-server] drift/expiry webhook warning: %v", aerr)
-				} else if sent > 0 {
-					log.Printf("[karon-server] dispatched %d drift/expiry webhook alert(s)", sent)
-				}
-			}(opAlerts)
-		}
+	if s.notifier == nil {
+		return
 	}
-
-	// Trigger debounced background CVE enrichment (OSV.dev + serialized Grype)
-	s.enricher.TriggerAsyncSync()
-
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"status":     "accepted",
-		"app_id":     appID,
-		"processes":  len(snap.Processes),
-		"components": len(snap.SBOM.Components),
-	})
+	if opAlerts := EvaluateSnapshotAlerts(snap, certCN, certNotAfter, time.Now().UTC()); len(opAlerts) > 0 {
+		go func(alerts []OperationalAlert) {
+			aCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if sent, aerr := s.notifier.NotifyOperationalAlerts(aCtx, alerts); aerr != nil {
+				log.Printf("[karon-server] drift/expiry webhook warning: %v", aerr)
+			} else if sent > 0 {
+				log.Printf("[karon-server] dispatched %d drift/expiry webhook alert(s)", sent)
+			}
+		}(opAlerts)
+	}
 }
 
 func (s *Server) handleEvaluateCandidateSnapshot(w http.ResponseWriter, r *http.Request) {

@@ -351,66 +351,17 @@ func ImportIntelBundle(ctx context.Context, store *Store, rawGzipOrJSON []byte, 
 		return nil, fmt.Errorf("intel bundle payload is empty")
 	}
 
-	jsonBytes := rawGzipOrJSON
-	// Detect gzip magic bytes (0x1f 0x8b) and decompress with strict 64 MiB anti-bomb cap.
-	if len(rawGzipOrJSON) >= 2 && rawGzipOrJSON[0] == 0x1f && rawGzipOrJSON[1] == 0x8b {
-		gz, err := gzip.NewReader(bytes.NewReader(rawGzipOrJSON))
-		if err != nil {
-			return nil, fmt.Errorf("invalid gzip intel bundle: %w", err)
-		}
-		limited := &io.LimitedReader{R: gz, N: maxDecompressedPayloadBytes + 1}
-		decompressed, rerr := io.ReadAll(limited)
-		_ = gz.Close()
-		if rerr != nil {
-			return nil, fmt.Errorf("decompress intel bundle: %w", rerr)
-		}
-		if int64(len(decompressed)) > maxDecompressedPayloadBytes {
-			return nil, fmt.Errorf("decompressed intel bundle exceeds %d byte limit", maxDecompressedPayloadBytes)
-		}
-		jsonBytes = decompressed
-	} else if int64(len(jsonBytes)) > maxDecompressedPayloadBytes {
-		return nil, fmt.Errorf("intel bundle exceeds %d byte limit", maxDecompressedPayloadBytes)
+	jsonBytes, err := decodeIntelBundleBytes(rawGzipOrJSON)
+	if err != nil {
+		return nil, err
 	}
-
-	var env intelBundleEnvelope
-	if err := json.Unmarshal(jsonBytes, &env); err != nil {
-		return nil, fmt.Errorf("parse intel bundle JSON: %w", err)
+	env, gotSHA, err := parseAndVerifyIntelEnvelope(jsonBytes)
+	if err != nil {
+		return nil, err
 	}
-	if len(env.Payload) == 0 {
-		return nil, fmt.Errorf("intel bundle missing payload")
-	}
-	wantSHA := strings.ToLower(strings.TrimSpace(env.Manifest.PayloadSHA256))
-	if wantSHA == "" {
-		return nil, fmt.Errorf("intel bundle manifest missing payload_sha256")
-	}
-	sum := sha256.Sum256(env.Payload)
-	gotSHA := hex.EncodeToString(sum[:])
-	if gotSHA != wantSHA {
-		return nil, fmt.Errorf("intel bundle payload_sha256 mismatch (got %s, manifest %s)", gotSHA, wantSHA)
-	}
-
-	sigVerified := false
-	if strings.TrimSpace(verifyPubKeyPath) != "" {
-		pub, _, err := loadIntelPublicKey(verifyPubKeyPath)
-		if err != nil {
-			return nil, err
-		}
-		sigRaw := strings.TrimSpace(env.Manifest.SignatureEd25519)
-		if sigRaw == "" {
-			return nil, fmt.Errorf("intel bundle signature required by verify key, but manifest signature_ed25519 is empty")
-		}
-		sigBytes, err := hex.DecodeString(sigRaw)
-		if err != nil {
-			if b64, berr := base64.StdEncoding.DecodeString(sigRaw); berr == nil {
-				sigBytes = b64
-			} else {
-				return nil, fmt.Errorf("invalid ed25519 signature encoding: %w", err)
-			}
-		}
-		if len(sigBytes) != ed25519.SignatureSize || !ed25519.Verify(pub, env.Payload, sigBytes) {
-			return nil, fmt.Errorf("intel bundle ed25519 signature verification failed")
-		}
-		sigVerified = true
+	sigVerified, err := verifyIntelBundleSignature(env.Payload, env.Manifest.SignatureEd25519, verifyPubKeyPath)
+	if err != nil {
+		return nil, err
 	}
 
 	var payload IntelBundlePayload
@@ -418,13 +369,94 @@ func ImportIntelBundle(ctx context.Context, store *Store, rawGzipOrJSON []byte, 
 		return nil, fmt.Errorf("decode intel bundle payload: %w", err)
 	}
 
-	// 1. Hydrate KEV catalog first so imported advisories get accurate KEV tagging
+	counts, err := hydrateIntelBundlePayload(ctx, store, &payload)
+	if err != nil {
+		return nil, err
+	}
+	return recordIntelBundleImportAudit(ctx, store, env.Manifest, gotSHA, sigVerified, counts, actor)
+}
+
+func decodeIntelBundleBytes(raw []byte) ([]byte, error) {
+	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+		gz, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, fmt.Errorf("invalid gzip intel bundle: %w", err)
+		}
+		decompressed, rerr := io.ReadAll(&io.LimitedReader{R: gz, N: maxDecompressedPayloadBytes + 1})
+		_ = gz.Close()
+		if rerr != nil {
+			return nil, fmt.Errorf("decompress intel bundle: %w", rerr)
+		}
+		if int64(len(decompressed)) > maxDecompressedPayloadBytes {
+			return nil, fmt.Errorf("decompressed intel bundle exceeds %d byte limit", maxDecompressedPayloadBytes)
+		}
+		return decompressed, nil
+	}
+	if int64(len(raw)) > maxDecompressedPayloadBytes {
+		return nil, fmt.Errorf("intel bundle exceeds %d byte limit", maxDecompressedPayloadBytes)
+	}
+	return raw, nil
+}
+
+func parseAndVerifyIntelEnvelope(jsonBytes []byte) (*intelBundleEnvelope, string, error) {
+	var env intelBundleEnvelope
+	if err := json.Unmarshal(jsonBytes, &env); err != nil {
+		return nil, "", fmt.Errorf("parse intel bundle JSON: %w", err)
+	}
+	if len(env.Payload) == 0 {
+		return nil, "", fmt.Errorf("intel bundle missing payload")
+	}
+	wantSHA := strings.ToLower(strings.TrimSpace(env.Manifest.PayloadSHA256))
+	if wantSHA == "" {
+		return nil, "", fmt.Errorf("intel bundle manifest missing payload_sha256")
+	}
+	sum := sha256.Sum256(env.Payload)
+	gotSHA := hex.EncodeToString(sum[:])
+	if gotSHA != wantSHA {
+		return nil, "", fmt.Errorf("intel bundle payload_sha256 mismatch (got %s, manifest %s)", gotSHA, wantSHA)
+	}
+	return &env, gotSHA, nil
+}
+
+func verifyIntelBundleSignature(payload []byte, rawSig, verifyPubKeyPath string) (bool, error) {
+	if strings.TrimSpace(verifyPubKeyPath) == "" {
+		return false, nil
+	}
+	pub, _, err := loadIntelPublicKey(verifyPubKeyPath)
+	if err != nil {
+		return false, err
+	}
+	sigRaw := strings.TrimSpace(rawSig)
+	if sigRaw == "" {
+		return false, fmt.Errorf("intel bundle signature required by verify key, but manifest signature_ed25519 is empty")
+	}
+	sigBytes, err := decodeEd25519Signature(sigRaw)
+	if err != nil {
+		return false, err
+	}
+	if len(sigBytes) != ed25519.SignatureSize || !ed25519.Verify(pub, payload, sigBytes) {
+		return false, fmt.Errorf("intel bundle ed25519 signature verification failed")
+	}
+	return true, nil
+}
+
+func decodeEd25519Signature(sigRaw string) ([]byte, error) {
+	if sigBytes, err := hex.DecodeString(sigRaw); err == nil {
+		return sigBytes, nil
+	}
+	b64, berr := base64.StdEncoding.DecodeString(sigRaw)
+	if berr != nil {
+		return nil, fmt.Errorf("invalid ed25519 signature encoding: %w", berr)
+	}
+	return b64, nil
+}
+
+func hydrateIntelBundlePayload(ctx context.Context, store *Store, payload *IntelBundlePayload) (IntelBundleCounts, error) {
 	kevCount := 0
 	if store.KEV() != nil && len(payload.KEVs) > 0 {
 		kevCount = store.KEV().ImportKEVList(payload.KEVs)
 	}
 
-	// 2. Hydrate EPSS baselines
 	epssScores := make(map[string]EPSSScore, len(payload.EPSS))
 	for id, rec := range payload.EPSS {
 		epssScores[strings.ToUpper(strings.TrimSpace(id))] = EPSSScore{Score: rec.Score, Percentile: rec.Percentile}
@@ -434,43 +466,9 @@ func ImportIntelBundle(ctx context.Context, store *Store, rawGzipOrJSON []byte, 
 		epssCount = store.EPSS().ImportBaselines(epssScores)
 	}
 
-	// 3. Hydrate OSV / Grype advisories into DB
-	advCount := 0
-	for _, adv := range payload.Advisories {
-		if strings.TrimSpace(adv.ID) == "" {
-			continue
-		}
-		if len(adv.Links) == 0 {
-			if err := store.UpsertVulnerabilityOnly(ctx, adv); err != nil {
-				return nil, fmt.Errorf("import advisory %s: %w", adv.ID, err)
-			}
-		} else {
-			for _, lnk := range adv.Links {
-				rec := model.VulnerabilityRecord{
-					ID:               adv.ID,
-					Aliases:          adv.Aliases,
-					Severity:         adv.Severity,
-					CVSSScore:        adv.CVSSScore,
-					Summary:          adv.Summary,
-					Details:          adv.Details,
-					FixedVersion:     lnk.FixedVersion,
-					Ecosystem:        lnk.Ecosystem,
-					PackageName:      lnk.PackageName,
-					InstalledVersion: lnk.InstalledVersion,
-					PURL:             lnk.PURL,
-					Source:           firstNonEmpty(adv.Source, "intel-bundle"),
-					IsKEV:            adv.IsKEV,
-					EPSSScore:        adv.EPSSScore,
-					EPSSPercentile:   adv.EPSSPercentile,
-					References:       adv.References,
-					PublishedAt:      adv.PublishedAt,
-				}
-				if err := store.UpsertVulnerability(ctx, rec); err != nil {
-					return nil, fmt.Errorf("import advisory %s (%s): %w", adv.ID, lnk.PURL, err)
-				}
-			}
-		}
-		advCount++
+	advCount, err := importIntelAdvisories(ctx, store, payload.Advisories)
+	if err != nil {
+		return IntelBundleCounts{}, err
 	}
 	if store.KEV() != nil {
 		_ = store.RefreshKEVFlags(ctx)
@@ -479,26 +477,59 @@ func ImportIntelBundle(ctx context.Context, store *Store, rawGzipOrJSON []byte, 
 		_ = store.UpdateEPSSScores(ctx, epssScores)
 	}
 
-	// 4. Hydrate EOL lifecycle catalog
-	eolCount := ImportEOLCatalog(payload.EOL)
-
-	counts := IntelBundleCounts{
+	return IntelBundleCounts{
 		OSVAdvisories: advCount,
 		KEVEntries:    kevCount,
 		EPSSScores:    epssCount,
-		EOLProducts:   eolCount,
+		EOLProducts:   ImportEOLCatalog(payload.EOL),
+	}, nil
+}
+
+func importIntelAdvisories(ctx context.Context, store *Store, advisories []IntelAdvisoryRecord) (int, error) {
+	advCount := 0
+	for _, adv := range advisories {
+		if strings.TrimSpace(adv.ID) == "" {
+			continue
+		}
+		if len(adv.Links) == 0 {
+			if err := store.UpsertVulnerabilityOnly(ctx, adv); err != nil {
+				return 0, fmt.Errorf("import advisory %s: %w", adv.ID, err)
+			}
+			advCount++
+			continue
+		}
+		for _, lnk := range adv.Links {
+			rec := model.VulnerabilityRecord{
+				ID: adv.ID, Aliases: adv.Aliases, Severity: adv.Severity, CVSSScore: adv.CVSSScore,
+				Summary: adv.Summary, Details: adv.Details,
+				FixedVersion: lnk.FixedVersion, Ecosystem: lnk.Ecosystem, PackageName: lnk.PackageName,
+				InstalledVersion: lnk.InstalledVersion, PURL: lnk.PURL,
+				Source: firstNonEmpty(adv.Source, "intel-bundle"), IsKEV: adv.IsKEV,
+				EPSSScore: adv.EPSSScore, EPSSPercentile: adv.EPSSPercentile,
+				References: adv.References, PublishedAt: adv.PublishedAt,
+			}
+			if err := store.UpsertVulnerability(ctx, rec); err != nil {
+				return 0, fmt.Errorf("import advisory %s (%s): %w", adv.ID, lnk.PURL, err)
+			}
+		}
+		advCount++
 	}
+	return advCount, nil
+}
+
+func recordIntelBundleImportAudit(ctx context.Context, store *Store, manifest IntelBundleManifest, gotSHA string, sigVerified bool, counts IntelBundleCounts, actor string) (*IntelBundleImportRecord, error) {
 	countsJSON, _ := json.Marshal(counts)
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	sigInt := 0
 	if sigVerified {
 		sigInt = 1
 	}
+	effActor := firstNonEmpty(actor, "cli")
 	tenantID := TenantFromContext(ctx)
 	res, err := store.exec(ctx, `
 		INSERT INTO intel_bundle_imports (tenant_id, imported_at, created_at, source_version, payload_sha256, signature_verified, counts_json, actor)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, tenantID, nowStr, env.Manifest.CreatedAt, env.Manifest.SourceVersion, gotSHA, sigInt, string(countsJSON), firstNonEmpty(actor, "cli"))
+	`, tenantID, nowStr, manifest.CreatedAt, manifest.SourceVersion, gotSHA, sigInt, string(countsJSON), effActor)
 	if err != nil {
 		return nil, fmt.Errorf("record intel_bundle_imports audit row: %w", err)
 	}
@@ -507,14 +538,8 @@ func ImportIntelBundle(ctx context.Context, store *Store, rawGzipOrJSON []byte, 
 		rowID, _ = res.LastInsertId()
 	}
 	return &IntelBundleImportRecord{
-		ID:                rowID,
-		ImportedAt:        nowStr,
-		CreatedAt:         env.Manifest.CreatedAt,
-		SourceVersion:     env.Manifest.SourceVersion,
-		PayloadSHA256:     gotSHA,
-		SignatureVerified: sigVerified,
-		Counts:            counts,
-		Actor:             firstNonEmpty(actor, "cli"),
+		ID: rowID, ImportedAt: nowStr, CreatedAt: manifest.CreatedAt, SourceVersion: manifest.SourceVersion,
+		PayloadSHA256: gotSHA, SignatureVerified: sigVerified, Counts: counts, Actor: effActor,
 	}, nil
 }
 

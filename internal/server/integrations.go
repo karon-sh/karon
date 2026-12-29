@@ -374,6 +374,12 @@ func (s *Store) PushServiceNow(ctx context.Context, cfg ServiceNowConfig) (*Serv
 	return s.PushServiceNowWithClient(ctx, cfg, nil)
 }
 
+type serviceNowClient struct {
+	base   string
+	cfg    ServiceNowConfig
+	client *http.Client
+}
+
 // PushServiceNowWithClient runs bidirectional ServiceNow sync using an optional HTTP client (enabling offline tests).
 func (s *Store) PushServiceNowWithClient(ctx context.Context, cfg ServiceNowConfig, client *http.Client) (*ServiceNowPreviewResponse, error) {
 	preview, err := s.BuildServiceNowPreview(ctx, cfg)
@@ -388,250 +394,32 @@ func (s *Store) PushServiceNowWithClient(ctx context.Context, cfg ServiceNowConf
 		preview.SyncNote = "Invalid ServiceNow instance URL: " + err.Error()
 		return preview, err
 	}
-	base := strings.TrimRight(cfg.InstanceURL, "/")
 	if client == nil {
 		client = newSafeOutboundHTTPClient(15 * time.Second)
 	}
+	sn := &serviceNowClient{base: strings.TrimRight(cfg.InstanceURL, "/"), cfg: cfg, client: client}
 
-	// Step 1: Bidirectional CMDB pull — import authoritative team, owner, business_unit, and criticality from ServiceNow.
-	pulledCMDB := 0
-	{
-		q := url.Values{}
-		q.Set("sysparm_query", "correlation_idSTARTSWITHkaron:")
-		q.Set("sysparm_display_value", "true")
-		q.Set("sysparm_fields", "correlation_id,support_group,owned_by,business_unit,busines_criticality")
-		q.Set("sysparm_limit", "500")
-		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/now/table/cmdb_ci_appl?"+q.Encode(), nil); err == nil {
-			req.SetBasicAuth(cfg.Username, cfg.Password)
-			req.Header.Set("Accept", "application/json")
-			if resp, err := client.Do(req); err == nil {
-				func() {
-					defer resp.Body.Close()
-					if resp.StatusCode >= 300 {
-						_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-						return
-					}
-					var out struct {
-						Result []map[string]any `json:"result"`
-					}
-					if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out) != nil {
-						return
-					}
-					for _, rec := range out.Result {
-						corr := extractServiceNowField(rec["correlation_id"])
-						if !strings.HasPrefix(corr, "karon:") {
-							continue
-						}
-						appID := strings.TrimPrefix(corr, "karon:")
-						if appID == "" {
-							continue
-						}
-						snTeam := extractServiceNowField(rec["support_group"])
-						if strings.EqualFold(snTeam, "unassigned") {
-							snTeam = ""
-						}
-						snOwner := extractServiceNowField(rec["owned_by"])
-						snBU := extractServiceNowField(rec["business_unit"])
-						snCrit := extractServiceNowField(rec["busines_criticality"])
-
-						tenantID := TenantFromContext(ctx)
-						var curTeam, curOwner, curBU, curCrit string
-						if err := s.queryRow(ctx, `SELECT team, owner, business_unit, criticality FROM apps WHERE tenant_id = ? AND id = ?`, tenantID, appID).Scan(&curTeam, &curOwner, &curBU, &curCrit); err != nil {
-							continue
-						}
-						nextTeam := firstNonEmpty(snTeam, curTeam)
-						nextOwner := firstNonEmpty(snOwner, curOwner)
-						nextBU := firstNonEmpty(snBU, curBU)
-						nextCrit := firstNonEmpty(snCrit, curCrit)
-						if nextTeam == curTeam && nextOwner == curOwner && nextBU == curBU && nextCrit == curCrit {
-							continue
-						}
-						if _, err := s.exec(ctx, `
-							UPDATE apps SET team = ?, owner = ?, business_unit = ?, criticality = ?
-							WHERE tenant_id = ? AND id = ?
-						`, nextTeam, nextOwner, nextBU, nextCrit, tenantID, appID); err == nil {
-							pulledCMDB++
-						}
-					}
-				}()
-			}
-		}
-		if pulledCMDB > 0 {
-			// Rebuild preview so outbound CI upserts carry the freshly imported authoritative metadata.
-			if refreshed, err := s.BuildServiceNowPreview(ctx, cfg); err == nil {
-				preview = refreshed
-			}
+	pulledCMDB := s.pullServiceNowCMDB(ctx, sn)
+	if pulledCMDB > 0 {
+		if refreshed, err := s.BuildServiceNowPreview(ctx, cfg); err == nil {
+			preview = refreshed
 		}
 	}
 
-	lookupSysID := func(table, correlationID string) string {
-		if correlationID == "" {
-			return ""
-		}
-		q := url.Values{}
-		q.Set("sysparm_query", "correlation_id="+correlationID)
-		q.Set("sysparm_limit", "1")
-		q.Set("sysparm_fields", "sys_id")
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/now/table/"+table+"?"+q.Encode(), nil)
-		if err != nil {
-			return ""
-		}
-		req.SetBasicAuth(cfg.Username, cfg.Password)
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return ""
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return ""
-		}
-		var out struct {
-			Result []struct {
-				SysID string `json:"sys_id"`
-			} `json:"result"`
-		}
-		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) == nil && len(out.Result) > 0 {
-			return strings.TrimSpace(out.Result[0].SysID)
-		}
-		return ""
+	createdCMDB, updatedCMDB, err := sn.upsertBatch(ctx, "cmdb_ci_appl", preview.CMDBRecords)
+	if err != nil {
+		preview.SyncNote = "ServiceNow CMDB push error: " + err.Error()
+		return preview, err
 	}
 
-	upsertRecord := func(table string, payload map[string]any) (created bool, updated bool, err error) {
-		corrID, _ := payload["correlation_id"].(string)
-		existingSysID := lookupSysID(table, corrID)
-
-		method := http.MethodPost
-		targetURL := base + "/api/now/table/" + table
-		if existingSysID != "" {
-			method = http.MethodPatch
-			targetURL = base + "/api/now/table/" + table + "/" + url.PathEscape(existingSysID)
-		}
-
-		raw, _ := json.Marshal(payload)
-		req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(raw))
-		if err != nil {
-			return false, false, err
-		}
-		req.SetBasicAuth(cfg.Username, cfg.Password)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return false, false, err
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return false, false, fmt.Errorf("ServiceNow %s %s returned HTTP %d", method, table, resp.StatusCode)
-		}
-		if method == http.MethodPatch {
-			return false, true, nil
-		}
-		return true, false, nil
+	activeCorrIDs := collectCorrelationIDs(preview.Incidents)
+	createdInc, updatedInc, err := sn.upsertBatch(ctx, "incident", preview.Incidents)
+	if err != nil {
+		preview.SyncNote = "ServiceNow incident push error: " + err.Error()
+		return preview, err
 	}
 
-	// Step 2: Idempotently upsert CMDB CIs and currently active Security Incidents.
-	createdCMDB, updatedCMDB := 0, 0
-	for _, ci := range preview.CMDBRecords {
-		cr, up, err := upsertRecord("cmdb_ci_appl", ci)
-		if err != nil {
-			preview.SyncNote = "ServiceNow CMDB push error: " + err.Error()
-			return preview, err
-		}
-		if cr {
-			createdCMDB++
-		} else if up {
-			updatedCMDB++
-		}
-	}
-
-	activeCorrIDs := make(map[string]bool, len(preview.Incidents))
-	createdInc, updatedInc := 0, 0
-	for _, inc := range preview.Incidents {
-		if cid, ok := inc["correlation_id"].(string); ok && cid != "" {
-			activeCorrIDs[cid] = true
-		}
-		cr, up, err := upsertRecord("incident", inc)
-		if err != nil {
-			preview.SyncNote = "ServiceNow incident push error: " + err.Error()
-			return preview, err
-		}
-		if cr {
-			createdInc++
-		} else if up {
-			updatedInc++
-		}
-	}
-
-	// Step 3: Auto-resolve Karon-opened incidents when the CVE, expired TLS cert, or posture finding disappears.
-	closedInc := 0
-	var closedIDs []string
-	{
-		q := url.Values{}
-		q.Set("sysparm_query", "active=true^correlation_idSTARTSWITHkev:^ORcorrelation_idSTARTSWITHtls:^ORcorrelation_idSTARTSWITHposture:")
-		q.Set("sysparm_fields", "sys_id,correlation_id,state")
-		q.Set("sysparm_limit", "500")
-		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/now/table/incident?"+q.Encode(), nil); err == nil {
-			req.SetBasicAuth(cfg.Username, cfg.Password)
-			req.Header.Set("Accept", "application/json")
-			if resp, err := client.Do(req); err == nil {
-				func() {
-					defer resp.Body.Close()
-					if resp.StatusCode >= 300 {
-						_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-						return
-					}
-					var out struct {
-						Result []struct {
-							SysID         string `json:"sys_id"`
-							CorrelationID string `json:"correlation_id"`
-							State         string `json:"state"`
-						} `json:"result"`
-					}
-					if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out) != nil {
-						return
-					}
-					for _, openInc := range out.Result {
-						cid := strings.TrimSpace(openInc.CorrelationID)
-						sid := strings.TrimSpace(openInc.SysID)
-						if sid == "" || cid == "" || activeCorrIDs[cid] {
-							continue
-						}
-						// Only close incidents explicitly owned by Karon's correlation prefixes.
-						if !strings.HasPrefix(cid, "kev:") && !strings.HasPrefix(cid, "tls:") && !strings.HasPrefix(cid, "posture:") {
-							continue
-						}
-						if openInc.State == "6" || openInc.State == "7" {
-							continue
-						}
-						closeBody, _ := json.Marshal(map[string]any{
-							"state":       "6",
-							"close_code":  "Solved (Permanently)",
-							"close_notes": "Auto-resolved by Karon: finding is no longer present in the latest live production runtime snapshot.",
-						})
-						patchReq, err := http.NewRequestWithContext(ctx, http.MethodPatch, base+"/api/now/table/incident/"+url.PathEscape(sid), bytes.NewReader(closeBody))
-						if err != nil {
-							continue
-						}
-						patchReq.SetBasicAuth(cfg.Username, cfg.Password)
-						patchReq.Header.Set("Content-Type", "application/json")
-						patchReq.Header.Set("Accept", "application/json")
-						patchResp, err := client.Do(patchReq)
-						if err != nil {
-							continue
-						}
-						_, _ = io.Copy(io.Discard, io.LimitReader(patchResp.Body, 4096))
-						patchResp.Body.Close()
-						if patchResp.StatusCode < 300 {
-							closedInc++
-							closedIDs = append(closedIDs, cid)
-						}
-					}
-				}()
-			}
-		}
-	}
+	closedInc, closedIDs := sn.autoResolveClearedIncidents(ctx, activeCorrIDs)
 
 	preview.CreatedCount = createdCMDB + createdInc
 	preview.UpdatedCount = updatedCMDB + updatedInc
@@ -641,9 +429,251 @@ func (s *Store) PushServiceNowWithClient(ctx context.Context, cfg ServiceNowConf
 	preview.SyncedCount = preview.CreatedCount + preview.UpdatedCount
 	preview.SyncNote = fmt.Sprintf(
 		"Bidirectional sync with %s: pulled %d CMDB metadata update(s), upserted %d CMDB CI(s) (%d new, %d updated), %d incident(s) (%d new, %d updated), auto-resolved %d cleared incident(s)",
-		base, pulledCMDB, createdCMDB+updatedCMDB, createdCMDB, updatedCMDB, createdInc+updatedInc, createdInc, updatedInc, closedInc,
+		sn.base, pulledCMDB, createdCMDB+updatedCMDB, createdCMDB, updatedCMDB, createdInc+updatedInc, createdInc, updatedInc, closedInc,
 	)
 	return preview, nil
+}
+
+func collectCorrelationIDs(records []map[string]any) map[string]bool {
+	out := make(map[string]bool, len(records))
+	for _, rec := range records {
+		if cid, ok := rec["correlation_id"].(string); ok && cid != "" {
+			out[cid] = true
+		}
+	}
+	return out
+}
+
+func (s *Store) pullServiceNowCMDB(ctx context.Context, sn *serviceNowClient) int {
+	q := url.Values{}
+	q.Set("sysparm_query", "correlation_idSTARTSWITHkaron:")
+	q.Set("sysparm_display_value", "true")
+	q.Set("sysparm_fields", "correlation_id,support_group,owned_by,business_unit,busines_criticality")
+	q.Set("sysparm_limit", "500")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sn.base+"/api/now/table/cmdb_ci_appl?"+q.Encode(), nil)
+	if err != nil {
+		return 0
+	}
+	req.SetBasicAuth(sn.cfg.Username, sn.cfg.Password)
+	req.Header.Set("Accept", "application/json")
+	resp, err := sn.client.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return 0
+	}
+	var out struct {
+		Result []map[string]any `json:"result"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out) != nil {
+		return 0
+	}
+	pulled := 0
+	for _, rec := range out.Result {
+		if s.applyServiceNowCMDBRecord(ctx, rec) {
+			pulled++
+		}
+	}
+	return pulled
+}
+
+func (s *Store) applyServiceNowCMDBRecord(ctx context.Context, rec map[string]any) bool {
+	corr := extractServiceNowField(rec["correlation_id"])
+	if !strings.HasPrefix(corr, "karon:") {
+		return false
+	}
+	appID := strings.TrimPrefix(corr, "karon:")
+	if appID == "" {
+		return false
+	}
+	snTeam := extractServiceNowField(rec["support_group"])
+	if strings.EqualFold(snTeam, "unassigned") {
+		snTeam = ""
+	}
+	snOwner := extractServiceNowField(rec["owned_by"])
+	snBU := extractServiceNowField(rec["business_unit"])
+	snCrit := extractServiceNowField(rec["busines_criticality"])
+
+	tenantID := TenantFromContext(ctx)
+	var curTeam, curOwner, curBU, curCrit string
+	if err := s.queryRow(ctx, `SELECT team, owner, business_unit, criticality FROM apps WHERE tenant_id = ? AND id = ?`, tenantID, appID).Scan(&curTeam, &curOwner, &curBU, &curCrit); err != nil {
+		return false
+	}
+	nextTeam := firstNonEmpty(snTeam, curTeam)
+	nextOwner := firstNonEmpty(snOwner, curOwner)
+	nextBU := firstNonEmpty(snBU, curBU)
+	nextCrit := firstNonEmpty(snCrit, curCrit)
+	if nextTeam == curTeam && nextOwner == curOwner && nextBU == curBU && nextCrit == curCrit {
+		return false
+	}
+	_, err := s.exec(ctx, `
+		UPDATE apps SET team = ?, owner = ?, business_unit = ?, criticality = ?
+		WHERE tenant_id = ? AND id = ?
+	`, nextTeam, nextOwner, nextBU, nextCrit, tenantID, appID)
+	return err == nil
+}
+
+func (sn *serviceNowClient) lookupSysID(ctx context.Context, table, correlationID string) string {
+	if correlationID == "" {
+		return ""
+	}
+	q := url.Values{}
+	q.Set("sysparm_query", "correlation_id="+correlationID)
+	q.Set("sysparm_limit", "1")
+	q.Set("sysparm_fields", "sys_id")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sn.base+"/api/now/table/"+table+"?"+q.Encode(), nil)
+	if err != nil {
+		return ""
+	}
+	req.SetBasicAuth(sn.cfg.Username, sn.cfg.Password)
+	req.Header.Set("Accept", "application/json")
+	resp, err := sn.client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return ""
+	}
+	var out struct {
+		Result []struct {
+			SysID string `json:"sys_id"`
+		} `json:"result"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) == nil && len(out.Result) > 0 {
+		return strings.TrimSpace(out.Result[0].SysID)
+	}
+	return ""
+}
+
+func (sn *serviceNowClient) upsertRecord(ctx context.Context, table string, payload map[string]any) (created bool, updated bool, err error) {
+	corrID, _ := payload["correlation_id"].(string)
+	existingSysID := sn.lookupSysID(ctx, table, corrID)
+
+	method := http.MethodPost
+	targetURL := sn.base + "/api/now/table/" + table
+	if existingSysID != "" {
+		method = http.MethodPatch
+		targetURL = sn.base + "/api/now/table/" + table + "/" + url.PathEscape(existingSysID)
+	}
+
+	raw, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(raw))
+	if err != nil {
+		return false, false, err
+	}
+	req.SetBasicAuth(sn.cfg.Username, sn.cfg.Password)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := sn.client.Do(req)
+	if err != nil {
+		return false, false, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return false, false, fmt.Errorf("ServiceNow %s %s returned HTTP %d", method, table, resp.StatusCode)
+	}
+	if method == http.MethodPatch {
+		return false, true, nil
+	}
+	return true, false, nil
+}
+
+func (sn *serviceNowClient) upsertBatch(ctx context.Context, table string, records []map[string]any) (int, int, error) {
+	created, updated := 0, 0
+	for _, rec := range records {
+		cr, up, err := sn.upsertRecord(ctx, table, rec)
+		if err != nil {
+			return created, updated, err
+		}
+		if cr {
+			created++
+		} else if up {
+			updated++
+		}
+	}
+	return created, updated, nil
+}
+
+func (sn *serviceNowClient) autoResolveClearedIncidents(ctx context.Context, activeCorrIDs map[string]bool) (int, []string) {
+	q := url.Values{}
+	q.Set("sysparm_query", "active=true^correlation_idSTARTSWITHkev:^ORcorrelation_idSTARTSWITHtls:^ORcorrelation_idSTARTSWITHposture:")
+	q.Set("sysparm_fields", "sys_id,correlation_id,state")
+	q.Set("sysparm_limit", "500")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sn.base+"/api/now/table/incident?"+q.Encode(), nil)
+	if err != nil {
+		return 0, nil
+	}
+	req.SetBasicAuth(sn.cfg.Username, sn.cfg.Password)
+	req.Header.Set("Accept", "application/json")
+	resp, err := sn.client.Do(req)
+	if err != nil {
+		return 0, nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return 0, nil
+	}
+	var out struct {
+		Result []struct {
+			SysID         string `json:"sys_id"`
+			CorrelationID string `json:"correlation_id"`
+			State         string `json:"state"`
+		} `json:"result"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out) != nil {
+		return 0, nil
+	}
+
+	closedInc := 0
+	var closedIDs []string
+	for _, openInc := range out.Result {
+		cid := strings.TrimSpace(openInc.CorrelationID)
+		sid := strings.TrimSpace(openInc.SysID)
+		if !shouldAutoCloseServiceNowIncident(sid, cid, openInc.State, activeCorrIDs) {
+			continue
+		}
+		if sn.closeIncident(ctx, sid) {
+			closedInc++
+			closedIDs = append(closedIDs, cid)
+		}
+	}
+	return closedInc, closedIDs
+}
+
+func shouldAutoCloseServiceNowIncident(sid, cid, state string, activeCorrIDs map[string]bool) bool {
+	if sid == "" || cid == "" || activeCorrIDs[cid] || state == "6" || state == "7" {
+		return false
+	}
+	return strings.HasPrefix(cid, "kev:") || strings.HasPrefix(cid, "tls:") || strings.HasPrefix(cid, "posture:")
+}
+
+func (sn *serviceNowClient) closeIncident(ctx context.Context, sid string) bool {
+	closeBody, _ := json.Marshal(map[string]any{
+		"state":       "6",
+		"close_code":  "Solved (Permanently)",
+		"close_notes": "Auto-resolved by Karon: finding is no longer present in the latest live production runtime snapshot.",
+	})
+	patchReq, err := http.NewRequestWithContext(ctx, http.MethodPatch, sn.base+"/api/now/table/incident/"+url.PathEscape(sid), bytes.NewReader(closeBody))
+	if err != nil {
+		return false
+	}
+	patchReq.SetBasicAuth(sn.cfg.Username, sn.cfg.Password)
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.Header.Set("Accept", "application/json")
+	patchResp, err := sn.client.Do(patchReq)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(patchResp.Body, 4096))
+	patchResp.Body.Close()
+	return patchResp.StatusCode < 300
 }
 
 // PushDXCatalog pushes Karon runtime scorecard entities directly to the DX (getdx.com) Web API (/entities.upsert).

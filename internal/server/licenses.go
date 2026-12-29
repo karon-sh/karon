@@ -155,41 +155,64 @@ func (p *spdxParser) parseAtom() LicenseClassification {
 	return classifySingleLicense(strings.Join(parts, " "))
 }
 
-func classifySingleLicense(u string) LicenseClassification {
-	switch {
-	// Strong network copyleft & source-available commercial-restriction licenses
-	case strings.Contains(u, "AGPL"):
-		return LicenseClassification{Risk: "high", Reason: "Strong network copyleft (AGPL) — triggers source disclosure for SaaS/networked apps"}
-	case strings.Contains(u, "SSPL"):
-		return LicenseClassification{Risk: "high", Reason: "Server Side Public License (SSPL) — commercial/cloud service restriction"}
-	case strings.Contains(u, "BUSL") || strings.Contains(u, "BSL-1"):
-		return LicenseClassification{Risk: "high", Reason: "Business Source License (BSL) — non-OSI source-available production restriction"}
-	case strings.Contains(u, "ELASTIC-2"):
-		return LicenseClassification{Risk: "high", Reason: "Elastic License 2.0 — source-available production restriction"}
-	case strings.Contains(u, "CPAL") || strings.Contains(u, "OSL-3"):
-		return LicenseClassification{Risk: "high", Reason: "Network reciprocal license — legal review required"}
-	case strings.Contains(u, "GPL") && !strings.Contains(u, "LGPL") && !strings.Contains(u, "CLASSPATH") && !strings.Contains(u, "WITH CLASSPATH-EXCEPTION"):
-		return LicenseClassification{Risk: "high", Reason: "Strong copyleft (GPL) — review linking/distribution obligations"}
+type licensePatternRule struct {
+	substrings []string
+	result     LicenseClassification
+}
 
-	// Weak / file-level copyleft
-	case strings.Contains(u, "LGPL"):
-		return LicenseClassification{Risk: "medium", Reason: "Weak copyleft (LGPL) — safe if dynamically linked; review static bundling"}
-	case strings.Contains(u, "MPL-") || strings.Contains(u, "EPL-") || strings.Contains(u, "CDDL") || strings.Contains(u, "EUPL") || strings.Contains(u, "CC-BY-SA"):
-		return LicenseClassification{Risk: "medium", Reason: "File-level weak copyleft — modifications to covered files must remain open"}
+var highRiskLicenseRules = []licensePatternRule{
+	{substrings: []string{"AGPL"}, result: LicenseClassification{Risk: "high", Reason: "Strong network copyleft (AGPL) — triggers source disclosure for SaaS/networked apps"}},
+	{substrings: []string{"SSPL"}, result: LicenseClassification{Risk: "high", Reason: "Server Side Public License (SSPL) — commercial/cloud service restriction"}},
+	{substrings: []string{"BUSL", "BSL-1"}, result: LicenseClassification{Risk: "high", Reason: "Business Source License (BSL) — non-OSI source-available production restriction"}},
+	{substrings: []string{"ELASTIC-2"}, result: LicenseClassification{Risk: "high", Reason: "Elastic License 2.0 — source-available production restriction"}},
+	{substrings: []string{"CPAL", "OSL-3"}, result: LicenseClassification{Risk: "high", Reason: "Network reciprocal license — legal review required"}},
+}
 
-	// Standard permissive licenses
-	case u == "MIT" || strings.HasPrefix(u, "MIT-") ||
-		strings.HasPrefix(u, "APACHE") ||
-		strings.HasPrefix(u, "BSD") ||
-		u == "ISC" || u == "0BSD" || u == "UNLICENSE" || u == "ZLIB" ||
-		strings.HasPrefix(u, "PSF") || strings.HasPrefix(u, "ARTISTIC") ||
-		strings.HasPrefix(u, "CC0") || u == "WTFPL" || u == "BLUEOAK-1.0.0" ||
-		strings.Contains(u, "CLASSPATH"):
-		return LicenseClassification{Risk: "low", Reason: "Permissive open-source license"}
+var mediumCopyleftTokens = []string{"MPL-", "EPL-", "CDDL", "EUPL", "CC-BY-SA"}
 
-	default:
-		return LicenseClassification{Risk: "unknown", Reason: "Non-standard or unverified license identifier"}
+var permissiveExactSPDX = map[string]bool{
+	"MIT": true, "ISC": true, "0BSD": true, "UNLICENSE": true, "ZLIB": true, "WTFPL": true, "BLUEOAK-1.0.0": true,
+}
+
+var permissivePrefixSPDX = []string{"MIT-", "APACHE", "BSD", "PSF", "ARTISTIC", "CC0"}
+
+func containsAnySubstring(u string, subs []string) bool {
+	for _, s := range subs {
+		if strings.Contains(u, s) {
+			return true
+		}
 	}
+	return false
+}
+
+func hasAnyPrefix(u string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(u, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifySingleLicense(u string) LicenseClassification {
+	for _, rule := range highRiskLicenseRules {
+		if containsAnySubstring(u, rule.substrings) {
+			return rule.result
+		}
+	}
+	if strings.Contains(u, "GPL") && !containsAnySubstring(u, []string{"LGPL", "CLASSPATH", "WITH CLASSPATH-EXCEPTION"}) {
+		return LicenseClassification{Risk: "high", Reason: "Strong copyleft (GPL) — review linking/distribution obligations"}
+	}
+	if strings.Contains(u, "LGPL") {
+		return LicenseClassification{Risk: "medium", Reason: "Weak copyleft (LGPL) — safe if dynamically linked; review static bundling"}
+	}
+	if containsAnySubstring(u, mediumCopyleftTokens) {
+		return LicenseClassification{Risk: "medium", Reason: "File-level weak copyleft — modifications to covered files must remain open"}
+	}
+	if permissiveExactSPDX[u] || hasAnyPrefix(u, permissivePrefixSPDX) || strings.Contains(u, "CLASSPATH") {
+		return LicenseClassification{Risk: "low", Reason: "Permissive open-source license"}
+	}
+	return LicenseClassification{Risk: "unknown", Reason: "Non-standard or unverified license identifier"}
 }
 
 // GetLicenseSummary returns org-wide open-source license risk metrics and actionable findings.

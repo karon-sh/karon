@@ -87,14 +87,38 @@ func (s *Server) handleSCIMUpdateUser(w http.ResponseWriter, r *http.Request) {
 	writeSCIMJSON(w, http.StatusOK, updated)
 }
 
+type scimPatchOperation struct {
+	Op    string `json:"op"`
+	Path  string `json:"path"`
+	Value any    `json:"value"`
+}
+
+func extractSCIMActiveValue(op scimPatchOperation) (bool, bool) {
+	p := strings.ToLower(strings.TrimSpace(op.Path))
+	if p == "active" {
+		return parseSCIMBool(op.Value)
+	}
+	if p != "" {
+		return false, false
+	}
+	m, ok := op.Value.(map[string]any)
+	if !ok {
+		return false, false
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, "active") {
+			if b, valid := parseSCIMBool(v); valid {
+				return b, true
+			}
+		}
+	}
+	return false, false
+}
+
 func (s *Server) handleSCIMPatchUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var patch struct {
-		Operations []struct {
-			Op    string `json:"op"`
-			Path  string `json:"path"`
-			Value any    `json:"value"`
-		} `json:"Operations"`
+		Operations []scimPatchOperation `json:"Operations"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&patch); err != nil {
 		writeSCIMJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid SCIM PatchOp", "status": "400"})
@@ -103,21 +127,8 @@ func (s *Server) handleSCIMPatchUser(w http.ResponseWriter, r *http.Request) {
 	var updated *SCIMUser
 	var err error
 	for _, op := range patch.Operations {
-		p := strings.ToLower(strings.TrimSpace(op.Path))
-		if p == "active" {
-			if b, ok := parseSCIMBool(op.Value); ok {
-				updated, err = s.store.SetSCIMUserActive(r.Context(), id, b)
-			}
-		} else if p == "" {
-			if m, ok := op.Value.(map[string]any); ok {
-				for k, v := range m {
-					if strings.EqualFold(k, "active") {
-						if b, ok := parseSCIMBool(v); ok {
-							updated, err = s.store.SetSCIMUserActive(r.Context(), id, b)
-						}
-					}
-				}
-			}
+		if active, ok := extractSCIMActiveValue(op); ok {
+			updated, err = s.store.SetSCIMUserActive(r.Context(), id, active)
 		}
 	}
 	if err != nil {

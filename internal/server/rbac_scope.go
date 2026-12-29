@@ -602,97 +602,109 @@ func (s *Store) FilterSearchForAccess(ctx context.Context, resp *GlobalSearchRes
 	if err != nil {
 		return nil, err
 	}
-	// Resolve team-scoped matching vulnerabilities so team_member CVE searches work accurately without cross-team leaks.
-	teamVulnByID := map[string]VulnerabilitySummary{}
-	if allVulns, verr := s.ListVulnerabilities(ctx, "", resp.Query, ""); verr == nil {
-		for _, tv := range FilterVulnerabilitiesForAccess(allVulns, acc) {
-			teamVulnByID[tv.ID] = tv
-		}
-	}
+	teamVulnByID := s.loadTeamScopedVulnMap(ctx, resp.Query, acc)
+
 	filtered := make([]GlobalSearchHit, 0, len(resp.Hits))
 	appSet := map[string]bool{}
 	exposedSet := map[string]bool{}
 	seenVulns := map[string]bool{}
+
 	for _, h := range resp.Hits {
-		allowed := false
-		switch {
-		case h.Category == "vulnerability":
-			if tv, ok := teamVulnByID[h.ID]; ok {
-				allowed = true
-				seenVulns[tv.ID] = true
-				h.Exposure = tv.Reachability
-				if len(tv.BlastRadius) > 0 {
-					h.AppID = tv.BlastRadius[0].AppID
-					h.AppName = tv.BlastRadius[0].AppName
-					h.Team = tv.BlastRadius[0].Team
-					h.Subtitle = tv.BlastRadius[0].PackageName + "@" + tv.BlastRadius[0].InstalledVersion + " across " + itoaSmall(tv.AffectedApps) + " app(s) (" + tv.Reachability + ")"
-				}
-				for _, br := range tv.BlastRadius {
-					appSet[br.AppID] = true
-					if br.Exposure == "internet-exposed" || br.Exposure == "network-exposed" {
-						exposedSet[br.AppID] = true
-					}
-				}
-			}
-		case h.Team != "":
-			allowed = acc.CanAccessTeam(h.Team)
-		case h.AppID != "":
-			allowed = scope.appIDs[h.AppID]
-		case h.Category == "host":
-			allowed = scope.hostIDs[h.ID]
-		}
-		if allowed {
-			filtered = append(filtered, h)
-			if h.AppID != "" {
-				appSet[h.AppID] = true
-				if h.Exposure == "internet-exposed" || h.Exposure == "network-exposed" {
-					exposedSet[h.AppID] = true
-				}
-			}
-		}
-	}
-	// Also append any team-matching CVEs that were truncated past the global search LIMIT 15
-	for _, tv := range teamVulnByID {
-		if seenVulns[tv.ID] {
+		scopedHit, ok := filterSingleSearchHit(h, scope, acc, teamVulnByID, seenVulns, appSet, exposedSet)
+		if !ok {
 			continue
 		}
-		hit := GlobalSearchHit{
-			Category: "vulnerability",
-			ID:       tv.ID,
-			Title:    tv.ID,
-			Severity: tv.Severity,
-			Exposure: tv.Reachability,
-		}
-		if tv.IsKEV {
-			hit.Badge = "CISA KEV"
-		}
-		if len(tv.BlastRadius) > 0 {
-			hit.AppID = tv.BlastRadius[0].AppID
-			hit.AppName = tv.BlastRadius[0].AppName
-			hit.Team = tv.BlastRadius[0].Team
-			hit.Subtitle = tv.BlastRadius[0].PackageName + "@" + tv.BlastRadius[0].InstalledVersion + " across " + itoaSmall(tv.AffectedApps) + " app(s) (" + tv.Reachability + ")"
-		}
-		for _, br := range tv.BlastRadius {
-			appSet[br.AppID] = true
-			if br.Exposure == "internet-exposed" || br.Exposure == "network-exposed" {
-				exposedSet[br.AppID] = true
-			}
-		}
-		filtered = append(filtered, hit)
+		filtered = append(filtered, scopedHit)
+		recordSearchHitExposure(scopedHit.AppID, scopedHit.Exposure, appSet, exposedSet)
 	}
+	filtered = appendUnseenTeamVulnHits(filtered, teamVulnByID, seenVulns, appSet, exposedSet)
+
 	resp.Hits = filtered
 	resp.TotalHits = len(filtered)
 	resp.AffectedAppsCount = len(appSet)
 	resp.ExposedAppsCount = len(exposedSet)
-	// Strip unscoped org-wide IncidentBriefMarkdown when team-scoped and replace with scoped summary
+	resp.IncidentBriefMarkdown = buildTeamScopedSearchBrief(acc.AllowedTeams, resp.Query, filtered)
+	return resp, nil
+}
+
+func (s *Store) loadTeamScopedVulnMap(ctx context.Context, query string, acc AccessContext) map[string]VulnerabilitySummary {
+	teamVulnByID := map[string]VulnerabilitySummary{}
+	if allVulns, verr := s.ListVulnerabilities(ctx, "", query, ""); verr == nil {
+		for _, tv := range FilterVulnerabilitiesForAccess(allVulns, acc) {
+			teamVulnByID[tv.ID] = tv
+		}
+	}
+	return teamVulnByID
+}
+
+func filterSingleSearchHit(h GlobalSearchHit, scope *rbacScopeSets, acc AccessContext, teamVulnByID map[string]VulnerabilitySummary, seenVulns, appSet, exposedSet map[string]bool) (GlobalSearchHit, bool) {
+	switch {
+	case h.Category == "vulnerability":
+		tv, ok := teamVulnByID[h.ID]
+		if !ok {
+			return h, false
+		}
+		seenVulns[tv.ID] = true
+		applyTeamVulnToSearchHit(&h, tv, appSet, exposedSet)
+		return h, true
+	case h.Team != "":
+		return h, acc.CanAccessTeam(h.Team)
+	case h.AppID != "":
+		return h, scope.appIDs[h.AppID]
+	case h.Category == "host":
+		return h, scope.hostIDs[h.ID]
+	default:
+		return h, false
+	}
+}
+
+func applyTeamVulnToSearchHit(h *GlobalSearchHit, tv VulnerabilitySummary, appSet, exposedSet map[string]bool) {
+	h.Exposure = tv.Reachability
+	if len(tv.BlastRadius) > 0 {
+		br0 := tv.BlastRadius[0]
+		h.AppID = br0.AppID
+		h.AppName = br0.AppName
+		h.Team = br0.Team
+		h.Subtitle = br0.PackageName + "@" + br0.InstalledVersion + " across " + itoaSmall(tv.AffectedApps) + " app(s) (" + tv.Reachability + ")"
+	}
+	for _, br := range tv.BlastRadius {
+		recordSearchHitExposure(br.AppID, br.Exposure, appSet, exposedSet)
+	}
+}
+
+func recordSearchHitExposure(appID, exposure string, appSet, exposedSet map[string]bool) {
+	if appID == "" {
+		return
+	}
+	appSet[appID] = true
+	if exposure == "internet-exposed" || exposure == "network-exposed" {
+		exposedSet[appID] = true
+	}
+}
+
+func appendUnseenTeamVulnHits(filtered []GlobalSearchHit, teamVulnByID map[string]VulnerabilitySummary, seenVulns, appSet, exposedSet map[string]bool) []GlobalSearchHit {
+	for _, tv := range teamVulnByID {
+		if seenVulns[tv.ID] {
+			continue
+		}
+		hit := GlobalSearchHit{Category: "vulnerability", ID: tv.ID, Title: tv.ID, Severity: tv.Severity, Exposure: tv.Reachability}
+		if tv.IsKEV {
+			hit.Badge = "CISA KEV"
+		}
+		applyTeamVulnToSearchHit(&hit, tv, appSet, exposedSet)
+		filtered = append(filtered, hit)
+	}
+	return filtered
+}
+
+func buildTeamScopedSearchBrief(allowedTeams []string, query string, hits []GlobalSearchHit) string {
 	var sb strings.Builder
-	sb.WriteString("### Karon Zero-Day Blast Radius (Team-Scoped: " + strings.Join(acc.AllowedTeams, ", ") + ")\n")
-	sb.WriteString("- Query: `" + resp.Query + "`\n")
-	for _, h := range filtered {
+	sb.WriteString("### Karon Zero-Day Blast Radius (Team-Scoped: " + strings.Join(allowedTeams, ", ") + ")\n")
+	sb.WriteString("- Query: `" + query + "`\n")
+	for _, h := range hits {
 		sb.WriteString("- [" + strings.ToUpper(h.Category) + "] **" + h.Title + "** — " + h.Subtitle + "\n")
 	}
-	resp.IncidentBriefMarkdown = sb.String()
-	return resp, nil
+	return sb.String()
 }
 
 func itoaSmall(n int) string {
@@ -771,159 +783,14 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 	if err != nil {
 		return nil, err
 	}
-	hosts := make([]HostSummary, 0, len(scope.hostIDs))
-	eolHosts := 0
-	osCounts := map[string]int{}
-	platCounts := map[string]int{}
-	for _, h := range allHosts {
-		if !scope.hostIDs[h.ID] {
-			continue
-		}
-		hosts = append(hosts, h)
-		if h.OSEOLStatus == "eol" {
-			eolHosts++
-		}
-		osLabel := strings.TrimSpace(h.OSName)
-		if osLabel == "" {
-			osLabel = h.OS
-		}
-		osCounts[osLabel]++
-		if h.Platform != "" {
-			platCounts[h.Platform]++
-		}
-	}
 
-	envCounts := map[string]int{}
-	totalComps := 0
-	for _, a := range scope.apps {
-		envCounts[a.Environment]++
-		totalComps += a.ComponentCount
-	}
-
-	rtCounts := map[string]int{}
-	eolProcs, shadowProcs, legacyProcs := 0, 0, 0
-	for _, p := range scope.processes {
-		rt := strings.TrimSpace(p.Runtime)
-		if rt == "" {
-			rt = "unknown"
-		}
-		if v := strings.TrimSpace(p.RuntimeVersion); v != "" {
-			rt = rt + " " + v
-		}
-		rtCounts[rt]++
-		if p.EOLStatus == "eol" {
-			eolProcs++
-		}
-		if p.IsUnmapped {
-			shadowProcs++
-		}
-		if p.ArtifactAgeDays >= 365 {
-			legacyProcs++
-		}
-	}
+	hosts, eolHosts, osCounts, platCounts := summarizeScopedHosts(allHosts, scope.hostIDs)
+	envCounts, totalComps := summarizeScopedApps(scope.apps)
+	rtCounts, eolProcs, shadowProcs, legacyProcs := summarizeScopedProcesses(scope.processes)
 
 	allVulns, _ := s.ListVulnerabilities(ctx, "", "", "")
-	vulns := FilterVulnerabilitiesForAccess(allVulns, acc)
-	sevCounts := map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
-	totalVulnInst, uniqueActiveCVEs, kevCount, explCount := 0, 0, 0, 0
-	for _, v := range vulns {
-		if v.IsSuppressed {
-			continue
-		}
-		uniqueActiveCVEs++
-		sev := strings.ToUpper(v.Severity)
-		if sev == "" {
-			sev = "MEDIUM"
-		}
-		sevCounts[sev] += len(v.BlastRadius)
-		totalVulnInst += len(v.BlastRadius)
-		if v.IsKEV {
-			kevCount++
-		}
-		if v.IsKEV || v.EPSSScore >= 0.10 {
-			explCount++
-		}
-	}
-
-	allCerts, _ := s.ListTLSCerts(ctx, "")
-	expiringCerts, expiredCerts := 0, 0
-	for _, c := range allCerts {
-		if !scope.appIDs[c.AppID] {
-			continue
-		}
-		if c.Status == "expired" {
-			expiredCerts++
-		} else if c.Status == "expiring_soon" || c.Status == "warning" {
-			expiringCerts++
-		}
-	}
-
-	allChanges, _ := s.ListChangeEvents(ctx, "", "", 200)
-	recentChanges := 0
-	for _, ch := range allChanges {
-		if scope.appIDs[ch.AppID] {
-			recentChanges++
-		}
-	}
-
-	allLic, _ := s.GetLicenseSummary(ctx, "high")
-	highRiskLic := 0
-	if allLic != nil {
-		for _, f := range allLic.Findings {
-			if acc.CanAccessTeam(f.Team) {
-				highRiskLic++
-			}
-		}
-	}
-
-	allPosture, _ := s.GetPostureSummary(ctx, "", "")
-	postureCount := 0
-	if allPosture != nil {
-		for _, f := range allPosture.Findings {
-			if acc.CanAccessTeam(f.Team) {
-				postureCount++
-			}
-		}
-	}
-
-	allVEX, _ := s.ListVEXStatements(ctx, "")
-	activeVEX := 0
-	for _, st := range allVEX {
-		if !st.IsExpired && (scope.appIDs[st.AppID] || acc.CanAccessTeam(st.Team)) {
-			activeVEX++
-		}
-	}
-
-	topApps := make([]AppSummary, len(scope.apps))
-	copy(topApps, scope.apps)
-	sort.Slice(topApps, func(i, j int) bool {
-		ci, cj := topApps[i].VulnCounts["CRITICAL"], topApps[j].VulnCounts["CRITICAL"]
-		if ci != cj {
-			return ci > cj
-		}
-		hi, hj := topApps[i].VulnCounts["HIGH"], topApps[j].VulnCounts["HIGH"]
-		if hi != hj {
-			return hi > hj
-		}
-		return topApps[i].Name < topApps[j].Name
-	})
-	if len(topApps) > 6 {
-		topApps = topApps[:6]
-	}
-
-	toCountItems := func(m map[string]int) []CountItem {
-		out := make([]CountItem, 0, len(m))
-		for k, v := range m {
-			out = append(out, CountItem{Label: k, Count: v})
-		}
-		sort.Slice(out, func(i, j int) bool {
-			if out[i].Count != out[j].Count {
-				return out[i].Count > out[j].Count
-			}
-			return out[i].Label < out[j].Label
-		})
-		return out
-	}
+	sevCounts, totalVulnInst, uniqueActiveCVEs, kevCount, explCount := summarizeScopedVulns(FilterVulnerabilitiesForAccess(allVulns, acc))
+	expiringCerts, expiredCerts, recentChanges, highRiskLic, postureCount, activeVEX := s.countScopedOverviewAuxSignals(ctx, scope, acc)
 
 	ov := &OverviewResponse{
 		ServerVersion:      version.Normalized(),
@@ -946,11 +813,11 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 		PostureFindings:    postureCount,
 		ActiveVEXCount:     activeVEX,
 		SeverityCounts:     sevCounts,
-		RuntimeBreakdown:   toCountItems(rtCounts),
-		OSBreakdown:        toCountItems(osCounts),
-		PlatformBreakdown:  toCountItems(platCounts),
-		EnvBreakdown:       toCountItems(envCounts),
-		TopVulnerableApps:  topApps,
+		RuntimeBreakdown:   mapToCountItems(rtCounts),
+		OSBreakdown:        mapToCountItems(osCounts),
+		PlatformBreakdown:  mapToCountItems(platCounts),
+		EnvBreakdown:       mapToCountItems(envCounts),
+		TopVulnerableApps:  topScopedVulnerableApps(scope.apps, 6),
 	}
 	if cbom, err := s.getCBOMReportWithData(ctx, acc, scope.apps, scope.processes, hosts); err == nil && cbom != nil {
 		ov.QuantumVulnerableAssets = cbom.Summary.QuantumVulnerableCount
@@ -962,6 +829,159 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 	}
 	ov.ActiveCampaigns, ov.StaleDeployTargets = s.CampaignOverviewCounts(ctx, acc)
 	return ov, nil
+}
+
+func summarizeScopedHosts(allHosts []HostSummary, hostIDs map[string]bool) ([]HostSummary, int, map[string]int, map[string]int) {
+	hosts := make([]HostSummary, 0, len(hostIDs))
+	eolHosts := 0
+	osCounts := map[string]int{}
+	platCounts := map[string]int{}
+	for _, h := range allHosts {
+		if !hostIDs[h.ID] {
+			continue
+		}
+		hosts = append(hosts, h)
+		if h.OSEOLStatus == "eol" {
+			eolHosts++
+		}
+		osLabel := firstNonEmpty(strings.TrimSpace(h.OSName), h.OS)
+		osCounts[osLabel]++
+		if h.Platform != "" {
+			platCounts[h.Platform]++
+		}
+	}
+	return hosts, eolHosts, osCounts, platCounts
+}
+
+func summarizeScopedApps(apps []AppSummary) (map[string]int, int) {
+	envCounts := map[string]int{}
+	totalComps := 0
+	for _, a := range apps {
+		envCounts[a.Environment]++
+		totalComps += a.ComponentCount
+	}
+	return envCounts, totalComps
+}
+
+func summarizeScopedProcesses(procs []ProcessView) (map[string]int, int, int, int) {
+	rtCounts := map[string]int{}
+	eolProcs, shadowProcs, legacyProcs := 0, 0, 0
+	for _, p := range procs {
+		rt := firstNonEmpty(strings.TrimSpace(p.Runtime), "unknown")
+		if v := strings.TrimSpace(p.RuntimeVersion); v != "" {
+			rt = rt + " " + v
+		}
+		rtCounts[rt]++
+		if p.EOLStatus == "eol" {
+			eolProcs++
+		}
+		if p.IsUnmapped {
+			shadowProcs++
+		}
+		if p.ArtifactAgeDays >= 365 {
+			legacyProcs++
+		}
+	}
+	return rtCounts, eolProcs, shadowProcs, legacyProcs
+}
+
+func summarizeScopedVulns(vulns []VulnerabilitySummary) (map[string]int, int, int, int, int) {
+	sevCounts := map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+	totalVulnInst, uniqueActiveCVEs, kevCount, explCount := 0, 0, 0, 0
+	for _, v := range vulns {
+		if v.IsSuppressed {
+			continue
+		}
+		uniqueActiveCVEs++
+		sev := firstNonEmpty(strings.ToUpper(v.Severity), "MEDIUM")
+		sevCounts[sev] += len(v.BlastRadius)
+		totalVulnInst += len(v.BlastRadius)
+		if v.IsKEV {
+			kevCount++
+		}
+		if v.IsKEV || v.EPSSScore >= 0.10 {
+			explCount++
+		}
+	}
+	return sevCounts, totalVulnInst, uniqueActiveCVEs, kevCount, explCount
+}
+
+func (s *Store) countScopedOverviewAuxSignals(ctx context.Context, scope *rbacScopeSets, acc AccessContext) (expiringCerts, expiredCerts, recentChanges, highRiskLic, postureCount, activeVEX int) {
+	if allCerts, err := s.ListTLSCerts(ctx, ""); err == nil {
+		for _, c := range allCerts {
+			if !scope.appIDs[c.AppID] {
+				continue
+			}
+			if c.Status == "expired" {
+				expiredCerts++
+			} else if c.Status == "expiring_soon" || c.Status == "warning" {
+				expiringCerts++
+			}
+		}
+	}
+	if allChanges, err := s.ListChangeEvents(ctx, "", "", 200); err == nil {
+		for _, ch := range allChanges {
+			if scope.appIDs[ch.AppID] {
+				recentChanges++
+			}
+		}
+	}
+	if allLic, err := s.GetLicenseSummary(ctx, "high"); err == nil && allLic != nil {
+		for _, f := range allLic.Findings {
+			if acc.CanAccessTeam(f.Team) {
+				highRiskLic++
+			}
+		}
+	}
+	if allPosture, err := s.GetPostureSummary(ctx, "", ""); err == nil && allPosture != nil {
+		for _, f := range allPosture.Findings {
+			if acc.CanAccessTeam(f.Team) {
+				postureCount++
+			}
+		}
+	}
+	if allVEX, err := s.ListVEXStatements(ctx, ""); err == nil {
+		for _, st := range allVEX {
+			if !st.IsExpired && (scope.appIDs[st.AppID] || acc.CanAccessTeam(st.Team)) {
+				activeVEX++
+			}
+		}
+	}
+	return
+}
+
+func topScopedVulnerableApps(apps []AppSummary, limit int) []AppSummary {
+	topApps := make([]AppSummary, len(apps))
+	copy(topApps, apps)
+	sort.Slice(topApps, func(i, j int) bool {
+		ci, cj := topApps[i].VulnCounts["CRITICAL"], topApps[j].VulnCounts["CRITICAL"]
+		if ci != cj {
+			return ci > cj
+		}
+		hi, hj := topApps[i].VulnCounts["HIGH"], topApps[j].VulnCounts["HIGH"]
+		if hi != hj {
+			return hi > hj
+		}
+		return topApps[i].Name < topApps[j].Name
+	})
+	if len(topApps) > limit {
+		topApps = topApps[:limit]
+	}
+	return topApps
+}
+
+func mapToCountItems(m map[string]int) []CountItem {
+	out := make([]CountItem, 0, len(m))
+	for k, v := range m {
+		out = append(out, CountItem{Label: k, Count: v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Label < out[j].Label
+	})
+	return out
 }
 
 // EvaluateComplianceForAccess evaluates compliance controls strictly over acc.AllowedTeams.
