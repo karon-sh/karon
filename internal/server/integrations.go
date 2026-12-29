@@ -63,8 +63,9 @@ type ServiceNowPreviewResponse struct {
 
 // DXConfig holds optional live DX (getdx.com) Web API credentials for pushing Karon catalog entities.
 type DXConfig struct {
-	BaseURL  string // Defaults to https://api.getdx.com
-	APIToken string
+	BaseURL    string       // Defaults to https://api.getdx.com
+	APIToken   string
+	HTTPClient *http.Client `json:"-"` // Optional custom HTTP client (primarily for offline tests)
 }
 
 func (c DXConfig) Enabled() bool {
@@ -703,7 +704,10 @@ func (s *Store) PushDXCatalog(ctx context.Context, cfg DXConfig) (*DXSyncRespons
 		return resp, err
 	}
 
-	client := newSafeOutboundHTTPClient(15 * time.Second)
+	client := cfg.HTTPClient
+	if client == nil {
+		client = newSafeOutboundHTTPClient(15 * time.Second)
+	}
 	synced := 0
 	for _, entity := range sc.DXCatalogPreview {
 		raw, _ := json.Marshal(entity)
