@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fc from 'fast-check';
-import { api, getDemoRoleHeader, setDemoRoleHeader } from '../api';
+import { api, encodePathSegment, getDemoRoleHeader, setDemoRoleHeader } from '../api';
 
-// Strings rich with URL-breaking characters (&, ?, #, /, %, =, spaces, Unicode)
+// Strings rich with URL-breaking characters (&, ?, #, /, %, =, spaces, Unicode, dot-segments)
 const urlHostileStringArb = fc.oneof(
+  fc.constantFrom('.', '..', '.%2e', '%2e.', '%2e%2e'),
   fc.string({ minLength: 1, maxLength: 40 }),
   fc
     .array(
-      fc.constantFrom('a', '1', '&', '?', '#', '/', '\\', '%', '=', ' ', '+', ':', '日本語', 'é'),
+      fc.constantFrom('a', '1', '.', '&', '?', '#', '/', '\\', '%', '=', ' ', '+', ':', '日本語', 'é'),
       { minLength: 1, maxLength: 20 }
     )
     .map((chars) => chars.join(''))
@@ -49,12 +50,21 @@ describe('Property-Based Tests: api.ts URL encoding, RBAC headers & error resili
         expect(detailUrl.hash).toBe('');
         const detailSegs = detailUrl.pathname.split('/').filter(Boolean);
         expect(detailSegs).toHaveLength(4); // api, v1, apps, <encodedId>
-        expect(decodeURIComponent(detailSegs[3])).toBe(appId);
+        expect(detailSegs.slice(0, 3)).toEqual(['api', 'v1', 'apps']);
+        const expectedSegment = encodePathSegment(appId);
+        expect(detailSegs[3]).toBe(expectedSegment);
+        if (appId !== '.' && appId !== '..') {
+          expect(decodeURIComponent(detailSegs[3])).toBe(appId);
+        }
 
         const remSegs = new URL(urls[1], 'http://localhost').pathname.split('/').filter(Boolean);
         expect(remSegs).toHaveLength(5);
+        expect(remSegs.slice(0, 3)).toEqual(['api', 'v1', 'apps']);
+        expect(remSegs[3]).toBe(expectedSegment);
         expect(remSegs[4]).toBe('remediation');
-        expect(decodeURIComponent(remSegs[3])).toBe(appId);
+        if (appId !== '.' && appId !== '..') {
+          expect(decodeURIComponent(remSegs[3])).toBe(appId);
+        }
 
         const sbomUrl = new URL(api.getAppSBOMUrl(appId), 'http://localhost');
         expect(sbomUrl.pathname.split('/').filter(Boolean)).toHaveLength(5);
@@ -67,8 +77,54 @@ describe('Property-Based Tests: api.ts URL encoding, RBAC headers & error resili
         expect(renovateUrl.pathname.split('/').filter(Boolean)).toHaveLength(5);
         expect(renovateUrl.searchParams.get('download')).toBe('1');
       }),
-      { numRuns: 100 }
+      { numRuns: 200 }
     );
+  });
+
+  it('prevents dot-segment ("." and "..") path traversal/collapse across WHATWG URL and Request', async () => {
+    const fetchMock = mockOkFetch();
+
+    expect(encodePathSegment('.')).toBe('%252E');
+    expect(encodePathSegment('..')).toBe('%252E%252E');
+    expect(encodePathSegment('payments::prod')).toBe('payments%3A%3Aprod');
+
+    for (const [dotId, expectedSeg] of [
+      ['.', '%252E'],
+      ['..', '%252E%252E'],
+    ] as const) {
+      fetchMock.mockClear();
+      await api.getAppDetail(dotId);
+      await api.getAppRemediation(dotId);
+      await api.getAppAIPrompts(dotId);
+      await api.getAppSBOMDiff(dotId);
+      await api.getCampaign(dotId);
+
+      const fetchedUrls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(fetchedUrls).toEqual([
+        `/api/v1/apps/${expectedSeg}`,
+        `/api/v1/apps/${expectedSeg}/remediation`,
+        `/api/v1/apps/${expectedSeg}/ai-prompts`,
+        `/api/v1/apps/${expectedSeg}/sbom-diff`,
+        `/api/v1/campaigns/${expectedSeg}`,
+      ]);
+
+      // Verify neither WHATWG URL nor Fetch Request collapses or traverses dot-segments
+      for (const rawPath of [
+        ...fetchedUrls,
+        api.getAppSBOMUrl(dotId),
+        api.getBackstageUrl(dotId),
+        api.getAppRenovateUrl(dotId, false),
+      ]) {
+        const parsed = new URL(rawPath, 'http://localhost');
+        const req = new Request(`http://localhost${rawPath}`);
+        expect(parsed.pathname).toBe(rawPath);
+        expect(new URL(req.url).pathname).toBe(rawPath);
+        const segs = parsed.pathname.split('/').filter(Boolean);
+        expect(segs[0]).toBe('api');
+        expect(segs[1]).toBe('v1');
+        expect(segs[3]).toBe(expectedSeg);
+      }
+    }
   });
 
   it('safely URL-encodes query parameters across list/search/filter endpoints without injection', async () => {

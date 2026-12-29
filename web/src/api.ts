@@ -67,6 +67,19 @@ function authHeaders(extra?: Record<string, string>): HeadersInit | undefined {
   return h;
 }
 
+/**
+ * Encodes a single URL path segment safely against WHATWG URL / browser dot-segment
+ * normalization. Per the WHATWG URL Standard (§4.3), both "."/".." and their
+ * single-percent-encoded forms ("%2E"/"%2E%2E") are collapsed as dot-segments by
+ * browsers, `fetch()`, and `new URL()`, so exact "." and ".." segments are
+ * double-encoded to prevent path traversal/collapse.
+ */
+export function encodePathSegment(value: string): string {
+  if (value === '.') return '%252E';
+  if (value === '..') return '%252E%252E';
+  return encodeURIComponent(value);
+}
+
 function withDemoRoleParam(url: string): string {
   if (!activeDemoRole) return url;
   const sep = url.includes('?') ? '&' : '?';
@@ -117,10 +130,10 @@ export const api = {
   },
 
   getAppDetail: (id: string) =>
-    getJSON<AppDetailResponse>(`/api/v1/apps/${encodeURIComponent(id)}`),
+    getJSON<AppDetailResponse>(`/api/v1/apps/${encodePathSegment(id)}`),
 
   getAppRemediation: (id: string) =>
-    getJSON<RemediationBrief>(`/api/v1/apps/${encodeURIComponent(id)}/remediation`),
+    getJSON<RemediationBrief>(`/api/v1/apps/${encodePathSegment(id)}/remediation`),
 
   getAuthMe: () => getJSON<AuthStatus>('/api/v1/auth/me'),
 
@@ -183,39 +196,39 @@ export const api = {
     sendJSON<RemediationCampaign>('/api/v1/campaigns', 'POST', req),
 
   getCampaign: (id: string) =>
-    getJSON<RemediationCampaign>(`/api/v1/campaigns/${encodeURIComponent(id)}`),
+    getJSON<RemediationCampaign>(`/api/v1/campaigns/${encodePathSegment(id)}`),
 
   patchCampaign: (id: string, req: CampaignPatchRequest) =>
-    sendJSON<RemediationCampaign>(`/api/v1/campaigns/${encodeURIComponent(id)}`, 'PATCH', req),
+    sendJSON<RemediationCampaign>(`/api/v1/campaigns/${encodePathSegment(id)}`, 'PATCH', req),
 
   deleteCampaign: (id: string) =>
-    sendJSON<{ status: string }>(`/api/v1/campaigns/${encodeURIComponent(id)}`, 'DELETE'),
+    sendJSON<{ status: string }>(`/api/v1/campaigns/${encodePathSegment(id)}`, 'DELETE'),
 
   verifyCampaign: (id: string) =>
-    sendJSON<VerifyCampaignResult>(`/api/v1/campaigns/${encodeURIComponent(id)}/verify`, 'POST'),
+    sendJSON<VerifyCampaignResult>(`/api/v1/campaigns/${encodePathSegment(id)}/verify`, 'POST'),
 
   openCampaignTargetPR: (campaignId: string, targetId: number, dryRun = false) =>
     sendJSON<CampaignPRResponse>(
-      `/api/v1/campaigns/${encodeURIComponent(campaignId)}/targets/${encodeURIComponent(String(targetId))}/pr${
+      `/api/v1/campaigns/${encodePathSegment(campaignId)}/targets/${encodePathSegment(String(targetId))}/pr${
         dryRun ? '?dry_run=1' : ''
       }`,
       'POST'
     ),
 
   getAppSBOMUrl: (id: string) =>
-    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/sbom`),
+    withDemoRoleParam(`/api/v1/apps/${encodePathSegment(id)}/sbom`),
 
   getBackstageUrl: (id: string) =>
-    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/backstage`),
+    withDemoRoleParam(`/api/v1/apps/${encodePathSegment(id)}/backstage`),
 
   getAppRenovateUrl: (id: string, download = true) =>
-    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/renovate${download ? '?download=1' : ''}`),
+    withDemoRoleParam(`/api/v1/apps/${encodePathSegment(id)}/renovate${download ? '?download=1' : ''}`),
 
   getAppAIPrompts: (id: string) =>
-    getJSON<AIFixKit>(`/api/v1/apps/${encodeURIComponent(id)}/ai-prompts`),
+    getJSON<AIFixKit>(`/api/v1/apps/${encodePathSegment(id)}/ai-prompts`),
 
   getAppSBOMDiff: (id: string) =>
-    getJSON<SBOMDiffResponse>(`/api/v1/apps/${encodeURIComponent(id)}/sbom-diff`),
+    getJSON<SBOMDiffResponse>(`/api/v1/apps/${encodePathSegment(id)}/sbom-diff`),
 
   getRemediationImpact: (limit = 5) =>
     getJSON<RemediationImpactResponse>(`/api/v1/remediation/impact?limit=${limit}`),
