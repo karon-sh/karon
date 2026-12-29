@@ -19,13 +19,13 @@ import (
 // GCPServerlessTarget configures agentless read-only discovery of Google Cloud Functions (v2)
 // and Google Cloud Run services in a GCP project/region.
 type GCPServerlessTarget struct {
-	Name                string        `yaml:"name,omitempty"`
-	Project             string        `yaml:"project"`
-	Region              string        `yaml:"region"`                         // e.g. europe-west2, us-central1, or "-" for all
-	AccessToken         string        `yaml:"access_token,omitempty"`         // Falls back to GCP_ACCESS_TOKEN or GCE/GKE metadata server
-	FunctionsBaseURL    string        `yaml:"functions_base_url,omitempty"`   // Optional test/emulator override
-	CloudRunBaseURL     string        `yaml:"cloudrun_base_url,omitempty"`    // Optional test/emulator override
-	App                 model.AppMeta `yaml:"app"`
+	Name             string        `yaml:"name,omitempty"`
+	Project          string        `yaml:"project"`
+	Region           string        `yaml:"region"`                       // e.g. europe-west2, us-central1, or "-" for all
+	AccessToken      string        `yaml:"access_token,omitempty"`       // Falls back to GCP_ACCESS_TOKEN or GCE/GKE metadata server
+	FunctionsBaseURL string        `yaml:"functions_base_url,omitempty"` // Optional test/emulator override
+	CloudRunBaseURL  string        `yaml:"cloudrun_base_url,omitempty"`  // Optional test/emulator override
+	App              model.AppMeta `yaml:"app"`
 }
 
 type gcpFunctionsListResp struct {
@@ -39,7 +39,7 @@ type gcpFunction struct {
 	UpdateTime  string `json:"updateTime"`
 	Environment string `json:"environment"` // GEN_1 or GEN_2
 	BuildConfig struct {
-		Runtime    string `json:"runtime"`    // e.g. nodejs18, python39, go121, java11, dotnet6
+		Runtime    string `json:"runtime"` // e.g. nodejs18, python39, go121, java11, dotnet6
 		EntryPoint string `json:"entryPoint"`
 	} `json:"buildConfig"`
 	ServiceConfig struct {
@@ -89,189 +89,17 @@ func collectGCPServerlessWithClient(ctx context.Context, target GCPServerlessTar
 	fnBase := strings.TrimRight(firstNonEmpty(target.FunctionsBaseURL, "https://cloudfunctions.googleapis.com"), "/")
 	runBase := strings.TrimRight(firstNonEmpty(target.CloudRunBaseURL, "https://run.googleapis.com"), "/")
 
-	doGet := func(fullURL string, out any) error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Accept", "application/json")
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			return fmt.Errorf("GET %s returned %d: %s", fullURL, resp.StatusCode, strings.TrimSpace(string(b)))
-		}
-		return json.NewDecoder(io.LimitReader(resp.Body, 16*1024*1024)).Decode(out)
-	}
-
-	var procs []model.ProcessInfo
-	var comps []model.CycloneDXComponent
-	var scannedPaths []string
-	seenComp := map[string]bool{}
-
-	addComp := func(ctype, name, ver, purl, eco, srcDir string) {
-		if seenComp[purl+"|"+srcDir] {
-			return
-		}
-		seenComp[purl+"|"+srcDir] = true
-		comps = append(comps, model.CycloneDXComponent{
-			BOMRef:  purl,
-			Type:    ctype,
-			Name:    name,
-			Version: ver,
-			PURL:    purl,
-			Properties: []model.CycloneDXProperty{
-				{Name: "karon:ecosystem", Value: eco},
-				{Name: "karon:source_dir", Value: srcDir},
-				{Name: "karon:scanner", Value: "gcp-serverless-api"},
-			},
-		})
-	}
-
-	// 1. Poll Google Cloud Functions v2 (with pagination via nextPageToken)
-	var allFuncs []gcpFunction
-	var fnErr error
-	fnPageTok := ""
-	for page := 0; page < 20; page++ {
-		var fnResp gcpFunctionsListResp
-		fnURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/functions", fnBase, project, region)
-		if fnPageTok != "" {
-			fnURL += "?pageToken=" + url.QueryEscape(fnPageTok)
-		}
-		if err := doGet(fnURL, &fnResp); err != nil {
-			fnErr = err
-			break
-		}
-		allFuncs = append(allFuncs, fnResp.Functions...)
-		if fnResp.NextPageToken == "" || fnResp.NextPageToken == fnPageTok {
-			break
-		}
-		fnPageTok = fnResp.NextPageToken
-	}
-	for i, fn := range allFuncs {
-		shortName := path.Base(fn.Name)
-		rt, rtVer := parseGCPRuntime(fn.BuildConfig.Runtime)
-		modTime := parseLambdaTimestamp(fn.UpdateTime)
-		served := firstNonEmpty(fn.ServiceConfig.URI, fn.Name)
-		scannedPaths = append(scannedPaths, served)
-
-		procs = append(procs, model.ProcessInfo{
-			PID:                int32(4000 + i),
-			PPID:               1,
-			User:               "gcp-functions",
-			Name:               shortName,
-			Exe:                fn.BuildConfig.Runtime,
-			Cmdline:            fmt.Sprintf("gcf:%s runtime=%s entry=%s mem=%s", shortName, fn.BuildConfig.Runtime, fn.BuildConfig.EntryPoint, fn.ServiceConfig.AvailableMemory),
-			Cwd:                served,
-			ServedDir:          served,
-			Entrypoint:         firstNonEmpty(fn.BuildConfig.EntryPoint, shortName),
-			Runtime:            rt,
-			RuntimeVersion:     rtVer,
-			RuntimeDetail:      fmt.Sprintf("Google Cloud Function %s (%s, %s)", fn.BuildConfig.Runtime, firstNonEmpty(fn.Environment, "GEN_2"), firstNonEmpty(fn.ServiceConfig.AvailableMemory, "256M")),
-			Framework:          "Google Cloud Functions",
-			StartedAt:          modTime,
-			ArtifactModifiedAt: modTime,
-			AppName:            shortName,
-		})
-		if rt != "" && rtVer != "" {
-			addComp("platform", rt, rtVer, runtimePURL(rt, rtVer), "GCP-Cloud-Functions", served)
-		}
-	}
-
-	// 2. Poll Google Cloud Run v2 services (with pagination via nextPageToken)
-	var allRunSvcs []gcpCloudRunService
-	var runErr error
-	runPageTok := ""
-	for page := 0; page < 20; page++ {
-		var runResp gcpCloudRunListResp
-		runURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/services", runBase, project, region)
-		if runPageTok != "" {
-			runURL += "?pageToken=" + url.QueryEscape(runPageTok)
-		}
-		if err := doGet(runURL, &runResp); err != nil {
-			runErr = err
-			break
-		}
-		allRunSvcs = append(allRunSvcs, runResp.Services...)
-		if runResp.NextPageToken == "" || runResp.NextPageToken == runPageTok {
-			break
-		}
-		runPageTok = runResp.NextPageToken
-	}
-	for i, svc := range allRunSvcs {
-		shortName := path.Base(svc.Name)
-		modTime := parseLambdaTimestamp(svc.UpdateTime)
-		img := ""
-		if len(svc.Template.Containers) > 0 {
-			img = svc.Template.Containers[0].Image
-		}
-		served := firstNonEmpty(svc.URI, svc.Name)
-		scannedPaths = append(scannedPaths, served)
-
-		// Properly parse digest-pinned images (repo/svc@sha256:abc or repo/svc:v1@sha256:abc) vs tag-pinned (repo/svc:v1)
-		imgRepo := img
-		imgVer := "latest"
-		if atIdx := strings.Index(img, "@"); atIdx > 0 {
-			imgRepo = img[:atIdx]
-			imgVer = img[atIdx+1:]
-			if colonIdx := strings.LastIndex(imgRepo, ":"); colonIdx > strings.LastIndex(imgRepo, "/") {
-				imgRepo = imgRepo[:colonIdx]
-			}
-		} else if idx := strings.LastIndex(img, ":"); idx > strings.LastIndex(img, "/") {
-			imgRepo = img[:idx]
-			imgVer = img[idx+1:]
-		}
-		procs = append(procs, model.ProcessInfo{
-			PID:                int32(4500 + i),
-			PPID:               1,
-			User:               "gcp-cloudrun",
-			Name:               shortName,
-			Exe:                img,
-			Cmdline:            fmt.Sprintf("cloudrun:%s image=%s rev=%s", shortName, img, path.Base(svc.LatestReadyRevision)),
-			Cwd:                served,
-			ServedDir:          served,
-			Entrypoint:         path.Base(img),
-			Runtime:            "container",
-			RuntimeVersion:     imgVer,
-			RuntimeDetail:      fmt.Sprintf("Google Cloud Run (%s)", img),
-			Framework:          "Google Cloud Run",
-			StartedAt:          modTime,
-			ArtifactModifiedAt: modTime,
-			AppName:            shortName,
-		})
-		if img != "" {
-			purl := fmt.Sprintf("pkg:oci/%s@%s", strings.ToLower(path.Base(imgRepo)), url.PathEscape(imgVer))
-			addComp("container", img, imgVer, purl, "GCP-Cloud-Run", served)
-		}
-	}
-
+	allFuncs, fnErr := fetchGCPCloudFunctions(ctx, httpClient, token, fnBase, project, region)
+	allRunSvcs, runErr := fetchGCPCloudRunServices(ctx, httpClient, token, runBase, project, region)
 	if fnErr != nil && runErr != nil {
 		return nil, fmt.Errorf("gcp serverless discovery failed (functions: %v; cloudrun: %v)", fnErr, runErr)
 	}
 
-	appMeta := target.App
-	if appMeta.Name == "" {
-		appMeta.Name = firstNonEmpty(target.Name, "gcp-serverless-"+project)
-	}
-	if appMeta.Environment == "" {
-		appMeta.Environment = "prod"
-	}
-	if appMeta.Team == "" {
-		appMeta.Team = "cloud-platform"
-	}
-	if appMeta.BusinessUnit == "" {
-		appMeta.BusinessUnit = "Infrastructure & Cloud"
-	}
-	if appMeta.Criticality == "" {
-		appMeta.Criticality = "tier-1"
-	}
+	inv := &gcpServerlessInventory{seenComp: make(map[string]bool)}
+	inv.appendFunctions(allFuncs)
+	inv.appendCloudRunServices(allRunSvcs)
 
+	appMeta := defaultAWSLambdaAppMeta(target.App, firstNonEmpty(target.Name, "gcp-serverless-"+project))
 	hostname := fmt.Sprintf("gcp-serverless-%s-%s", project, strings.ReplaceAll(region, "-", "all"))
 	if region != "-" {
 		hostname = fmt.Sprintf("gcp-serverless-%s-%s", project, region)
@@ -294,20 +122,197 @@ func collectGCPServerlessWithClient(ctx context.Context, target GCPServerlessTar
 			Arch:          "serverless",
 			Platform:      "gcp-serverless",
 		},
-		Processes: procs,
+		Processes: inv.procs,
 		SBOM: model.CycloneDXBOM{
 			BOMFormat:   "CycloneDX",
 			SpecVersion: "1.5",
 			Version:     1,
-			Components:  comps,
+			Components:  inv.comps,
 		},
 		Scanner: model.ScannerInfo{
 			SyftAvailable: false,
 			SyftVersion:   "gcp-serverless-rest-api",
-			ScannedPaths:  scannedPaths,
+			ScannedPaths:  inv.scannedPaths,
 			DurationMS:    time.Since(start).Milliseconds(),
 		},
 	}, nil
+}
+
+func gcpAPIGetJSON(ctx context.Context, httpClient *http.Client, token, fullURL string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("GET %s returned %d: %s", fullURL, resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 16*1024*1024)).Decode(out)
+}
+
+func fetchGCPCloudFunctions(ctx context.Context, httpClient *http.Client, token, fnBase, project, region string) ([]gcpFunction, error) {
+	var allFuncs []gcpFunction
+	pageTok := ""
+	for page := 0; page < 20; page++ {
+		fnURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/functions", fnBase, project, region)
+		if pageTok != "" {
+			fnURL += "?pageToken=" + url.QueryEscape(pageTok)
+		}
+		var fnResp gcpFunctionsListResp
+		if err := gcpAPIGetJSON(ctx, httpClient, token, fnURL, &fnResp); err != nil {
+			return allFuncs, err
+		}
+		allFuncs = append(allFuncs, fnResp.Functions...)
+		if fnResp.NextPageToken == "" || fnResp.NextPageToken == pageTok {
+			break
+		}
+		pageTok = fnResp.NextPageToken
+	}
+	return allFuncs, nil
+}
+
+func fetchGCPCloudRunServices(ctx context.Context, httpClient *http.Client, token, runBase, project, region string) ([]gcpCloudRunService, error) {
+	var allRunSvcs []gcpCloudRunService
+	pageTok := ""
+	for page := 0; page < 20; page++ {
+		runURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/services", runBase, project, region)
+		if pageTok != "" {
+			runURL += "?pageToken=" + url.QueryEscape(pageTok)
+		}
+		var runResp gcpCloudRunListResp
+		if err := gcpAPIGetJSON(ctx, httpClient, token, runURL, &runResp); err != nil {
+			return allRunSvcs, err
+		}
+		allRunSvcs = append(allRunSvcs, runResp.Services...)
+		if runResp.NextPageToken == "" || runResp.NextPageToken == pageTok {
+			break
+		}
+		pageTok = runResp.NextPageToken
+	}
+	return allRunSvcs, nil
+}
+
+type gcpServerlessInventory struct {
+	procs        []model.ProcessInfo
+	comps        []model.CycloneDXComponent
+	scannedPaths []string
+	seenComp     map[string]bool
+}
+
+func (inv *gcpServerlessInventory) addComp(ctype, name, ver, purl, eco, srcDir string) {
+	key := purl + "|" + srcDir
+	if inv.seenComp[key] {
+		return
+	}
+	inv.seenComp[key] = true
+	inv.comps = append(inv.comps, model.CycloneDXComponent{
+		BOMRef:  purl,
+		Type:    ctype,
+		Name:    name,
+		Version: ver,
+		PURL:    purl,
+		Properties: []model.CycloneDXProperty{
+			{Name: "karon:ecosystem", Value: eco},
+			{Name: "karon:source_dir", Value: srcDir},
+			{Name: "karon:scanner", Value: "gcp-serverless-api"},
+		},
+	})
+}
+
+func (inv *gcpServerlessInventory) appendFunctions(allFuncs []gcpFunction) {
+	for i, fn := range allFuncs {
+		shortName := path.Base(fn.Name)
+		rt, rtVer := parseGCPRuntime(fn.BuildConfig.Runtime)
+		modTime := parseLambdaTimestamp(fn.UpdateTime)
+		served := firstNonEmpty(fn.ServiceConfig.URI, fn.Name)
+		inv.scannedPaths = append(inv.scannedPaths, served)
+
+		inv.procs = append(inv.procs, model.ProcessInfo{
+			PID:                int32(4000 + i),
+			PPID:               1,
+			User:               "gcp-functions",
+			Name:               shortName,
+			Exe:                fn.BuildConfig.Runtime,
+			Cmdline:            fmt.Sprintf("gcf:%s runtime=%s entry=%s mem=%s", shortName, fn.BuildConfig.Runtime, fn.BuildConfig.EntryPoint, fn.ServiceConfig.AvailableMemory),
+			Cwd:                served,
+			ServedDir:          served,
+			Entrypoint:         firstNonEmpty(fn.BuildConfig.EntryPoint, shortName),
+			Runtime:            rt,
+			RuntimeVersion:     rtVer,
+			RuntimeDetail:      fmt.Sprintf("Google Cloud Function %s (%s, %s)", fn.BuildConfig.Runtime, firstNonEmpty(fn.Environment, "GEN_2"), firstNonEmpty(fn.ServiceConfig.AvailableMemory, "256M")),
+			Framework:          "Google Cloud Functions",
+			StartedAt:          modTime,
+			ArtifactModifiedAt: modTime,
+			AppName:            shortName,
+		})
+		if rt != "" && rtVer != "" {
+			inv.addComp("platform", rt, rtVer, runtimePURL(rt, rtVer), "GCP-Cloud-Functions", served)
+		}
+	}
+}
+
+func (inv *gcpServerlessInventory) appendCloudRunServices(allRunSvcs []gcpCloudRunService) {
+	for i, svc := range allRunSvcs {
+		shortName := path.Base(svc.Name)
+		modTime := parseLambdaTimestamp(svc.UpdateTime)
+		img := ""
+		if len(svc.Template.Containers) > 0 {
+			img = svc.Template.Containers[0].Image
+		}
+		served := firstNonEmpty(svc.URI, svc.Name)
+		inv.scannedPaths = append(inv.scannedPaths, served)
+
+		imgRepo, imgVer := splitContainerImageRef(img)
+		inv.procs = append(inv.procs, model.ProcessInfo{
+			PID:                int32(4500 + i),
+			PPID:               1,
+			User:               "gcp-cloudrun",
+			Name:               shortName,
+			Exe:                img,
+			Cmdline:            fmt.Sprintf("cloudrun:%s image=%s rev=%s", shortName, img, path.Base(svc.LatestReadyRevision)),
+			Cwd:                served,
+			ServedDir:          served,
+			Entrypoint:         path.Base(img),
+			Runtime:            "container",
+			RuntimeVersion:     imgVer,
+			RuntimeDetail:      fmt.Sprintf("Google Cloud Run (%s)", img),
+			Framework:          "Google Cloud Run",
+			StartedAt:          modTime,
+			ArtifactModifiedAt: modTime,
+			AppName:            shortName,
+		})
+		if img != "" {
+			purl := fmt.Sprintf("pkg:oci/%s@%s", strings.ToLower(path.Base(imgRepo)), url.PathEscape(imgVer))
+			inv.addComp("container", img, imgVer, purl, "GCP-Cloud-Run", served)
+		}
+	}
+}
+
+// splitContainerImageRef parses digest-pinned images (repo/svc@sha256:abc or repo/svc:v1@sha256:abc) vs tag-pinned (repo/svc:v1).
+func splitContainerImageRef(img string) (repo, ver string) {
+	repo = img
+	ver = "latest"
+	if atIdx := strings.Index(img, "@"); atIdx > 0 {
+		repo = img[:atIdx]
+		ver = img[atIdx+1:]
+		if colonIdx := strings.LastIndex(repo, ":"); colonIdx > strings.LastIndex(repo, "/") {
+			repo = repo[:colonIdx]
+		}
+		return repo, ver
+	}
+	if idx := strings.LastIndex(img, ":"); idx > strings.LastIndex(img, "/") {
+		return img[:idx], img[idx+1:]
+	}
+	return repo, ver
 }
 
 // parseGCPRuntime normalizes GCP Cloud Functions runtime IDs (e.g. "nodejs18" -> "nodejs","18", "python39" -> "python","3.9", "go121" -> "go","1.21").

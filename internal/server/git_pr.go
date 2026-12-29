@@ -17,7 +17,7 @@ import (
 // and PR merge-status verification. Works 100% zero-creds/offline in preview mode when tokens are empty.
 type GitConfig struct {
 	GitHubToken  string
-	GitHubAPIURL string       // Defaults to https://api.github.com
+	GitHubAPIURL string // Defaults to https://api.github.com
 	GitLabToken  string
 	GitLabAPIURL string       // Defaults to https://gitlab.com
 	HTTPClient   *http.Client // Optional custom HTTP client for offline unit testing (defaults to newSafeOutboundHTTPClient)
@@ -201,95 +201,106 @@ func CheckGitPRMerged(ctx context.Context, cfg GitConfig, prURL string) (merged 
 	host := strings.ToLower(u.Hostname())
 	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
 
-	// GitHub: https://github.com/{owner}/{repo}/pull/{number}
 	if strings.Contains(host, "github") && len(segs) >= 4 && segs[2] == "pull" && strings.TrimSpace(cfg.GitHubToken) != "" {
-		prNum, nerr := strconv.Atoi(segs[3])
-		if nerr != nil || prNum <= 0 {
-			return false, "", false, nil
-		}
-		apiBase := strings.TrimRight(firstNonEmpty(cfg.GitHubAPIURL, "https://api.github.com"), "/")
-		if verr := validateHTTPURL(apiBase); verr != nil {
-			return false, "", false, verr
-		}
-		endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", apiBase, url.PathEscape(segs[0]), url.PathEscape(segs[1]), prNum)
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if rerr != nil {
-			return false, "", false, rerr
-		}
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.GitHubToken))
-		req.Header.Set("Accept", "application/vnd.github+json")
-		client := cfg.httpClient(10 * time.Second)
-		resp, derr := client.Do(req)
-		if derr != nil {
-			return false, "", false, derr
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, "", false, nil
-		}
-		var pr struct {
-			State    string `json:"state"`
-			Merged   bool   `json:"merged"`
-			MergedAt string `json:"merged_at"`
-		}
-		if json.Unmarshal(body, &pr) != nil {
-			return false, "", false, nil
-		}
-		return pr.Merged || pr.MergedAt != "", pr.State, true, nil
+		return checkGitHubPRMerged(ctx, cfg, segs)
 	}
-
-	// GitLab: https://gitlab.com/{group}/{repo}/-/merge_requests/{iid}
 	if strings.Contains(host, "gitlab") && strings.TrimSpace(cfg.GitLabToken) != "" {
-		mrIdx := -1
-		for i, seg := range segs {
-			if seg == "merge_requests" && i+1 < len(segs) {
-				mrIdx = i
-				break
-			}
-		}
-		if mrIdx >= 2 {
-			mrNum, nerr := strconv.Atoi(segs[mrIdx+1])
-			if nerr != nil || mrNum <= 0 {
-				return false, "", false, nil
-			}
-			endProj := mrIdx
-			if endProj > 0 && segs[endProj-1] == "-" {
-				endProj--
-			}
-			projPath := url.PathEscape(strings.Join(segs[:endProj], "/"))
-			apiBase := strings.TrimRight(firstNonEmpty(cfg.GitLabAPIURL, "https://gitlab.com"), "/")
-			if verr := validateHTTPURL(apiBase); verr != nil {
-				return false, "", false, verr
-			}
-			endpoint := fmt.Sprintf("%s/api/v4/projects/%s/merge_requests/%d", apiBase, projPath, mrNum)
-			req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-			if rerr != nil {
-				return false, "", false, rerr
-			}
-			req.Header.Set("PRIVATE-TOKEN", strings.TrimSpace(cfg.GitLabToken))
-			client := cfg.httpClient(10 * time.Second)
-			resp, derr := client.Do(req)
-			if derr != nil {
-				return false, "", false, derr
-			}
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				return false, "", false, nil
-			}
-			var mr struct {
-				State    string `json:"state"`
-				MergedAt string `json:"merged_at"`
-			}
-			if json.Unmarshal(body, &mr) != nil {
-				return false, "", false, nil
-			}
-			return strings.EqualFold(mr.State, "merged") || mr.MergedAt != "", mr.State, true, nil
+		return checkGitLabMRMerged(ctx, cfg, segs)
+	}
+	return false, "", false, nil
+}
+
+func checkGitHubPRMerged(ctx context.Context, cfg GitConfig, segs []string) (bool, string, bool, error) {
+	prNum, nerr := strconv.Atoi(segs[3])
+	if nerr != nil || prNum <= 0 {
+		return false, "", false, nil
+	}
+	apiBase := strings.TrimRight(firstNonEmpty(cfg.GitHubAPIURL, "https://api.github.com"), "/")
+	if verr := validateHTTPURL(apiBase); verr != nil {
+		return false, "", false, verr
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", apiBase, url.PathEscape(segs[0]), url.PathEscape(segs[1]), prNum)
+	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if rerr != nil {
+		return false, "", false, rerr
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.GitHubToken))
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	body, ok, err := doGitStatusGet(cfg.httpClient(10*time.Second), req)
+	if err != nil || !ok {
+		return false, "", false, err
+	}
+	var pr struct {
+		State    string `json:"state"`
+		Merged   bool   `json:"merged"`
+		MergedAt string `json:"merged_at"`
+	}
+	if json.Unmarshal(body, &pr) != nil {
+		return false, "", false, nil
+	}
+	return pr.Merged || pr.MergedAt != "", pr.State, true, nil
+}
+
+func checkGitLabMRMerged(ctx context.Context, cfg GitConfig, segs []string) (bool, string, bool, error) {
+	mrIdx := findPathSegment(segs, "merge_requests")
+	if mrIdx < 2 || mrIdx+1 >= len(segs) {
+		return false, "", false, nil
+	}
+	mrNum, nerr := strconv.Atoi(segs[mrIdx+1])
+	if nerr != nil || mrNum <= 0 {
+		return false, "", false, nil
+	}
+	endProj := mrIdx
+	if endProj > 0 && segs[endProj-1] == "-" {
+		endProj--
+	}
+	projPath := url.PathEscape(strings.Join(segs[:endProj], "/"))
+	apiBase := strings.TrimRight(firstNonEmpty(cfg.GitLabAPIURL, "https://gitlab.com"), "/")
+	if verr := validateHTTPURL(apiBase); verr != nil {
+		return false, "", false, verr
+	}
+	endpoint := fmt.Sprintf("%s/api/v4/projects/%s/merge_requests/%d", apiBase, projPath, mrNum)
+	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if rerr != nil {
+		return false, "", false, rerr
+	}
+	req.Header.Set("PRIVATE-TOKEN", strings.TrimSpace(cfg.GitLabToken))
+
+	body, ok, err := doGitStatusGet(cfg.httpClient(10*time.Second), req)
+	if err != nil || !ok {
+		return false, "", false, err
+	}
+	var mr struct {
+		State    string `json:"state"`
+		MergedAt string `json:"merged_at"`
+	}
+	if json.Unmarshal(body, &mr) != nil {
+		return false, "", false, nil
+	}
+	return strings.EqualFold(mr.State, "merged") || mr.MergedAt != "", mr.State, true, nil
+}
+
+func findPathSegment(segs []string, want string) int {
+	for i, seg := range segs {
+		if seg == want {
+			return i
 		}
 	}
+	return -1
+}
 
-	return false, "", false, nil
+func doGitStatusGet(client *http.Client, req *http.Request) ([]byte, bool, error) {
+	resp, derr := client.Do(req)
+	if derr != nil {
+		return nil, false, derr
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, nil
+	}
+	return body, true, nil
 }
 
 func sanitizeSlug(raw string) string {

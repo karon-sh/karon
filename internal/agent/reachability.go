@@ -56,73 +56,85 @@ func CollectLoadedArtifactsForPIDs(procs []model.ProcessInfo) map[string]bool {
 // "log4j-core", "libssl.so.3", "lodash").
 func ParseLoadedArtifacts(mapsText string, fdTargets []string) map[string]bool {
 	loaded := make(map[string]bool)
-	addPath := func(p string) {
-		clean := strings.TrimSpace(strings.TrimSuffix(p, " (deleted)"))
-		if clean == "" || !strings.HasPrefix(clean, "/") {
-			return
-		}
-		lowPath := strings.ToLower(clean)
-		base := strings.ToLower(filepath.Base(clean))
-		if base == "" {
-			return
-		}
-		// Record exact filename for JARs, shared objects, native node addons, Python wheels/compiled extensions
-		switch {
-		case strings.HasSuffix(base, ".jar"),
-			strings.HasSuffix(base, ".war"),
-			strings.HasSuffix(base, ".so"),
-			strings.Contains(base, ".so."),
-			strings.HasSuffix(base, ".node"),
-			strings.HasSuffix(base, ".pyd"),
-			strings.HasSuffix(base, ".pyc"):
-			loaded[base] = true
-			// Also extract artifact stem before version (e.g. log4j-core-2.14.1.jar -> log4j-core)
-			if m := reJarFile.FindStringSubmatch(base); len(m) == 3 {
-				loaded[m[1]] = true
-				loaded[m[1]+"@"+m[2]] = true
-			}
-		}
-		// Extract all node_modules/<pkg> or site-packages/<pkg> segments (including nested node_modules)
-		for _, marker := range []string{"/node_modules/", "/site-packages/", "/dist-packages/"} {
-			search := lowPath
-			for {
-				idx := strings.Index(search, marker)
-				if idx < 0 {
-					break
-				}
-				rest := search[idx+len(marker):]
-				parts := strings.Split(rest, "/")
-				if len(parts) > 0 && parts[0] != "" {
-					pkg := parts[0]
-					if strings.HasPrefix(pkg, "@") {
-						if len(parts) > 1 && parts[1] != "" {
-							pkg = pkg + "/" + parts[1]
-						} else {
-							pkg = ""
-						}
-					}
-					pkg = strings.TrimSuffix(pkg, ".py")
-					pkg = strings.TrimSuffix(pkg, ".js")
-					if pkg != "" && pkg != ".bin" {
-						loaded[pkg] = true
-					}
-				}
-				search = rest
-			}
-		}
-	}
-
 	scanner := bufio.NewScanner(strings.NewReader(mapsText))
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
 		if len(fields) >= 6 {
-			addPath(strings.Join(fields[5:], " "))
+			recordLoadedArtifactPath(loaded, strings.Join(fields[5:], " "))
 		}
 	}
 	for _, target := range fdTargets {
-		addPath(target)
+		recordLoadedArtifactPath(loaded, target)
 	}
 	return loaded
+}
+
+func recordLoadedArtifactPath(loaded map[string]bool, p string) {
+	clean := strings.TrimSpace(strings.TrimSuffix(p, " (deleted)"))
+	if clean == "" || !strings.HasPrefix(clean, "/") {
+		return
+	}
+	base := strings.ToLower(filepath.Base(clean))
+	if base == "" {
+		return
+	}
+	recordLoadedBinaryFilename(loaded, base)
+	lowPath := strings.ToLower(clean)
+	for _, marker := range []string{"/node_modules/", "/site-packages/", "/dist-packages/"} {
+		recordPackagePathStems(loaded, lowPath, marker)
+	}
+}
+
+func recordLoadedBinaryFilename(loaded map[string]bool, base string) {
+	switch {
+	case strings.HasSuffix(base, ".jar"),
+		strings.HasSuffix(base, ".war"),
+		strings.HasSuffix(base, ".so"),
+		strings.Contains(base, ".so."),
+		strings.HasSuffix(base, ".node"),
+		strings.HasSuffix(base, ".pyd"),
+		strings.HasSuffix(base, ".pyc"):
+		loaded[base] = true
+		if m := reJarFile.FindStringSubmatch(base); len(m) == 3 {
+			loaded[m[1]] = true
+			loaded[m[1]+"@"+m[2]] = true
+		}
+	}
+}
+
+func recordPackagePathStems(loaded map[string]bool, lowPath, marker string) {
+	search := lowPath
+	for {
+		idx := strings.Index(search, marker)
+		if idx < 0 {
+			return
+		}
+		rest := search[idx+len(marker):]
+		if pkg := extractLeadingPackageStem(rest); pkg != "" {
+			loaded[pkg] = true
+		}
+		search = rest
+	}
+}
+
+func extractLeadingPackageStem(rest string) string {
+	parts := strings.Split(rest, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return ""
+	}
+	pkg := parts[0]
+	if strings.HasPrefix(pkg, "@") {
+		if len(parts) < 2 || parts[1] == "" {
+			return ""
+		}
+		pkg = pkg + "/" + parts[1]
+	}
+	pkg = strings.TrimSuffix(pkg, ".py")
+	pkg = strings.TrimSuffix(pkg, ".js")
+	if pkg == "" || pkg == ".bin" {
+		return ""
+	}
+	return pkg
 }
 
 // MarkLoadedSBOMComponents annotates CycloneDX components that match artifacts confirmed loaded

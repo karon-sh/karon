@@ -16,6 +16,24 @@ var (
 	reGGUFFile    = regexp.MustCompile(`(?i)([^\s/\\]+\.(?:gguf|safetensors|onnx|pt|pth|pkl))`)
 )
 
+type aiRuntimeSpec struct {
+	runtime   string
+	framework string
+	flag      string
+}
+
+var aiExactBinarySpecs = map[string]aiRuntimeSpec{
+	"ollama":                   {runtime: "ollama", framework: "Ollama LLM Server", flag: "--version"},
+	"tritonserver":             {runtime: "triton", framework: "NVIDIA Triton Inference Server", flag: "--version"},
+	"text-generation-launcher": {runtime: "tgi", framework: "HuggingFace TGI", flag: "--version"},
+	"text-generation-router":   {runtime: "tgi", framework: "HuggingFace TGI", flag: "--version"},
+	"llama-server":             {runtime: "llama-cpp", framework: "llama.cpp Server", flag: "--version"},
+	"llama-cli":                {runtime: "llama-cpp", framework: "llama.cpp Server", flag: "--version"},
+	"qdrant":                   {runtime: "qdrant", framework: "Qdrant Vector DB", flag: "--version"},
+	"milvus":                   {runtime: "milvus", framework: "Milvus Vector DB", flag: "--version"},
+	"weaviate":                 {runtime: "weaviate", framework: "Weaviate Vector DB", flag: "--version"},
+}
+
 // classifyAIRuntime detects live AI/LLM inference servers and vector databases:
 // Ollama, vLLM, NVIDIA Triton, HuggingFace TGI, llama.cpp, LiteLLM, Qdrant, Milvus, Weaviate, ChromaDB.
 func (c *ProcessCrawler) classifyAIRuntime(pi *model.ProcessInfo, exeBase, baseName, cmdline string, args []string) bool {
@@ -23,63 +41,76 @@ func (c *ProcessCrawler) classifyAIRuntime(pi *model.ProcessInfo, exeBase, baseN
 	lowExe := strings.ToLower(exeBase)
 	lowName := strings.ToLower(baseName)
 
-	setAI := func(rt, fw, flag string) bool {
-		c.inspectSimpleService(pi, rt, flag, args)
-		pi.Framework = fw
-		if modelID := ExtractAIModelIdentifier(cmdline, args); modelID != "" {
-			pi.Entrypoint = modelID
-			if pi.RuntimeDetail != "" {
-				pi.RuntimeDetail += " · model=" + modelID
-			} else {
-				pi.RuntimeDetail = fw + " · model=" + modelID
-			}
-		}
-		if detectGPUPresence() {
-			pi.RuntimeDetail = strings.TrimSpace(pi.RuntimeDetail + " [GPU]")
-		}
-		return true
+	if spec, ok := lookupAIExactBinarySpec(lowExe, lowName); ok {
+		return c.applyAIRuntimeSpec(pi, spec, cmdline, args)
 	}
+	if spec, ok := matchAICmdlineSpec(lowExe, lowName, lowCmd); ok {
+		return c.applyAIRuntimeSpec(pi, spec, cmdline, args)
+	}
+	return c.classifyStandaloneMCPServer(pi, lowExe, lowName, exeBase, baseName, cmdline, args)
+}
 
-	switch {
-	case lowExe == "ollama" || lowName == "ollama":
-		return setAI("ollama", "Ollama LLM Server", "--version")
-	case lowExe == "tritonserver" || lowName == "tritonserver":
-		return setAI("triton", "NVIDIA Triton Inference Server", "--version")
-	case lowExe == "text-generation-launcher" || lowName == "text-generation-launcher" || lowExe == "text-generation-router":
-		return setAI("tgi", "HuggingFace TGI", "--version")
-	case lowExe == "llama-server" || lowName == "llama-server" || lowExe == "llama-cli":
-		return setAI("llama-cpp", "llama.cpp Server", "--version")
-	case lowExe == "qdrant" || lowName == "qdrant":
-		return setAI("qdrant", "Qdrant Vector DB", "--version")
-	case lowExe == "milvus" || lowName == "milvus":
-		return setAI("milvus", "Milvus Vector DB", "--version")
-	case lowExe == "weaviate" || lowName == "weaviate":
-		return setAI("weaviate", "Weaviate Vector DB", "--version")
-	case strings.Contains(lowCmd, "vllm.entrypoints") || lowExe == "vllm" || lowName == "vllm":
-		return setAI("vllm", "vLLM Inference Engine", "--version")
-	case strings.Contains(lowCmd, "litellm") && (strings.Contains(lowCmd, "--port") || strings.Contains(lowCmd, "--config") || lowExe == "litellm"):
-		return setAI("litellm", "LiteLLM AI Proxy", "--version")
-	case strings.Contains(lowCmd, "chromadb") || (lowExe == "chroma" && strings.Contains(lowCmd, "run")):
-		return setAI("chromadb", "ChromaDB Vector DB", "--version")
-	case IsMCPServerCommand(lowExe, lowName, cmdline, ""):
-		// Let Python runtimes fall through to inspectPython (preserves Python version & ServedDir)
-		// and real Go binaries on disk fall through to inspectGoBinary (preserves Go buildinfo SBOM);
-		// both annotate Framework = "MCP Server".
-		if strings.HasPrefix(lowExe, "python") || strings.HasPrefix(lowName, "python") ||
-			lowExe == "uvicorn" || lowExe == "gunicorn" {
-			return false
-		}
-		if pi.Exe != "" && fileExists(pi.Exe) && c.readGoBuildInfo(pi.Exe) != nil {
-			return false
-		}
-		c.inspectSimpleService(pi, "mcp-server", "--version", args)
-		pi.Framework = "MCP Server"
-		if pi.Entrypoint == "" {
-			pi.Entrypoint = firstStr(exeBase, baseName)
-		}
-		return true
+func lookupAIExactBinarySpec(lowExe, lowName string) (aiRuntimeSpec, bool) {
+	if spec, ok := aiExactBinarySpecs[lowExe]; ok {
+		return spec, true
 	}
-	return false
+	switch lowName {
+	case "ollama", "tritonserver", "text-generation-launcher", "llama-server", "qdrant", "milvus", "weaviate":
+		return aiExactBinarySpecs[lowName], true
+	}
+	return aiRuntimeSpec{}, false
+}
+
+func matchAICmdlineSpec(lowExe, lowName, lowCmd string) (aiRuntimeSpec, bool) {
+	if strings.Contains(lowCmd, "vllm.entrypoints") || lowExe == "vllm" || lowName == "vllm" {
+		return aiRuntimeSpec{runtime: "vllm", framework: "vLLM Inference Engine", flag: "--version"}, true
+	}
+	if strings.Contains(lowCmd, "litellm") && (strings.Contains(lowCmd, "--port") || strings.Contains(lowCmd, "--config") || lowExe == "litellm") {
+		return aiRuntimeSpec{runtime: "litellm", framework: "LiteLLM AI Proxy", flag: "--version"}, true
+	}
+	if strings.Contains(lowCmd, "chromadb") || (lowExe == "chroma" && strings.Contains(lowCmd, "run")) {
+		return aiRuntimeSpec{runtime: "chromadb", framework: "ChromaDB Vector DB", flag: "--version"}, true
+	}
+	return aiRuntimeSpec{}, false
+}
+
+func (c *ProcessCrawler) applyAIRuntimeSpec(pi *model.ProcessInfo, spec aiRuntimeSpec, cmdline string, args []string) bool {
+	c.inspectSimpleService(pi, spec.runtime, spec.flag, args)
+	pi.Framework = spec.framework
+	if modelID := ExtractAIModelIdentifier(cmdline, args); modelID != "" {
+		pi.Entrypoint = modelID
+		if pi.RuntimeDetail != "" {
+			pi.RuntimeDetail += " · model=" + modelID
+		} else {
+			pi.RuntimeDetail = spec.framework + " · model=" + modelID
+		}
+	}
+	if detectGPUPresence() {
+		pi.RuntimeDetail = strings.TrimSpace(pi.RuntimeDetail + " [GPU]")
+	}
+	return true
+}
+
+func (c *ProcessCrawler) classifyStandaloneMCPServer(pi *model.ProcessInfo, lowExe, lowName, exeBase, baseName, cmdline string, args []string) bool {
+	if !IsMCPServerCommand(lowExe, lowName, cmdline, "") {
+		return false
+	}
+	// Let Python runtimes fall through to inspectPython (preserves Python version & ServedDir)
+	// and real Go binaries on disk fall through to inspectGoBinary (preserves Go buildinfo SBOM);
+	// both annotate Framework = "MCP Server".
+	if strings.HasPrefix(lowExe, "python") || strings.HasPrefix(lowName, "python") ||
+		lowExe == "uvicorn" || lowExe == "gunicorn" {
+		return false
+	}
+	if pi.Exe != "" && fileExists(pi.Exe) && c.readGoBuildInfo(pi.Exe) != nil {
+		return false
+	}
+	c.inspectSimpleService(pi, "mcp-server", "--version", args)
+	pi.Framework = "MCP Server"
+	if pi.Entrypoint == "" {
+		pi.Entrypoint = firstStr(exeBase, baseName)
+	}
+	return true
 }
 
 // IsMCPServerCommand passively checks process exe/name/cmdline/entrypoint for Model Context Protocol (MCP)

@@ -59,6 +59,25 @@ type RemediationImpactResponse struct {
 	TopFixes    []RemediationImpactItem  `json:"top_fixes"`
 }
 
+type impactPkgBucket struct {
+	name          string
+	ecosystem     string
+	versions      map[string]bool
+	fixedVersions []string
+	cves          map[string]bool
+	kevs          map[string]bool
+	crits         map[string]bool
+	highs         map[string]bool
+	loadedCVEs    map[string]bool
+	attackPaths   map[string]bool
+	apps          map[string]ImpactAppRef
+}
+
+type scoredImpactBucket struct {
+	bucket *impactPkgBucket
+	item   RemediationImpactItem
+}
+
 // SimulateRemediationImpact ranks package upgrades by combined blast-radius risk reduction
 // (CISA KEVs eliminated + Critical/High/Confirmed-Loaded CVEs eliminated + Live Attack Paths broken),
 // strictly scoped to the caller's RBAC AccessContext.
@@ -76,54 +95,69 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 	}
 	vulns := FilterVulnerabilitiesForAccess(allVulns, acc)
 
-	// Map accessible attack paths by app ID
+	appAttackPaths, totalAttackPaths := s.loadAccessibleAttackPathsByApp(ctx, acc)
+	buckets, openCVESet, openKEVSet := buildImpactPkgBuckets(vulns, appAttackPaths)
+	ranked := rankImpactPkgBuckets(buckets)
+	summary := buildRemediationImpactSummary(ranked, openCVESet, openKEVSet, totalAttackPaths)
+
+	outItems := make([]RemediationImpactItem, 0, minInt(limit, len(ranked)))
+	for i := 0; i < len(ranked) && i < limit; i++ {
+		it := ranked[i].item
+		it.Rank = i + 1
+		outItems = append(outItems, it)
+	}
+
+	return &RemediationImpactResponse{
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		Limit:       limit,
+		Summary:     summary,
+		TopFixes:    outItems,
+	}, nil
+}
+
+func (s *Store) loadAccessibleAttackPathsByApp(ctx context.Context, acc AccessContext) (map[string][]string, int) {
 	appAttackPaths := map[string][]string{}
 	totalAttackPaths := 0
-	if topo, terr := s.GetServiceTopology(ctx); terr == nil && topo != nil {
-		nodeTeam := map[string]string{}
-		for _, n := range topo.Nodes {
-			if n.Kind == "app" {
-				nodeTeam[n.ID] = n.Team
+	topo, terr := s.GetServiceTopology(ctx)
+	if terr != nil || topo == nil {
+		return appAttackPaths, 0
+	}
+	nodeTeam := map[string]string{}
+	for _, n := range topo.Nodes {
+		if n.Kind == "app" {
+			nodeTeam[n.ID] = n.Team
+		}
+	}
+	for _, ap := range topo.AttackPaths {
+		if acc.IsTeamScoped() {
+			if team, ok := nodeTeam[ap.EntryAppID]; ok && !acc.CanAccessTeam(team) {
+				continue
 			}
 		}
-		for _, ap := range topo.AttackPaths {
-			if acc.IsTeamScoped() {
-				if team, ok := nodeTeam[ap.EntryAppID]; ok && !acc.CanAccessTeam(team) {
-					continue
-				}
-			}
-			totalAttackPaths++
-			seenApp := map[string]bool{}
-			if ap.EntryAppID != "" {
-				appAttackPaths[ap.EntryAppID] = append(appAttackPaths[ap.EntryAppID], ap.ID)
-				seenApp[ap.EntryAppID] = true
-			}
-			for _, nid := range ap.NodeIDs {
-				if !seenApp[nid] {
-					if _, isApp := nodeTeam[nid]; isApp {
-						appAttackPaths[nid] = append(appAttackPaths[nid], ap.ID)
-						seenApp[nid] = true
-					}
-				}
+		totalAttackPaths++
+		indexAttackPathApps(ap, nodeTeam, appAttackPaths)
+	}
+	return appAttackPaths, totalAttackPaths
+}
+
+func indexAttackPathApps(ap AttackPath, nodeTeam map[string]string, appAttackPaths map[string][]string) {
+	seenApp := map[string]bool{}
+	if ap.EntryAppID != "" {
+		appAttackPaths[ap.EntryAppID] = append(appAttackPaths[ap.EntryAppID], ap.ID)
+		seenApp[ap.EntryAppID] = true
+	}
+	for _, nid := range ap.NodeIDs {
+		if !seenApp[nid] {
+			if _, isApp := nodeTeam[nid]; isApp {
+				appAttackPaths[nid] = append(appAttackPaths[nid], ap.ID)
+				seenApp[nid] = true
 			}
 		}
 	}
+}
 
-	type pkgBucket struct {
-		name          string
-		ecosystem     string
-		versions      map[string]bool
-		fixedVersions []string
-		cves          map[string]bool
-		kevs          map[string]bool
-		crits         map[string]bool
-		highs         map[string]bool
-		loadedCVEs    map[string]bool
-		attackPaths   map[string]bool
-		apps          map[string]ImpactAppRef
-	}
-
-	buckets := map[string]*pkgBucket{}
+func buildImpactPkgBuckets(vulns []VulnerabilitySummary, appAttackPaths map[string][]string) (map[string]*impactPkgBucket, map[string]bool, map[string]bool) {
+	buckets := map[string]*impactPkgBucket{}
 	openCVESet := map[string]bool{}
 	openKEVSet := map[string]bool{}
 
@@ -136,84 +170,62 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 			openKEVSet[v.ID] = true
 		}
 		sev := strings.ToUpper(strings.TrimSpace(v.Severity))
-
 		for _, br := range v.BlastRadius {
-			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
-				continue
-			}
-			pkgName := strings.TrimSpace(br.PackageName)
-			if pkgName == "" {
-				continue
-			}
-			eco := strings.TrimSpace(br.Ecosystem)
-			key := strings.ToLower(eco) + "|" + strings.ToLower(pkgName)
-			b, ok := buckets[key]
-			if !ok {
-				b = &pkgBucket{
-					name:        pkgName,
-					ecosystem:   eco,
-					versions:    map[string]bool{},
-					cves:        map[string]bool{},
-					kevs:        map[string]bool{},
-					crits:       map[string]bool{},
-					highs:       map[string]bool{},
-					loadedCVEs:  map[string]bool{},
-					attackPaths: map[string]bool{},
-					apps:        map[string]ImpactAppRef{},
-				}
-				buckets[key] = b
-			}
-			if br.InstalledVersion != "" {
-				b.versions[br.InstalledVersion] = true
-			}
-			if fv := strings.TrimSpace(br.FixedVersion); fv != "" {
-				b.fixedVersions = append(b.fixedVersions, fv)
-			}
-			b.cves[v.ID] = true
-			if v.IsKEV {
-				b.kevs[v.ID] = true
-			}
-			if sev == "CRITICAL" {
-				b.crits[v.ID] = true
-			} else if sev == "HIGH" {
-				b.highs[v.ID] = true
-			}
-			if br.LoadedInMemory || v.ConfirmedLoaded {
-				b.loadedCVEs[v.ID] = true
-			}
-			b.apps[br.AppID] = ImpactAppRef{
-				AppID:       br.AppID,
-				AppName:     br.AppName,
-				Environment: br.Environment,
-				Team:        br.Team,
-			}
-			// Fixing a KEV or Critical vulnerability on an attack-path node breaks that attack path
-			if v.IsKEV || sev == "CRITICAL" {
-				for _, apID := range appAttackPaths[br.AppID] {
-					b.attackPaths[apID] = true
-				}
-			}
+			recordVulnTargetIntoBucket(buckets, v, sev, br, appAttackPaths)
 		}
 	}
+	return buckets, openCVESet, openKEVSet
+}
 
-	type scoredBucket struct {
-		bucket *pkgBucket
-		item   RemediationImpactItem
+func recordVulnTargetIntoBucket(buckets map[string]*impactPkgBucket, v VulnerabilitySummary, sev string, br VulnImpactTarget, appAttackPaths map[string][]string) {
+	if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+		return
 	}
-	var ranked []scoredBucket
+	pkgName := strings.TrimSpace(br.PackageName)
+	if pkgName == "" {
+		return
+	}
+	eco := strings.TrimSpace(br.Ecosystem)
+	key := strings.ToLower(eco) + "|" + strings.ToLower(pkgName)
+	b, ok := buckets[key]
+	if !ok {
+		b = &impactPkgBucket{
+			name: pkgName, ecosystem: eco,
+			versions: map[string]bool{}, cves: map[string]bool{}, kevs: map[string]bool{},
+			crits: map[string]bool{}, highs: map[string]bool{}, loadedCVEs: map[string]bool{},
+			attackPaths: map[string]bool{}, apps: map[string]ImpactAppRef{},
+		}
+		buckets[key] = b
+	}
+	if br.InstalledVersion != "" {
+		b.versions[br.InstalledVersion] = true
+	}
+	if fv := strings.TrimSpace(br.FixedVersion); fv != "" {
+		b.fixedVersions = append(b.fixedVersions, fv)
+	}
+	b.cves[v.ID] = true
+	if v.IsKEV {
+		b.kevs[v.ID] = true
+	}
+	if sev == "CRITICAL" {
+		b.crits[v.ID] = true
+	} else if sev == "HIGH" {
+		b.highs[v.ID] = true
+	}
+	if br.LoadedInMemory || v.ConfirmedLoaded {
+		b.loadedCVEs[v.ID] = true
+	}
+	b.apps[br.AppID] = ImpactAppRef{AppID: br.AppID, AppName: br.AppName, Environment: br.Environment, Team: br.Team}
+	if v.IsKEV || sev == "CRITICAL" {
+		for _, apID := range appAttackPaths[br.AppID] {
+			b.attackPaths[apID] = true
+		}
+	}
+}
+
+func rankImpactPkgBuckets(buckets map[string]*impactPkgBucket) []scoredImpactBucket {
+	ranked := make([]scoredImpactBucket, 0, len(buckets))
 	for _, b := range buckets {
-		vers := make([]string, 0, len(b.versions))
-		for v := range b.versions {
-			vers = append(vers, v)
-		}
-		sort.Strings(vers)
-
-		cveIDs := make([]string, 0, len(b.cves))
-		for cid := range b.cves {
-			cveIDs = append(cveIDs, cid)
-		}
-		sort.Strings(cveIDs)
-
 		apps := make([]ImpactAppRef, 0, len(b.apps))
 		for _, ar := range b.apps {
 			apps = append(apps, ar)
@@ -224,22 +236,15 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 			}
 			return apps[i].AppID < apps[j].AppID
 		})
-
 		recVer := pickRecommendedFixVersion(b.fixedVersions)
-		score := len(b.kevs)*100 +
-			len(b.attackPaths)*40 +
-			len(b.crits)*30 +
-			len(b.loadedCVEs)*25 +
-			len(b.highs)*10 +
-			len(b.cves)*3 +
-			len(b.apps)*5
+		score := len(b.kevs)*100 + len(b.attackPaths)*40 + len(b.crits)*30 +
+			len(b.loadedCVEs)*25 + len(b.highs)*10 + len(b.cves)*3 + len(b.apps)*5
 
-		ranked = append(ranked, scoredBucket{
+		ranked = append(ranked, scoredImpactBucket{
 			bucket: b,
 			item: RemediationImpactItem{
-				PackageName:               b.name,
-				Ecosystem:                 b.ecosystem,
-				CurrentVersions:           vers,
+				PackageName: b.name, Ecosystem: b.ecosystem,
+				CurrentVersions:           sortedMapKeys(b.versions),
 				RecommendedVersion:        recVer,
 				CVEsEliminated:            len(b.cves),
 				KEVEliminated:             len(b.kevs),
@@ -249,34 +254,36 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 				AttackPathsBroken:         len(b.attackPaths),
 				AffectedAppsCount:         len(apps),
 				AffectedApps:              apps,
-				CVEIDs:                    cveIDs,
+				CVEIDs:                    sortedMapKeys(b.cves),
 				UpgradeCommand:            formatUpgradeCommand(b.ecosystem, b.name, recVer),
 				ImpactScore:               score,
 			},
 		})
 	}
-
 	sort.Slice(ranked, func(i, j int) bool {
-		if ranked[i].item.ImpactScore != ranked[j].item.ImpactScore {
-			return ranked[i].item.ImpactScore > ranked[j].item.ImpactScore
-		}
-		if ranked[i].item.KEVEliminated != ranked[j].item.KEVEliminated {
-			return ranked[i].item.KEVEliminated > ranked[j].item.KEVEliminated
-		}
-		if ranked[i].item.CVEsEliminated != ranked[j].item.CVEsEliminated {
-			return ranked[i].item.CVEsEliminated > ranked[j].item.CVEsEliminated
-		}
-		if ranked[i].item.PackageName != ranked[j].item.PackageName {
-			return ranked[i].item.PackageName < ranked[j].item.PackageName
-		}
-		return ranked[i].item.Ecosystem < ranked[j].item.Ecosystem
+		return compareImpactItems(ranked[i].item, ranked[j].item)
 	})
+	return ranked
+}
 
-	// Compute cumulative non-double-counted impact for the Top 3 packages
-	topN := 3
-	if len(ranked) < topN {
-		topN = len(ranked)
+func compareImpactItems(a, b RemediationImpactItem) bool {
+	if a.ImpactScore != b.ImpactScore {
+		return a.ImpactScore > b.ImpactScore
 	}
+	if a.KEVEliminated != b.KEVEliminated {
+		return a.KEVEliminated > b.KEVEliminated
+	}
+	if a.CVEsEliminated != b.CVEsEliminated {
+		return a.CVEsEliminated > b.CVEsEliminated
+	}
+	if a.PackageName != b.PackageName {
+		return a.PackageName < b.PackageName
+	}
+	return a.Ecosystem < b.Ecosystem
+}
+
+func buildRemediationImpactSummary(ranked []scoredImpactBucket, openCVESet, openKEVSet map[string]bool, totalAttackPaths int) RemediationImpactSummary {
+	topN := minInt(3, len(ranked))
 	unionCVEs := map[string]bool{}
 	unionKEVs := map[string]bool{}
 	unionPaths := map[string]bool{}
@@ -292,16 +299,8 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 		}
 	}
 
-	outItems := make([]RemediationImpactItem, 0, minInt(limit, len(ranked)))
-	for i := 0; i < len(ranked) && i < limit; i++ {
-		it := ranked[i].item
-		it.Rank = i + 1
-		outItems = append(outItems, it)
-	}
-
 	cvePct := pctInt(len(unionCVEs), len(openCVESet))
 	kevPct := pctInt(len(unionKEVs), len(openKEVSet))
-
 	headline := "No open vulnerable packages require immediate upgrades."
 	if topN > 0 {
 		parts := []string{}
@@ -317,23 +316,12 @@ func (s *Store) SimulateRemediationImpact(ctx context.Context, acc AccessContext
 		headline = fmt.Sprintf("Fixing the top %d package%s eliminates %s.", topN, pluralS(topN), strings.Join(parts, ", "))
 	}
 
-	return &RemediationImpactResponse{
-		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
-		Limit:       limit,
-		Summary: RemediationImpactSummary{
-			TopN:                  topN,
-			TotalOpenCVEs:         len(openCVESet),
-			TotalKEVs:             len(openKEVSet),
-			TotalAttackPaths:      totalAttackPaths,
-			TopNCVEsEliminated:    len(unionCVEs),
-			TopNCVEPct:            cvePct,
-			TopNKEVsEliminated:    len(unionKEVs),
-			TopNKEVPct:            kevPct,
-			TopNAttackPathsBroken: len(unionPaths),
-			Headline:              headline,
-		},
-		TopFixes: outItems,
-	}, nil
+	return RemediationImpactSummary{
+		TopN: topN, TotalOpenCVEs: len(openCVESet), TotalKEVs: len(openKEVSet), TotalAttackPaths: totalAttackPaths,
+		TopNCVEsEliminated: len(unionCVEs), TopNCVEPct: cvePct,
+		TopNKEVsEliminated: len(unionKEVs), TopNKEVPct: kevPct,
+		TopNAttackPathsBroken: len(unionPaths), Headline: headline,
+	}
 }
 
 func pickRecommendedFixVersion(candidates []string) string {

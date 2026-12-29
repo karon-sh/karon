@@ -123,92 +123,13 @@ func (n *AlertNotifier) NotifyNewCriticalOrKEV(ctx context.Context, vulns []Vuln
 	}
 
 	now := n.now()
-	n.mu.Lock()
-	var fresh []WebhookFinding
-	var freshIDs []string
-	batchSeen := map[string]bool{}
-	kevCount := 0
-	for _, v := range vulns {
-		if v.IsSuppressed || (!v.IsKEV && strings.ToUpper(v.Severity) != "CRITICAL") {
-			continue
-		}
-		key := "cve:" + v.ID
-		if batchSeen[key] || n.isCooledDownLocked(key, now) {
-			continue
-		}
-
-		appSet := map[string]bool{}
-		teamSet := map[string]bool{}
-		var apps, teams, fixCandidates []string
-		hasActiveTarget := len(v.BlastRadius) == 0
-		for _, br := range v.BlastRadius {
-			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
-				continue
-			}
-			hasActiveTarget = true
-			if appName := strings.TrimSpace(br.AppName); appName != "" {
-				lbl := appName
-				if env := strings.TrimSpace(br.Environment); env != "" {
-					lbl += " (" + env + ")"
-				}
-				if !appSet[lbl] {
-					appSet[lbl] = true
-					apps = append(apps, lbl)
-				}
-			}
-			if team := strings.TrimSpace(br.Team); team != "" && !teamSet[team] {
-				teamSet[team] = true
-				teams = append(teams, team)
-			}
-			if fv := strings.TrimSpace(br.FixedVersion); fv != "" {
-				fixCandidates = append(fixCandidates, fv)
-			}
-		}
-		if !hasActiveTarget {
-			continue
-		}
-		batchSeen[key] = true
-		freshIDs = append(freshIDs, key)
-		if v.IsKEV {
-			kevCount++
-		}
-		fresh = append(fresh, WebhookFinding{
-			CVEID:        v.ID,
-			Severity:     v.Severity,
-			CVSSScore:    v.CVSSScore,
-			IsKEV:        v.IsKEV,
-			Summary:      v.Summary,
-			AffectedApps: apps,
-			Teams:        teams,
-			FixedVersion: pickRecommendedFixVersion(fixCandidates),
-		})
-	}
-	n.mu.Unlock()
-
+	fresh, freshIDs, kevCount := n.collectFreshCriticalOrKEVFindings(vulns, now)
 	if len(fresh) == 0 {
 		return 0, nil
 	}
 
-	var lines []string
-	lines = append(lines, fmt.Sprintf("🚨 *Karon Security Alert*: %d new CRITICAL/KEV vulnerabilities detected (%d actively exploited CISA KEV)", len(fresh), kevCount))
-	for i, f := range fresh {
-		if i >= 10 {
-			lines = append(lines, fmt.Sprintf("...and %d more", len(fresh)-10))
-			break
-		}
-		tag := f.Severity
-		if f.IsKEV {
-			tag = "KEV/" + tag
-		}
-		fixNote := ""
-		if f.FixedVersion != "" {
-			fixNote = " → fix: " + f.FixedVersion
-		}
-		lines = append(lines, fmt.Sprintf("• *%s* [%s] affecting %s%s", f.CVEID, tag, strings.Join(f.AffectedApps, ", "), fixNote))
-	}
-
 	payload := WebhookPayload{
-		Text:      strings.Join(lines, "\n"),
+		Text:      formatCriticalKEVWebhookText(fresh, kevCount),
 		Event:     "karon.vulnerabilities.detected",
 		Timestamp: now.Format(time.RFC3339),
 		KEVCount:  kevCount,
@@ -224,6 +145,100 @@ func (n *AlertNotifier) NotifyNewCriticalOrKEV(ctx context.Context, vulns []Vuln
 	}
 	n.mu.Unlock()
 	return len(fresh), nil
+}
+
+func (n *AlertNotifier) collectFreshCriticalOrKEVFindings(vulns []VulnerabilitySummary, now time.Time) ([]WebhookFinding, []string, int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	var fresh []WebhookFinding
+	var freshIDs []string
+	batchSeen := map[string]bool{}
+	kevCount := 0
+	for _, v := range vulns {
+		if v.IsSuppressed || (!v.IsKEV && strings.ToUpper(v.Severity) != "CRITICAL") {
+			continue
+		}
+		key := "cve:" + v.ID
+		if batchSeen[key] || n.isCooledDownLocked(key, now) {
+			continue
+		}
+		finding, ok := buildWebhookFindingFromVuln(v)
+		if !ok {
+			continue
+		}
+		batchSeen[key] = true
+		freshIDs = append(freshIDs, key)
+		if v.IsKEV {
+			kevCount++
+		}
+		fresh = append(fresh, finding)
+	}
+	return fresh, freshIDs, kevCount
+}
+
+func buildWebhookFindingFromVuln(v VulnerabilitySummary) (WebhookFinding, bool) {
+	appSet := map[string]bool{}
+	teamSet := map[string]bool{}
+	var apps, teams, fixCandidates []string
+	hasActiveTarget := len(v.BlastRadius) == 0
+	for _, br := range v.BlastRadius {
+		if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+			continue
+		}
+		hasActiveTarget = true
+		if lbl := formatWebhookTargetApp(br.AppName, br.Environment); lbl != "" && !appSet[lbl] {
+			appSet[lbl] = true
+			apps = append(apps, lbl)
+		}
+		if team := strings.TrimSpace(br.Team); team != "" && !teamSet[team] {
+			teamSet[team] = true
+			teams = append(teams, team)
+		}
+		if fv := strings.TrimSpace(br.FixedVersion); fv != "" {
+			fixCandidates = append(fixCandidates, fv)
+		}
+	}
+	if !hasActiveTarget {
+		return WebhookFinding{}, false
+	}
+	return WebhookFinding{
+		CVEID: v.ID, Severity: v.Severity, CVSSScore: v.CVSSScore, IsKEV: v.IsKEV,
+		Summary: v.Summary, AffectedApps: apps, Teams: teams, FixedVersion: pickRecommendedFixVersion(fixCandidates),
+	}, true
+}
+
+func formatWebhookTargetApp(appName, env string) string {
+	name := strings.TrimSpace(appName)
+	if name == "" {
+		return ""
+	}
+	if e := strings.TrimSpace(env); e != "" {
+		return name + " (" + e + ")"
+	}
+	return name
+}
+
+func formatCriticalKEVWebhookText(fresh []WebhookFinding, kevCount int) string {
+	lines := []string{
+		fmt.Sprintf("🚨 *Karon Security Alert*: %d new CRITICAL/KEV vulnerabilities detected (%d actively exploited CISA KEV)", len(fresh), kevCount),
+	}
+	for i, f := range fresh {
+		if i >= 10 {
+			lines = append(lines, fmt.Sprintf("...and %d more", len(fresh)-10))
+			break
+		}
+		tag := f.Severity
+		if f.IsKEV {
+			tag = "KEV/" + tag
+		}
+		fixNote := ""
+		if f.FixedVersion != "" {
+			fixNote = " → fix: " + f.FixedVersion
+		}
+		lines = append(lines, fmt.Sprintf("• *%s* [%s] affecting %s%s", f.CVEID, tag, strings.Join(f.AffectedApps, ", "), fixNote))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // EvaluateSnapshotAlerts inspects an incoming live snapshot and optional peer mTLS certificate

@@ -133,6 +133,8 @@ type discoveredCampaignTarget struct {
 	TargetVersion  string
 }
 
+type campaignTargetRecorder func(appID, curVer, tgtVer string)
+
 // discoverLiveCampaignTargets finds all RBAC-scoped live applications currently affected by (targetType, targetQuery).
 func (s *Store) discoverLiveCampaignTargets(ctx context.Context, targetType, targetQuery, fixedVersion string, acc AccessContext) (map[string]discoveredCampaignTarget, error) {
 	tt := strings.ToLower(strings.TrimSpace(targetType))
@@ -150,14 +152,10 @@ func (s *Store) discoverLiveCampaignTargets(ctx context.Context, targetType, tar
 		}
 	}
 
-	// Preload primary Git repo per app from live processes
 	gitRepoByApp := map[string]string{}
 	procs, _ := s.queryProcesses(ctx, "")
 	for _, p := range procs {
-		if _, ok := appByID[p.AppID]; !ok {
-			continue
-		}
-		if p.GitRepo != "" && gitRepoByApp[p.AppID] == "" {
+		if _, ok := appByID[p.AppID]; ok && p.GitRepo != "" && gitRepoByApp[p.AppID] == "" {
 			gitRepoByApp[p.AppID] = p.GitRepo
 		}
 	}
@@ -172,152 +170,173 @@ func (s *Store) discoverLiveCampaignTargets(ctx context.Context, targetType, tar
 			return
 		}
 		out[appID] = discoveredCampaignTarget{
-			AppID:          a.ID,
-			AppName:        a.Name,
-			Environment:    a.Environment,
-			Team:           a.Team,
-			Owner:          a.Owner,
-			GitRepo:        gitRepoByApp[a.ID],
-			CurrentVersion: curVer,
-			TargetVersion:  firstNonEmpty(fixedVersion, tgtVer),
+			AppID: a.ID, AppName: a.Name, Environment: a.Environment, Team: a.Team, Owner: a.Owner,
+			GitRepo: gitRepoByApp[a.ID], CurrentVersion: curVer, TargetVersion: firstNonEmpty(fixedVersion, tgtVer),
 		}
 	}
 
 	switch tt {
 	case "cve":
-		vulns, verr := s.ListVulnerabilities(ctx, "", q, "")
-		if verr != nil {
-			return nil, verr
-		}
-		vulns = FilterVulnerabilitiesForAccess(vulns, acc)
-		for _, v := range vulns {
-			if v.IsSuppressed {
-				continue
-			}
-			matched := strings.EqualFold(v.ID, q) || strings.Contains(strings.ToLower(v.ID), qLower)
-			if !matched {
-				for _, al := range v.Aliases {
-					if strings.EqualFold(al, q) || strings.Contains(strings.ToLower(al), qLower) {
-						matched = true
-						break
-					}
-				}
-			}
-			if !matched {
-				continue
-			}
-			for _, br := range v.BlastRadius {
-				if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
-					continue
-				}
-				cur := br.PackageName
-				if br.InstalledVersion != "" {
-					cur = br.PackageName + "@" + br.InstalledVersion
-				}
-				record(br.AppID, cur, br.FixedVersion)
-			}
-		}
-
+		err = s.discoverCVECampaignTargets(ctx, q, qLower, acc, record)
 	case "package":
-		comps, cerr := s.ListComponentsForAccess(ctx, q, "", "", 5000, 0, acc)
-		if cerr != nil {
-			return nil, cerr
-		}
-		for _, c := range comps {
-			if !strings.Contains(strings.ToLower(c.Name), qLower) && !strings.Contains(strings.ToLower(c.PURL), qLower) {
-				continue
-			}
-			if fixedVersion != "" && c.Version != "" && compareNumericVersions(c.Version, fixedVersion) >= 0 {
-				continue
-			}
-			record(c.AppID, c.Name+"@"+c.Version, fixedVersion)
-		}
-
+		err = s.discoverPackageCampaignTargets(ctx, q, qLower, fixedVersion, acc, record)
 	case "eol_runtime":
-		for _, p := range procs {
-			if _, ok := appByID[p.AppID]; !ok {
-				continue
-			}
-			if p.EOLStatus != "eol" {
-				continue
-			}
-			rtFull := strings.ToLower(strings.TrimSpace(p.Runtime + " " + p.RuntimeVersion))
-			if qLower != "" && qLower != "all" && qLower != "eol" &&
-				!strings.EqualFold(p.Runtime, q) && !strings.Contains(rtFull, qLower) {
-				continue
-			}
-			record(p.AppID, strings.TrimSpace(p.Runtime+" "+p.RuntimeVersion), firstNonEmpty(fixedVersion, p.LatestCycle))
-		}
-
+		discoverEOLCampaignTargets(procs, appByID, q, qLower, fixedVersion, record)
 	case "tls_crypto":
-		cbom, cerr := s.GetCBOMReport(ctx, acc)
-		if cerr != nil {
-			return nil, cerr
-		}
-		for _, c := range cbom.Certificates {
-			qs := strings.ToLower(c.QuantumStatus)
-			match := false
-			switch qLower {
-			case "", "all", "weak", "weak_classic":
-				match = qs == "weak_classic" || c.WeakAlgo || isServerWeakTLSVersion(c.TLSVersion) || c.IsExpired
-			case "quantum_vulnerable", "pqc":
-				match = qs == "quantum_vulnerable" || qs == "weak_classic"
-			case "expired":
-				match = c.IsExpired || c.Status == "expired"
-			default:
-				hay := strings.ToLower(c.SubjectCN + " " + c.PublicKeyAlgo + " " + c.SignatureAlgo + " " + c.TLSVersion + " " + c.QuantumStatus)
-				match = strings.Contains(hay, qLower)
-			}
-			if match {
-				cur := strings.TrimSpace(fmt.Sprintf("%s-%d %s", firstNonEmpty(c.PublicKeyAlgo, c.SignatureAlgo), c.KeySizeBits, c.TLSVersion))
-				record(c.AppID, cur, firstNonEmpty(fixedVersion, "ECDSA-256 / TLS 1.3"))
-			}
-		}
-		for _, lib := range cbom.CryptoLibraries {
-			if qLower == "weak" || qLower == "weak_classic" || qLower == "" || qLower == "all" {
-				if lib.QuantumStatus == "weak_classic" {
-					record(lib.AppID, lib.Name+"@"+lib.Version, firstNonEmpty(fixedVersion, "OpenSSL 3.5+"))
-				}
-			} else if strings.Contains(strings.ToLower(lib.Name+" "+lib.Family), qLower) && lib.QuantumStatus != "quantum_safe" {
-				record(lib.AppID, lib.Name+"@"+lib.Version, firstNonEmpty(fixedVersion, "PQC-capable release"))
-			}
-		}
-
+		err = s.discoverTLSCryptoCampaignTargets(ctx, qLower, fixedVersion, acc, record)
 	case "ai_posture":
-		ai, aerr := s.GetAIRadar(ctx, acc)
-		if aerr == nil && ai != nil {
-			for _, m := range ai.MCPServers {
-				if m.HardeningStatus == "HARDENED" {
-					continue
-				}
-				if qLower == "" || qLower == "all" || strings.Contains(qLower, "mcp") {
-					record(m.AppID, fmt.Sprintf("MCP (%s, %s)", m.Exposure, m.HardeningStatus), firstNonEmpty(fixedVersion, "stdio / loopback + auth"))
-				}
-			}
-			for _, f := range ai.AIDataFlowPaths {
-				if qLower == "" || qLower == "all" || strings.Contains(qLower, "data") || strings.Contains(qLower, "llm") || strings.Contains(qLower, "ai") {
-					record(f.AppID, f.PathSummary, firstNonEmpty(fixedVersion, "Approved internal AI gateway"))
-				}
-			}
-			for _, lm := range ai.LocalModels {
-				if lm.UnsafeFormat && (qLower == "" || qLower == "all" || strings.Contains(qLower, "pickle") || strings.Contains(qLower, "model")) {
-					record(lm.AppID, lm.ModelName+" (pickle)", firstNonEmpty(fixedVersion, "safetensors / GGUF"))
-				}
-			}
+		s.discoverAIPostureCampaignTargets(ctx, appByID, q, qLower, fixedVersion, acc, record)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) discoverCVECampaignTargets(ctx context.Context, q, qLower string, acc AccessContext, record campaignTargetRecorder) error {
+	vulns, verr := s.ListVulnerabilities(ctx, "", q, "")
+	if verr != nil {
+		return verr
+	}
+	for _, v := range FilterVulnerabilitiesForAccess(vulns, acc) {
+		if v.IsSuppressed || !vulnMatchesCampaignQuery(v, q, qLower) {
+			continue
 		}
-		if posture, perr := s.GetPostureSummary(ctx, "", ""); perr == nil && posture != nil {
-			for _, f := range posture.Findings {
-				if _, ok := appByID[f.AppID]; !ok {
-					continue
-				}
-				if qLower != "" && (strings.EqualFold(f.CheckID, q) || strings.Contains(strings.ToLower(f.CheckID+" "+f.Title), qLower)) {
-					record(f.AppID, f.CheckID, firstNonEmpty(fixedVersion, "hardened"))
-				}
+		for _, br := range v.BlastRadius {
+			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+				continue
+			}
+			cur := br.PackageName
+			if br.InstalledVersion != "" {
+				cur = br.PackageName + "@" + br.InstalledVersion
+			}
+			record(br.AppID, cur, br.FixedVersion)
+		}
+	}
+	return nil
+}
+
+func vulnMatchesCampaignQuery(v VulnerabilitySummary, q, qLower string) bool {
+	if strings.EqualFold(v.ID, q) || strings.Contains(strings.ToLower(v.ID), qLower) {
+		return true
+	}
+	for _, al := range v.Aliases {
+		if strings.EqualFold(al, q) || strings.Contains(strings.ToLower(al), qLower) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) discoverPackageCampaignTargets(ctx context.Context, q, qLower, fixedVersion string, acc AccessContext, record campaignTargetRecorder) error {
+	comps, cerr := s.ListComponentsForAccess(ctx, q, "", "", 5000, 0, acc)
+	if cerr != nil {
+		return cerr
+	}
+	for _, c := range comps {
+		if !strings.Contains(strings.ToLower(c.Name), qLower) && !strings.Contains(strings.ToLower(c.PURL), qLower) {
+			continue
+		}
+		if fixedVersion != "" && c.Version != "" && compareNumericVersions(c.Version, fixedVersion) >= 0 {
+			continue
+		}
+		record(c.AppID, c.Name+"@"+c.Version, fixedVersion)
+	}
+	return nil
+}
+
+func discoverEOLCampaignTargets(procs []ProcessView, appByID map[string]AppSummary, q, qLower, fixedVersion string, record campaignTargetRecorder) {
+	for _, p := range procs {
+		if _, ok := appByID[p.AppID]; !ok || p.EOLStatus != "eol" {
+			continue
+		}
+		rtFull := strings.ToLower(strings.TrimSpace(p.Runtime + " " + p.RuntimeVersion))
+		if qLower != "" && qLower != "all" && qLower != "eol" &&
+			!strings.EqualFold(p.Runtime, q) && !strings.Contains(rtFull, qLower) {
+			continue
+		}
+		record(p.AppID, strings.TrimSpace(p.Runtime+" "+p.RuntimeVersion), firstNonEmpty(fixedVersion, p.LatestCycle))
+	}
+}
+
+func (s *Store) discoverTLSCryptoCampaignTargets(ctx context.Context, qLower, fixedVersion string, acc AccessContext, record campaignTargetRecorder) error {
+	cbom, cerr := s.GetCBOMReport(ctx, acc)
+	if cerr != nil {
+		return cerr
+	}
+	for _, c := range cbom.Certificates {
+		if !certMatchesCampaignQuery(c, qLower) {
+			continue
+		}
+		cur := strings.TrimSpace(fmt.Sprintf("%s-%d %s", firstNonEmpty(c.PublicKeyAlgo, c.SignatureAlgo), c.KeySizeBits, c.TLSVersion))
+		record(c.AppID, cur, firstNonEmpty(fixedVersion, "ECDSA-256 / TLS 1.3"))
+	}
+	for _, lib := range cbom.CryptoLibraries {
+		if qLower == "weak" || qLower == "weak_classic" || qLower == "" || qLower == "all" {
+			if lib.QuantumStatus == "weak_classic" {
+				record(lib.AppID, lib.Name+"@"+lib.Version, firstNonEmpty(fixedVersion, "OpenSSL 3.5+"))
+			}
+		} else if strings.Contains(strings.ToLower(lib.Name+" "+lib.Family), qLower) && lib.QuantumStatus != "quantum_safe" {
+			record(lib.AppID, lib.Name+"@"+lib.Version, firstNonEmpty(fixedVersion, "PQC-capable release"))
+		}
+	}
+	return nil
+}
+
+func certMatchesCampaignQuery(c TLSCertView, qLower string) bool {
+	qs := strings.ToLower(c.QuantumStatus)
+	switch qLower {
+	case "", "all", "weak", "weak_classic":
+		return qs == "weak_classic" || c.WeakAlgo || isServerWeakTLSVersion(c.TLSVersion) || c.IsExpired
+	case "quantum_vulnerable", "pqc":
+		return qs == "quantum_vulnerable" || qs == "weak_classic"
+	case "expired":
+		return c.IsExpired || c.Status == "expired"
+	default:
+		hay := strings.ToLower(c.SubjectCN + " " + c.PublicKeyAlgo + " " + c.SignatureAlgo + " " + c.TLSVersion + " " + c.QuantumStatus)
+		return strings.Contains(hay, qLower)
+	}
+}
+
+func (s *Store) discoverAIPostureCampaignTargets(ctx context.Context, appByID map[string]AppSummary, q, qLower, fixedVersion string, acc AccessContext, record campaignTargetRecorder) {
+	if ai, aerr := s.GetAIRadar(ctx, acc); aerr == nil && ai != nil {
+		recordAIRadarCampaignTargets(ai, qLower, fixedVersion, record)
+	}
+	posture, perr := s.GetPostureSummary(ctx, "", "")
+	if perr != nil || posture == nil || qLower == "" {
+		return
+	}
+	for _, f := range posture.Findings {
+		if _, ok := appByID[f.AppID]; !ok {
+			continue
+		}
+		if strings.EqualFold(f.CheckID, q) || strings.Contains(strings.ToLower(f.CheckID+" "+f.Title), qLower) {
+			record(f.AppID, f.CheckID, firstNonEmpty(fixedVersion, "hardened"))
+		}
+	}
+}
+
+func recordAIRadarCampaignTargets(ai *AIRadarReport, qLower, fixedVersion string, record campaignTargetRecorder) {
+	isAll := qLower == "" || qLower == "all"
+	if isAll || strings.Contains(qLower, "mcp") {
+		for _, m := range ai.MCPServers {
+			if m.HardeningStatus != "HARDENED" {
+				record(m.AppID, fmt.Sprintf("MCP (%s, %s)", m.Exposure, m.HardeningStatus), firstNonEmpty(fixedVersion, "stdio / loopback + auth"))
 			}
 		}
 	}
-
-	return out, nil
+	if isAll || strings.Contains(qLower, "data") || strings.Contains(qLower, "llm") || strings.Contains(qLower, "ai") {
+		for _, f := range ai.AIDataFlowPaths {
+			record(f.AppID, f.PathSummary, firstNonEmpty(fixedVersion, "Approved internal AI gateway"))
+		}
+	}
+	if isAll || strings.Contains(qLower, "pickle") || strings.Contains(qLower, "model") {
+		for _, lm := range ai.LocalModels {
+			if lm.UnsafeFormat {
+				record(lm.AppID, lm.ModelName+" (pickle)", firstNonEmpty(fixedVersion, "safetensors / GGUF"))
+			}
+		}
+	}
 }
 
 // CreateCampaign creates a new closed-loop remediation campaign and auto-populates targets from live inventory.
@@ -515,114 +534,137 @@ func (s *Store) GetCampaign(ctx context.Context, id string, acc AccessContext) (
 	return &c, nil
 }
 
+type campaignMetaPatch struct {
+	title, desc, status, dueDate, fixedVer string
+}
+
+type campaignTargetPatch struct {
+	state, prURL, ticket, prMergedAt, verifiedAt, notes string
+	prNum                                               int
+}
+
+func resolveCampaignMetaPatch(existing *RemediationCampaign, req UpdateCampaignRequest) (campaignMetaPatch, error) {
+	p := campaignMetaPatch{
+		title: existing.Title, desc: existing.Description, status: existing.Status,
+		dueDate: existing.DueDate, fixedVer: existing.FixedVersion,
+	}
+	if req.Title != nil && strings.TrimSpace(*req.Title) != "" {
+		p.title = strings.TrimSpace(*req.Title)
+	}
+	if req.Description != nil {
+		p.desc = strings.TrimSpace(*req.Description)
+	}
+	if req.Status != nil {
+		st := strings.ToLower(strings.TrimSpace(*req.Status))
+		if !validCampaignStatuses[st] {
+			return p, fmt.Errorf("invalid campaign status %q", *req.Status)
+		}
+		p.status = st
+	}
+	if req.DueDate != nil {
+		p.dueDate = strings.TrimSpace(*req.DueDate)
+	}
+	if req.FixedVersion != nil {
+		p.fixedVer = strings.TrimSpace(*req.FixedVersion)
+	}
+	return p, nil
+}
+
+func findEditableCampaignTarget(existing *RemediationCampaign, req UpdateCampaignRequest, acc AccessContext) (*CampaignTarget, error) {
+	if req.TargetID <= 0 && strings.TrimSpace(req.AppID) == "" {
+		return nil, nil
+	}
+	var matched *CampaignTarget
+	wantApp := strings.TrimSpace(req.AppID)
+	for i := range existing.Targets {
+		t := &existing.Targets[i]
+		if (req.TargetID > 0 && t.ID == req.TargetID) || (wantApp != "" && strings.EqualFold(t.AppID, wantApp)) {
+			if acc.IsTeamScoped() && !acc.CanAccessTeam(t.Team) {
+				return nil, fmt.Errorf("forbidden: target belongs to another team")
+			}
+			matched = t
+			break
+		}
+	}
+	if matched == nil {
+		return nil, fmt.Errorf("campaign target not found")
+	}
+	if req.State != nil {
+		st := strings.ToLower(strings.TrimSpace(*req.State))
+		if !validCampaignStates[st] {
+			return nil, fmt.Errorf("invalid target state %q", *req.State)
+		}
+	}
+	return matched, nil
+}
+
+func resolveCampaignTargetPatch(target *CampaignTarget, req UpdateCampaignRequest, nowStr string) campaignTargetPatch {
+	p := campaignTargetPatch{
+		state: target.State, prURL: target.PRURL, prNum: target.PRNumber,
+		ticket: target.TicketKey, prMergedAt: target.PRMergedAt, verifiedAt: target.VerifiedAt, notes: target.Notes,
+	}
+	if req.State != nil {
+		p.state = strings.ToLower(strings.TrimSpace(*req.State))
+		if p.state == "pr_merged" && p.prMergedAt == "" {
+			p.prMergedAt = nowStr
+		}
+		if p.state == "verified_eliminated" && p.verifiedAt == "" {
+			p.verifiedAt = nowStr
+		}
+		if p.state != "verified_eliminated" {
+			p.verifiedAt = ""
+		}
+	}
+	if req.PRURL != nil {
+		p.prURL = strings.TrimSpace(*req.PRURL)
+	}
+	if req.PRNumber != nil {
+		p.prNum = *req.PRNumber
+	}
+	if req.TicketKey != nil {
+		p.ticket = strings.TrimSpace(*req.TicketKey)
+	}
+	if req.Notes != nil {
+		p.notes = strings.TrimSpace(*req.Notes)
+	}
+	return p
+}
+
 // UpdateCampaignOrTarget updates campaign metadata and/or one target's remediation state, PR URL, ticket, or notes.
 func (s *Store) UpdateCampaignOrTarget(ctx context.Context, id string, req UpdateCampaignRequest, acc AccessContext) (*RemediationCampaign, error) {
 	existing, err := s.GetCampaign(ctx, id, acc)
 	if err != nil {
 		return nil, err
 	}
+	meta, err := resolveCampaignMetaPatch(existing, req)
+	if err != nil {
+		return nil, err
+	}
+	matchedTarget, err := findEditableCampaignTarget(existing, req, acc)
+	if err != nil {
+		return nil, err
+	}
+
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	tenantID := TenantFromContext(ctx)
-
-	title := existing.Title
-	if req.Title != nil && strings.TrimSpace(*req.Title) != "" {
-		title = strings.TrimSpace(*req.Title)
-	}
-	desc := existing.Description
-	if req.Description != nil {
-		desc = strings.TrimSpace(*req.Description)
-	}
-	status := existing.Status
-	if req.Status != nil {
-		st := strings.ToLower(strings.TrimSpace(*req.Status))
-		if !validCampaignStatuses[st] {
-			return nil, fmt.Errorf("invalid campaign status %q", *req.Status)
-		}
-		status = st
-	}
-	dueDate := existing.DueDate
-	if req.DueDate != nil {
-		dueDate = strings.TrimSpace(*req.DueDate)
-	}
-	fixedVer := existing.FixedVersion
-	if req.FixedVersion != nil {
-		fixedVer = strings.TrimSpace(*req.FixedVersion)
-	}
-
-	// Validate optional target update before opening tx
-	var matchedTarget *CampaignTarget
-	if req.TargetID > 0 || strings.TrimSpace(req.AppID) != "" {
-		for i := range existing.Targets {
-			t := &existing.Targets[i]
-			if (req.TargetID > 0 && t.ID == req.TargetID) || (req.AppID != "" && strings.EqualFold(t.AppID, strings.TrimSpace(req.AppID))) {
-				if acc.IsTeamScoped() && !acc.CanAccessTeam(t.Team) {
-					return nil, fmt.Errorf("forbidden: target belongs to another team")
-				}
-				matchedTarget = t
-				break
-			}
-		}
-		if matchedTarget == nil {
-			return nil, fmt.Errorf("campaign target not found")
-		}
-		if req.State != nil {
-			st := strings.ToLower(strings.TrimSpace(*req.State))
-			if !validCampaignStates[st] {
-				return nil, fmt.Errorf("invalid target state %q", *req.State)
-			}
-		}
-	}
-
 	err = s.WithTenantTx(ctx, func(tx *sql.Tx) error {
 		if _, err := s.txExec(ctx, tx, `
 			UPDATE remediation_campaigns
 			SET title = ?, description = ?, status = ?, due_date = ?, fixed_version = ?, updated_at = ?
 			WHERE tenant_id = ? AND id = ?
-		`, title, desc, status, dueDate, fixedVer, nowStr, tenantID, id); err != nil {
+		`, meta.title, meta.desc, meta.status, meta.dueDate, meta.fixedVer, nowStr, tenantID, id); err != nil {
 			return err
 		}
-
-		if matchedTarget != nil {
-			newState := matchedTarget.State
-			prMergedAt := matchedTarget.PRMergedAt
-			verifiedAt := matchedTarget.VerifiedAt
-			if req.State != nil {
-				newState = strings.ToLower(strings.TrimSpace(*req.State))
-				if newState == "pr_merged" && prMergedAt == "" {
-					prMergedAt = nowStr
-				}
-				if newState == "verified_eliminated" && verifiedAt == "" {
-					verifiedAt = nowStr
-				}
-				if newState != "verified_eliminated" {
-					verifiedAt = ""
-				}
-			}
-			prURL := matchedTarget.PRURL
-			if req.PRURL != nil {
-				prURL = strings.TrimSpace(*req.PRURL)
-			}
-			prNum := matchedTarget.PRNumber
-			if req.PRNumber != nil {
-				prNum = *req.PRNumber
-			}
-			ticket := matchedTarget.TicketKey
-			if req.TicketKey != nil {
-				ticket = strings.TrimSpace(*req.TicketKey)
-			}
-			notes := matchedTarget.Notes
-			if req.Notes != nil {
-				notes = strings.TrimSpace(*req.Notes)
-			}
-			if _, err := s.txExec(ctx, tx, `
-				UPDATE campaign_targets
-				SET state = ?, pr_url = ?, pr_number = ?, ticket_key = ?, pr_merged_at = ?, verified_at = ?, notes = ?
-				WHERE tenant_id = ? AND id = ?
-			`, newState, prURL, prNum, ticket, prMergedAt, verifiedAt, notes, tenantID, matchedTarget.ID); err != nil {
-				return err
-			}
+		if matchedTarget == nil {
+			return nil
 		}
-		return nil
+		tp := resolveCampaignTargetPatch(matchedTarget, req, nowStr)
+		_, err := s.txExec(ctx, tx, `
+			UPDATE campaign_targets
+			SET state = ?, pr_url = ?, pr_number = ?, ticket_key = ?, pr_merged_at = ?, verified_at = ?, notes = ?
+			WHERE tenant_id = ? AND id = ?
+		`, tp.state, tp.prURL, tp.prNum, tp.ticket, tp.prMergedAt, tp.verifiedAt, tp.notes, tenantID, matchedTarget.ID)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -648,16 +690,67 @@ func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
 	})
 }
 
+type verifiedTargetState struct {
+	state, curVer, prMergedAt, verifiedAt, lastSeen, notes string
+}
+
+func evaluateCampaignTargetVerification(ctx context.Context, t CampaignTarget, liveStillAffected map[string]discoveredCampaignTarget, gitCfg GitConfig, offline bool, nowStr string, res *VerifyCampaignResult) verifiedTargetState {
+	st := verifiedTargetState{
+		state: t.State, curVer: t.CurrentVersion, prMergedAt: t.PRMergedAt,
+		verifiedAt: t.VerifiedAt, lastSeen: t.LastSeenInProdAt, notes: t.Notes,
+	}
+	if !offline && t.PRURL != "" && st.state != "pr_merged" && st.state != "stale_deploy" && st.state != "verified_eliminated" {
+		if merged, _, checked, gerr := CheckGitPRMerged(ctx, gitCfg, t.PRURL); gerr == nil && checked {
+			res.GitPRsChecked++
+			if merged {
+				st.state = "pr_merged"
+				if st.prMergedAt == "" {
+					st.prMergedAt = nowStr
+				}
+			}
+		}
+	}
+
+	liveHit, stillInProd := liveStillAffected[t.AppID]
+	if !stillInProd {
+		if st.state != "verified_eliminated" {
+			st.state = "verified_eliminated"
+			st.verifiedAt = nowStr
+			res.VerifiedNow++
+		}
+		return st
+	}
+
+	st.lastSeen = nowStr
+	if liveHit.CurrentVersion != "" {
+		st.curVer = liveHit.CurrentVersion
+	}
+	switch st.state {
+	case "pr_merged":
+		st.state = "stale_deploy"
+		if st.prMergedAt == "" {
+			st.prMergedAt = nowStr
+		}
+		if st.notes == "" {
+			st.notes = "Merged in Git, NOT deployed in production — old artifact still running live."
+		}
+		res.StaleDeployFlaggedNow++
+	case "verified_eliminated":
+		st.state = "detected"
+		st.verifiedAt = ""
+		res.ReopenedNow++
+	}
+	return st
+}
+
 // VerifyCampaign re-evaluates all targets of campaign id against live production inventory
 // and (optionally) GitHub/GitLab PR merge status, automatically transitioning targets to
 // `verified_eliminated`, `stale_deploy`, or reopening regressions.
 func (s *Store) VerifyCampaign(ctx context.Context, id string, acc AccessContext, gitCfg GitConfig, offline bool) (*VerifyCampaignResult, error) {
-	// Load full tenant campaign state for accurate completion calculation
 	fullCamp, err := s.GetCampaign(ctx, id, AccessContext{})
 	if err != nil {
 		return nil, err
 	}
-	// Ensure caller has access to at least one target (or admin)
 	if acc.IsTeamScoped() {
 		if _, aerr := s.GetCampaign(ctx, id, acc); aerr != nil {
 			return nil, aerr
@@ -673,66 +766,18 @@ func (s *Store) VerifyCampaign(ctx context.Context, id string, acc AccessContext
 	tenantID := TenantFromContext(ctx)
 	res := &VerifyCampaignResult{}
 
-	verifiedTotal := 0
 	err = s.WithTenantTx(ctx, func(tx *sql.Tx) error {
+		verifiedTotal := 0
 		for _, t := range fullCamp.Targets {
-			newState := t.State
-			prMergedAt := t.PRMergedAt
-			verifiedAt := t.VerifiedAt
-			lastSeen := t.LastSeenInProdAt
-			curVer := t.CurrentVersion
-			notes := t.Notes
-
-			// Optionally check linked Git PR merge status when online and credentials configured
-			if !offline && t.PRURL != "" && newState != "pr_merged" && newState != "stale_deploy" && newState != "verified_eliminated" {
-				if merged, _, checked, gerr := CheckGitPRMerged(ctx, gitCfg, t.PRURL); gerr == nil && checked {
-					res.GitPRsChecked++
-					if merged {
-						newState = "pr_merged"
-						if prMergedAt == "" {
-							prMergedAt = nowStr
-						}
-					}
-				}
-			}
-
-			liveHit, stillInProd := liveStillAffected[t.AppID]
-			if !stillInProd {
-				if newState != "verified_eliminated" {
-					newState = "verified_eliminated"
-					verifiedAt = nowStr
-					res.VerifiedNow++
-				}
-			} else {
-				lastSeen = nowStr
-				if liveHit.CurrentVersion != "" {
-					curVer = liveHit.CurrentVersion
-				}
-				switch newState {
-				case "pr_merged":
-					newState = "stale_deploy"
-					if prMergedAt == "" {
-						prMergedAt = nowStr
-					}
-					if notes == "" {
-						notes = "Merged in Git, NOT deployed in production — old artifact still running live."
-					}
-					res.StaleDeployFlaggedNow++
-				case "verified_eliminated":
-					newState = "detected"
-					verifiedAt = ""
-					res.ReopenedNow++
-				}
-			}
-
-			if newState == "verified_eliminated" {
+			st := evaluateCampaignTargetVerification(ctx, t, liveStillAffected, gitCfg, offline, nowStr, res)
+			if st.state == "verified_eliminated" {
 				verifiedTotal++
 			}
 			if _, uerr := s.txExec(ctx, tx, `
 				UPDATE campaign_targets
 				SET state = ?, current_version = ?, pr_merged_at = ?, verified_at = ?, last_seen_in_prod_at = ?, notes = ?
 				WHERE tenant_id = ? AND id = ?
-			`, newState, curVer, prMergedAt, verifiedAt, lastSeen, notes, tenantID, t.ID); uerr != nil {
+			`, st.state, st.curVer, st.prMergedAt, st.verifiedAt, st.lastSeen, st.notes, tenantID, t.ID); uerr != nil {
 				return uerr
 			}
 		}

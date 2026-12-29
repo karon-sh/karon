@@ -62,6 +62,38 @@ var (
 	reApacheDocRoot = regexp.MustCompile(`(?i)^\s*DocumentRoot\s+(?:"([^"]+)"|'([^']+)'|([^\s"']+))`)
 )
 
+type frontendCompCollector struct {
+	dir   string
+	seen  map[string]bool
+	comps []model.CycloneDXComponent
+}
+
+func (f *frontendCompCollector) add(rawPkg, ver, scanner string) {
+	pkg := normalizeFrontendPkgName(rawPkg)
+	ver = strings.TrimSpace(strings.TrimPrefix(ver, "v"))
+	if pkg == "" || ver == "" {
+		return
+	}
+	key := pkg + "@" + ver
+	if f.seen[key] {
+		return
+	}
+	f.seen[key] = true
+	purl := npmPURL(pkg, ver)
+	f.comps = append(f.comps, model.CycloneDXComponent{
+		BOMRef:  purl,
+		Type:    "library",
+		Name:    pkg,
+		Version: ver,
+		PURL:    purl,
+		Properties: []model.CycloneDXProperty{
+			{Name: "karon:ecosystem", Value: "npm"},
+			{Name: "karon:source_dir", Value: f.dir},
+			{Name: "karon:scanner", Value: scanner},
+		},
+	})
+}
+
 // extractFrontendBundleDeps scans a served web/SPA directory for static frontend JS/CSS libraries
 // (versioned filenames, JS/CSS header banners, and HTML CDN <script>/<link> tags) and emits CycloneDX 1.5 npm PURLs.
 func extractFrontendBundleDeps(dir string) []model.CycloneDXComponent {
@@ -69,34 +101,7 @@ func extractFrontendBundleDeps(dir string) []model.CycloneDXComponent {
 		return nil
 	}
 
-	var comps []model.CycloneDXComponent
-	seen := make(map[string]bool)
-	addFrontendComp := func(rawPkg, ver, scanner string) {
-		pkg := normalizeFrontendPkgName(rawPkg)
-		ver = strings.TrimSpace(strings.TrimPrefix(ver, "v"))
-		if pkg == "" || ver == "" {
-			return
-		}
-		key := pkg + "@" + ver
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		purl := npmPURL(pkg, ver)
-		comps = append(comps, model.CycloneDXComponent{
-			BOMRef:  purl,
-			Type:    "library",
-			Name:    pkg,
-			Version: ver,
-			PURL:    purl,
-			Properties: []model.CycloneDXProperty{
-				{Name: "karon:ecosystem", Value: "npm"},
-				{Name: "karon:source_dir", Value: dir},
-				{Name: "karon:scanner", Value: scanner},
-			},
-		})
-	}
-
+	col := &frontendCompCollector{dir: dir, seen: make(map[string]bool)}
 	baseDepth := strings.Count(filepath.Clean(dir), string(os.PathSeparator))
 	filesScanned := 0
 	entriesVisited := 0
@@ -111,15 +116,7 @@ func extractFrontendBundleDeps(dir string) []model.CycloneDXComponent {
 			return filepath.SkipAll
 		}
 		if d.IsDir() {
-			name := d.Name()
-			if p != dir && (name == "node_modules" || name == ".git" || name == "vendor") {
-				return filepath.SkipDir
-			}
-			depth := strings.Count(filepath.Clean(p), string(os.PathSeparator)) - baseDepth
-			if depth > 4 {
-				return filepath.SkipDir
-			}
-			return nil
+			return shouldSkipFrontendDir(dir, p, d.Name(), baseDepth)
 		}
 		// Never open FIFOs, sockets, or device nodes inside served directories
 		if !d.Type().IsRegular() {
@@ -128,47 +125,69 @@ func extractFrontendBundleDeps(dir string) []model.CycloneDXComponent {
 		if filesScanned >= maxFrontendFiles {
 			return filepath.SkipAll
 		}
-
-		ext := strings.ToLower(filepath.Ext(d.Name()))
-		switch ext {
-		case ".js", ".mjs", ".css":
+		if scanFrontendFile(col, p, d.Name()) {
 			filesScanned++
-			if m := reFrontendFile.FindStringSubmatch(d.Name()); len(m) == 3 {
-				addFrontendComp(m[1], m[2], "native-frontend-file")
-			}
-			if head, err := readHeadCapped(p, maxFrontendBannerBytes); err == nil && len(head) > 0 {
-				text := string(head)
-				for _, pat := range frontendBannerPatterns {
-					if m := pat.re.FindStringSubmatch(text); len(m) == 2 {
-						addFrontendComp(pat.pkg, m[1], "native-frontend-banner")
-					}
-				}
-			}
-		case ".html", ".htm":
-			filesScanned++
-			if data, err := readHeadCapped(p, maxFrontendHTMLBytes); err == nil && len(data) > 0 {
-				text := string(data)
-				for _, m := range reCDNJsDelivr.FindAllStringSubmatch(text, -1) {
-					addFrontendComp(m[1], m[2], "native-frontend-cdn")
-				}
-				for _, m := range reCDNUnpkg.FindAllStringSubmatch(text, -1) {
-					addFrontendComp(m[1], m[2], "native-frontend-cdn")
-				}
-				for _, m := range reCDNCdnjs.FindAllStringSubmatch(text, -1) {
-					addFrontendComp(m[1], m[2], "native-frontend-cdn")
-				}
-				for _, m := range reCDNGoogle.FindAllStringSubmatch(text, -1) {
-					addFrontendComp(m[1], m[2], "native-frontend-cdn")
-				}
-				for _, m := range reCDNJQuery.FindAllStringSubmatch(text, -1) {
-					addFrontendComp("jquery", m[1], "native-frontend-cdn")
-				}
-			}
 		}
 		return nil
 	})
 
-	return comps
+	return col.comps
+}
+
+func shouldSkipFrontendDir(rootDir, p, name string, baseDepth int) error {
+	if p != rootDir && (name == "node_modules" || name == ".git" || name == "vendor") {
+		return filepath.SkipDir
+	}
+	depth := strings.Count(filepath.Clean(p), string(os.PathSeparator)) - baseDepth
+	if depth > 4 {
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+func scanFrontendFile(col *frontendCompCollector, p, name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".js", ".mjs", ".css":
+		scanFrontendAssetFile(col, p, name)
+		return true
+	case ".html", ".htm":
+		scanFrontendHTMLFile(col, p)
+		return true
+	default:
+		return false
+	}
+}
+
+func scanFrontendAssetFile(col *frontendCompCollector, p, name string) {
+	if m := reFrontendFile.FindStringSubmatch(name); len(m) == 3 {
+		col.add(m[1], m[2], "native-frontend-file")
+	}
+	head, err := readHeadCapped(p, maxFrontendBannerBytes)
+	if err != nil || len(head) == 0 {
+		return
+	}
+	text := string(head)
+	for _, pat := range frontendBannerPatterns {
+		if m := pat.re.FindStringSubmatch(text); len(m) == 2 {
+			col.add(pat.pkg, m[1], "native-frontend-banner")
+		}
+	}
+}
+
+func scanFrontendHTMLFile(col *frontendCompCollector, p string) {
+	data, err := readHeadCapped(p, maxFrontendHTMLBytes)
+	if err != nil || len(data) == 0 {
+		return
+	}
+	text := string(data)
+	for _, re := range []*regexp.Regexp{reCDNJsDelivr, reCDNUnpkg, reCDNCdnjs, reCDNGoogle} {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			col.add(m[1], m[2], "native-frontend-cdn")
+		}
+	}
+	for _, m := range reCDNJQuery.FindAllStringSubmatch(text, -1) {
+		col.add("jquery", m[1], "native-frontend-cdn")
+	}
 }
 
 func normalizeFrontendPkgName(raw string) string {

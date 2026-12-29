@@ -100,18 +100,7 @@ func (c *EPSSClient) FetchBatch(ctx context.Context, client *http.Client, cveIDs
 	if c == nil {
 		return out, nil
 	}
-	var valid []string
-	seen := map[string]bool{}
-	for _, id := range cveIDs {
-		up := strings.ToUpper(strings.TrimSpace(id))
-		if strings.HasPrefix(up, "CVE-") && !seen[up] {
-			seen[up] = true
-			valid = append(valid, up)
-			if base, ok := c.Baseline(up); ok {
-				out[up] = base
-			}
-		}
-	}
+	valid := c.prepareEPSSQueryIDs(cveIDs, out)
 
 	c.mu.RLock()
 	baseURL := c.baseURL
@@ -122,44 +111,76 @@ func (c *EPSSClient) FetchBatch(ctx context.Context, client *http.Client, cveIDs
 
 	const chunkSize = 80
 	for start := 0; start < len(valid); start += chunkSize {
-		end := start + chunkSize
-		if end > len(valid) {
-			end = len(valid)
-		}
-		reqURL := baseURL + "?cve=" + url.QueryEscape(strings.Join(valid[start:end], ","))
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-		if err != nil {
-			continue
-		}
-		resp, err := client.Do(req)
-		if err != nil {
+		end := minInt(start+chunkSize, len(valid))
+		if err := fetchEPSSChunk(ctx, client, baseURL, valid[start:end], out); err != nil {
 			return out, err
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			continue
-		}
-
-		var parsed struct {
-			Data []struct {
-				CVE        string `json:"cve"`
-				EPSS       string `json:"epss"`
-				Percentile string `json:"percentile"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(body, &parsed) != nil {
-			continue
-		}
-		for _, item := range parsed.Data {
-			sc, err1 := strconv.ParseFloat(strings.TrimSpace(item.EPSS), 64)
-			pct, err2 := strconv.ParseFloat(strings.TrimSpace(item.Percentile), 64)
-			if err1 == nil && err2 == nil &&
-				!math.IsNaN(sc) && !math.IsInf(sc, 0) && sc >= 0 && sc <= 1.0 &&
-				!math.IsNaN(pct) && !math.IsInf(pct, 0) && pct >= 0 && pct <= 1.0 {
-				out[strings.ToUpper(strings.TrimSpace(item.CVE))] = EPSSScore{Score: sc, Percentile: pct}
-			}
 		}
 	}
 	return out, nil
+}
+
+func (c *EPSSClient) prepareEPSSQueryIDs(cveIDs []string, out map[string]EPSSScore) []string {
+	var valid []string
+	seen := map[string]bool{}
+	for _, id := range cveIDs {
+		up := strings.ToUpper(strings.TrimSpace(id))
+		if !strings.HasPrefix(up, "CVE-") || seen[up] {
+			continue
+		}
+		seen[up] = true
+		valid = append(valid, up)
+		if base, ok := c.Baseline(up); ok {
+			out[up] = base
+		}
+	}
+	return valid
+}
+
+func fetchEPSSChunk(ctx context.Context, client *http.Client, baseURL string, chunk []string, out map[string]EPSSScore) error {
+	reqURL := baseURL + "?cve=" + url.QueryEscape(strings.Join(chunk, ","))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var parsed struct {
+		Data []struct {
+			CVE        string `json:"cve"`
+			EPSS       string `json:"epss"`
+			Percentile string `json:"percentile"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return nil
+	}
+	for _, item := range parsed.Data {
+		if score, ok := parseValidEPSSScore(item.EPSS, item.Percentile); ok {
+			out[strings.ToUpper(strings.TrimSpace(item.CVE))] = score
+		}
+	}
+	return nil
+}
+
+func parseValidEPSSScore(rawScore, rawPct string) (EPSSScore, bool) {
+	sc, err1 := strconv.ParseFloat(strings.TrimSpace(rawScore), 64)
+	pct, err2 := strconv.ParseFloat(strings.TrimSpace(rawPct), 64)
+	if err1 != nil || err2 != nil {
+		return EPSSScore{}, false
+	}
+	if !isUnitProbability(sc) || !isUnitProbability(pct) {
+		return EPSSScore{}, false
+	}
+	return EPSSScore{Score: sc, Percentile: pct}, true
+}
+
+func isUnitProbability(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1.0
 }

@@ -74,9 +74,74 @@ func (s *SBOMCollector) detectSyft() {
 	}
 }
 
+type bomBuilder struct {
+	bom  *model.CycloneDXBOM
+	seen map[string]bool
+}
+
+func newBOMBuilder(bom *model.CycloneDXBOM) *bomBuilder {
+	return &bomBuilder{bom: bom, seen: make(map[string]bool)}
+}
+
+func (b *bomBuilder) add(c model.CycloneDXComponent) {
+	if c.Name == "" {
+		return
+	}
+	key := c.Type + "|" + c.PURL + "|" + c.Name + "|" + c.Version + "|" + c.GetProperty("karon:source_dir") + "|" + c.GetProperty("karon:app")
+	if b.seen[key] {
+		return
+	}
+	b.seen[key] = true
+	if c.BOMRef == "" {
+		if c.PURL != "" {
+			c.BOMRef = c.PURL
+		} else {
+			c.BOMRef = fmt.Sprintf("%s:%s@%s", c.Type, c.Name, c.Version)
+		}
+	}
+	b.bom.Components = append(b.bom.Components, c)
+}
+
+func (b *bomBuilder) addForApp(c model.CycloneDXComponent, appName string) {
+	if appName != "" && c.GetProperty("karon:app") == "" {
+		c.Properties = append(c.Properties, model.CycloneDXProperty{Name: "karon:app", Value: appName})
+	}
+	b.add(c)
+}
+
 // Collect builds a CycloneDX 1.6 SBOM (+ ML-BOM / CBOM) scoped to the host OS and all discovered live process served folders/binaries.
 func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) (model.CycloneDXBOM, model.ScannerInfo) {
 	start := time.Now()
+	bom := s.newBaseBOM()
+	builder := newBOMBuilder(&bom)
+
+	addHostOSComponent(builder, host)
+	addRuntimeComponents(builder, procs)
+
+	var scannedPaths []string
+	if s.cfg.Scan.ScanServedDirs {
+		scannedPaths = s.scanServedProcesses(builder, procs)
+	}
+	if s.cfg.Scan.ScanOSPackages {
+		addOSPackageComponents(builder, host)
+	}
+	for _, c := range ExtractMLBOMComponents(procs) {
+		builder.add(c)
+	}
+	if loaded := CollectLoadedArtifactsForPIDs(procs); len(loaded) > 0 {
+		MarkLoadedSBOMComponents(bom.Components, loaded)
+	}
+	AppendCBOMComponents(&bom, nil)
+
+	return bom, model.ScannerInfo{
+		SyftAvailable: s.syftAvailable,
+		SyftVersion:   s.syftVersion,
+		ScannedPaths:  scannedPaths,
+		DurationMS:    time.Since(start).Milliseconds(),
+	}
+}
+
+func (s *SBOMCollector) newBaseBOM() model.CycloneDXBOM {
 	bom := model.CycloneDXBOM{
 		BOMFormat:    "CycloneDX",
 		SpecVersion:  "1.6",
@@ -102,54 +167,32 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 			Version: s.syftVersion,
 		})
 	}
+	return bom
+}
 
-	seen := make(map[string]bool)
-	addComp := func(c model.CycloneDXComponent) {
-		if c.Name == "" {
-			return
-		}
-		key := c.Type + "|" + c.PURL + "|" + c.Name + "|" + c.Version + "|" + c.GetProperty("karon:source_dir") + "|" + c.GetProperty("karon:app")
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		if c.BOMRef == "" {
-			if c.PURL != "" {
-				c.BOMRef = c.PURL
-			} else {
-				c.BOMRef = fmt.Sprintf("%s:%s@%s", c.Type, c.Name, c.Version)
-			}
-		}
-		bom.Components = append(bom.Components, c)
+func addHostOSComponent(builder *bomBuilder, host model.HostInfo) {
+	if host.OSName == "" {
+		return
 	}
-	tagApp := func(c model.CycloneDXComponent, appName string) model.CycloneDXComponent {
-		if appName != "" && c.GetProperty("karon:app") == "" {
-			c.Properties = append(c.Properties, model.CycloneDXProperty{Name: "karon:app", Value: appName})
-		}
-		return c
-	}
+	builder.add(model.CycloneDXComponent{
+		Type:    "operating-system",
+		Name:    host.OSName,
+		Version: host.OSVersion,
+		Properties: []model.CycloneDXProperty{
+			{Name: "karon:ecosystem", Value: "os"},
+			{Name: "karon:distro", Value: host.OSDistro},
+			{Name: "karon:kernel", Value: host.KernelVersion},
+			{Name: "karon:scanner", Value: "native"},
+		},
+	})
+}
 
-	// 1. Add host OS as a component
-	if host.OSName != "" {
-		addComp(model.CycloneDXComponent{
-			Type:    "operating-system",
-			Name:    host.OSName,
-			Version: host.OSVersion,
-			Properties: []model.CycloneDXProperty{
-				{Name: "karon:ecosystem", Value: "os"},
-				{Name: "karon:distro", Value: host.OSDistro},
-				{Name: "karon:kernel", Value: host.KernelVersion},
-				{Name: "karon:scanner", Value: "native"},
-			},
-		})
-	}
-
-	// 2. Add discovered runtimes as components
+func addRuntimeComponents(builder *bomBuilder, procs []model.ProcessInfo) {
 	for _, p := range procs {
 		if p.Runtime == "" || p.RuntimeVersion == "" {
 			continue
 		}
-		addComp(tagApp(model.CycloneDXComponent{
+		builder.addForApp(model.CycloneDXComponent{
 			Type:    "platform",
 			Name:    p.Runtime,
 			Version: p.RuntimeVersion,
@@ -159,128 +202,126 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 				{Name: "karon:source_dir", Value: p.ServedDir},
 				{Name: "karon:scanner", Value: "native"},
 			},
-		}, p.AppName))
+		}, p.AppName)
 	}
+}
 
+func (s *SBOMCollector) scanServedProcesses(builder *bomBuilder, procs []model.ProcessInfo) []string {
 	var scannedPaths []string
+	scannedDirs := make(map[string]bool)
+	scannedBins := make(map[string]bool)
 
-	// 3. Scan unique served directories & JARs / Go binaries from running processes
-	if s.cfg.Scan.ScanServedDirs {
-		scannedDirs := make(map[string]bool)
-		scannedBins := make(map[string]bool)
-
-		for _, p := range procs {
-			binKey := p.Exe + "|" + p.AppName
-			// Always extract compiled Go module dependencies directly from running Go binaries
-			if p.Runtime == "go" && p.Exe != "" && !scannedBins[binKey] {
-				scannedBins[binKey] = true
-				for _, c := range extractGoBinaryDeps(p.Exe, p.ServedDir) {
-					addComp(tagApp(c, p.AppName))
-				}
-			}
-
-			// Extract embedded crates.io dependencies from Rust cargo-auditable binaries (.dep-v0)
-			if p.Runtime == "rust" && p.Exe != "" && !scannedBins[binKey] {
-				scannedBins[binKey] = true
-				for _, c := range extractCargoAuditableDeps(p.Exe, p.ServedDir) {
-					addComp(tagApp(c, p.AppName))
-				}
-			}
-
-			// If JVM process runs a specific JAR, inspect it
-			if (p.Runtime == "java" || p.Runtime == "kotlin" || p.Runtime == "scala") && strings.HasSuffix(p.Entrypoint, ".jar") {
-				jarPath := filepath.Join(p.ServedDir, p.Entrypoint)
-				jarKey := jarPath + "|" + p.AppName
-				if fileExists(jarPath) && !scannedBins[jarKey] {
-					scannedBins[jarKey] = true
-					scannedPaths = append(scannedPaths, jarPath)
-					if s.syftAvailable {
-						for _, c := range s.runSyft("file:"+jarPath, p.ServedDir) {
-							addComp(tagApp(c, p.AppName))
-						}
-					} else {
-						for _, c := range extractJarDeps(jarPath, p.ServedDir) {
-							addComp(tagApp(c, p.AppName))
-						}
-					}
-				}
-			}
-
-			dir := p.ServedDir
-			if dir == "" || dir == "/" || dir == "/tmp" || dir == "/usr" || dir == "/bin" || dir == "/var" {
-				continue
-			}
-			// Scope directory deduplication by app name so multiple Kubernetes pods on the same
-			// host using identical WORKDIR paths (e.g. /app) are each scanned in their own mount namespace.
-			scanKey := dir
-			if p.AppName != "" {
-				scanKey = p.AppName + "|" + dir
-			}
-			if scannedDirs[scanKey] || len(scannedDirs) >= s.cfg.Scan.MaxSBOMDirs {
-				continue
-			}
-			accessDir := resolveAccessibleDir(p.PID, dir)
-			if accessDir == "" {
-				continue
-			}
-			scannedDirs[scanKey] = true
-			scannedPaths = append(scannedPaths, dir)
-
-			var dirComps []model.CycloneDXComponent
-			if s.syftAvailable {
-				dirComps = s.runSyft("dir:"+accessDir, dir)
-			}
-			if len(dirComps) == 0 {
-				dirComps = extractNativeDirDeps(accessDir, dir)
-			}
-			for _, c := range dirComps {
-				addComp(tagApp(c, p.AppName))
-			}
-			// Always inspect static frontend bundles, JS/CSS version banners, and HTML CDN <script> tags
-			for _, c := range extractFrontendBundleDeps(accessDir) {
-				for i := range c.Properties {
-					if c.Properties[i].Name == "karon:source_dir" {
-						c.Properties[i].Value = dir
-					}
-				}
-				addComp(tagApp(c, p.AppName))
-			}
+	for _, p := range procs {
+		if jarPath := s.scanProcessBinaryAndJar(builder, p, scannedBins); jarPath != "" {
+			scannedPaths = append(scannedPaths, jarPath)
+		}
+		if dirPath := s.scanProcessServedDir(builder, p, scannedDirs); dirPath != "" {
+			scannedPaths = append(scannedPaths, dirPath)
 		}
 	}
+	return scannedPaths
+}
 
-	// 4. Scan OS packages on Linux (dpkg/apk/rpm) and IBM AIX (lslpp)
-	if s.cfg.Scan.ScanOSPackages {
-		if runtime.GOOS == "linux" {
-			for _, c := range extractLinuxOSPackages(host.OSDistro) {
-				addComp(c)
-			}
-		} else if runtime.GOOS == "aix" {
-			for _, c := range collectAIXLPPPackages() {
-				addComp(c)
-			}
+func (s *SBOMCollector) scanProcessBinaryAndJar(builder *bomBuilder, p model.ProcessInfo, scannedBins map[string]bool) string {
+	binKey := p.Exe + "|" + p.AppName
+	if p.Runtime == "go" && p.Exe != "" && !scannedBins[binKey] {
+		scannedBins[binKey] = true
+		for _, c := range extractGoBinaryDeps(p.Exe, p.ServedDir) {
+			builder.addForApp(c, p.AppName)
 		}
 	}
-
-	// 5. Append CycloneDX 1.5 ML-BOM components for live AI/LLM inference servers & served model weights
-	for _, c := range ExtractMLBOMComponents(procs) {
-		addComp(c)
+	if p.Runtime == "rust" && p.Exe != "" && !scannedBins[binKey] {
+		scannedBins[binKey] = true
+		for _, c := range extractCargoAuditableDeps(p.Exe, p.ServedDir) {
+			builder.addForApp(c, p.AppName)
+		}
 	}
+	return s.scanProcessJar(builder, p, scannedBins)
+}
 
-	// 6. Stamp in-memory loaded reachability (karon:loaded_in_memory=true) from passive Linux /proc/<pid>/maps & /proc/<pid>/fd
-	if loaded := CollectLoadedArtifactsForPIDs(procs); len(loaded) > 0 {
-		MarkLoadedSBOMComponents(bom.Components, loaded)
+func (s *SBOMCollector) scanProcessJar(builder *bomBuilder, p model.ProcessInfo, scannedBins map[string]bool) string {
+	isJVM := p.Runtime == "java" || p.Runtime == "kotlin" || p.Runtime == "scala"
+	if !isJVM || !strings.HasSuffix(p.Entrypoint, ".jar") {
+		return ""
 	}
-
-	// 7. Append CycloneDX 1.6 CBOM cryptographic-asset components for detected cryptographic libraries
-	AppendCBOMComponents(&bom, nil)
-
-	info := model.ScannerInfo{
-		SyftAvailable: s.syftAvailable,
-		SyftVersion:   s.syftVersion,
-		ScannedPaths:  scannedPaths,
-		DurationMS:    time.Since(start).Milliseconds(),
+	jarPath := filepath.Join(p.ServedDir, p.Entrypoint)
+	jarKey := jarPath + "|" + p.AppName
+	if !fileExists(jarPath) || scannedBins[jarKey] {
+		return ""
 	}
-	return bom, info
+	scannedBins[jarKey] = true
+	var comps []model.CycloneDXComponent
+	if s.syftAvailable {
+		comps = s.runSyft("file:"+jarPath, p.ServedDir)
+	} else {
+		comps = extractJarDeps(jarPath, p.ServedDir)
+	}
+	for _, c := range comps {
+		builder.addForApp(c, p.AppName)
+	}
+	return jarPath
+}
+
+func isSkippedSBOMDir(dir string) bool {
+	return dir == "" || dir == "/" || dir == "/tmp" || dir == "/usr" || dir == "/bin" || dir == "/var"
+}
+
+func (s *SBOMCollector) scanProcessServedDir(builder *bomBuilder, p model.ProcessInfo, scannedDirs map[string]bool) string {
+	dir := p.ServedDir
+	if isSkippedSBOMDir(dir) {
+		return ""
+	}
+	// Scope directory deduplication by app name so multiple Kubernetes pods on the same
+	// host using identical WORKDIR paths (e.g. /app) are each scanned in their own mount namespace.
+	scanKey := dir
+	if p.AppName != "" {
+		scanKey = p.AppName + "|" + dir
+	}
+	if scannedDirs[scanKey] || len(scannedDirs) >= s.cfg.Scan.MaxSBOMDirs {
+		return ""
+	}
+	accessDir := resolveAccessibleDir(p.PID, dir)
+	if accessDir == "" {
+		return ""
+	}
+	scannedDirs[scanKey] = true
+
+	var dirComps []model.CycloneDXComponent
+	if s.syftAvailable {
+		dirComps = s.runSyft("dir:"+accessDir, dir)
+	}
+	if len(dirComps) == 0 {
+		dirComps = extractNativeDirDeps(accessDir, dir)
+	}
+	for _, c := range dirComps {
+		builder.addForApp(c, p.AppName)
+	}
+	addFrontendBundleComponents(builder, accessDir, dir, p.AppName)
+	return dir
+}
+
+func addFrontendBundleComponents(builder *bomBuilder, accessDir, logicalDir, appName string) {
+	for _, c := range extractFrontendBundleDeps(accessDir) {
+		for i := range c.Properties {
+			if c.Properties[i].Name == "karon:source_dir" {
+				c.Properties[i].Value = logicalDir
+			}
+		}
+		builder.addForApp(c, appName)
+	}
+}
+
+func addOSPackageComponents(builder *bomBuilder, host model.HostInfo) {
+	switch runtime.GOOS {
+	case "linux":
+		for _, c := range extractLinuxOSPackages(host.OSDistro) {
+			builder.add(c)
+		}
+	case "aix":
+		for _, c := range collectAIXLPPPackages() {
+			builder.add(c)
+		}
+	}
 }
 
 // resolveAccessibleDir returns the process's own mount-namespace path (/proc/<pid>/root<dir>)
@@ -386,32 +427,75 @@ func extractGoBinaryDeps(exePath, sourceDir string) []model.CycloneDXComponent {
 	return comps
 }
 
+type dirManifestExtractor struct {
+	filename string
+	extract  func(path, logicalDir string) []model.CycloneDXComponent
+}
+
+var directDirManifestExtractors = []dirManifestExtractor{
+	{filename: "go.mod", extract: extractGoMod},
+	{filename: "Cargo.lock", extract: extractCargoLock},
+	{filename: "composer.lock", extract: extractComposerLock},
+	{filename: "Gemfile.lock", extract: extractGemfileLock},
+	{filename: "conan.lock", extract: extractConanLock},
+	{filename: "vcpkg.json", extract: extractVcpkgJSON},
+	{filename: "mix.lock", extract: extractMixLock},
+	{filename: "Package.resolved", extract: extractSwiftPackageResolved},
+}
+
 func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 	var comps []model.CycloneDXComponent
 
-	// Node.js / Frontend: prefer lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml), fall back to package.json
+	comps = append(comps, extractNodeDirDeps(accessDir, logicalDir)...)
+	comps = append(comps, extractPythonDirDeps(accessDir, logicalDir)...)
+	comps = append(comps, extractJVMDirDeps(accessDir, logicalDir)...)
+
+	for _, ext := range directDirManifestExtractors {
+		if manifestPath := filepath.Join(accessDir, ext.filename); fileExists(manifestPath) {
+			comps = append(comps, ext.extract(manifestPath, logicalDir)...)
+		}
+	}
+
+	// .NET / Windows IIS: *.deps.json, packages.config, *.csproj (NuGet)
+	comps = append(comps, extractNuGetDeps(accessDir, logicalDir)...)
+
+	// Enrich npm components with SPDX licenses from node_modules/*/package.json where missing
+	return enrichNpmNodeModulesLicenses(accessDir, comps)
+}
+
+func extractNodeDirDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 	if lockPath := filepath.Join(accessDir, "package-lock.json"); fileExists(lockPath) {
-		comps = append(comps, extractPackageLock(lockPath, logicalDir)...)
-	} else if yarnPath := filepath.Join(accessDir, "yarn.lock"); fileExists(yarnPath) {
-		comps = append(comps, parseYarnLock(yarnPath, logicalDir)...)
-	} else if pnpmPath := filepath.Join(accessDir, "pnpm-lock.yaml"); fileExists(pnpmPath) {
-		comps = append(comps, parsePnpmLock(pnpmPath, logicalDir)...)
-	} else if pkgPath := filepath.Join(accessDir, "package.json"); fileExists(pkgPath) {
-		comps = append(comps, extractPackageJSON(pkgPath, logicalDir)...)
+		return extractPackageLock(lockPath, logicalDir)
 	}
+	if yarnPath := filepath.Join(accessDir, "yarn.lock"); fileExists(yarnPath) {
+		return parseYarnLock(yarnPath, logicalDir)
+	}
+	if pnpmPath := filepath.Join(accessDir, "pnpm-lock.yaml"); fileExists(pnpmPath) {
+		return parsePnpmLock(pnpmPath, logicalDir)
+	}
+	if pkgPath := filepath.Join(accessDir, "package.json"); fileExists(pkgPath) {
+		return extractPackageJSON(pkgPath, logicalDir)
+	}
+	return nil
+}
 
-	// Python: poetry.lock, uv.lock, Pipfile.lock, requirements.txt
+func extractPythonDirDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 	if poetryPath := filepath.Join(accessDir, "poetry.lock"); fileExists(poetryPath) {
-		comps = append(comps, extractPythonTOMLLock(poetryPath, logicalDir, "native-poetry")...)
-	} else if uvPath := filepath.Join(accessDir, "uv.lock"); fileExists(uvPath) {
-		comps = append(comps, extractPythonTOMLLock(uvPath, logicalDir, "native-uv")...)
-	} else if pipfilePath := filepath.Join(accessDir, "Pipfile.lock"); fileExists(pipfilePath) {
-		comps = append(comps, extractPipfileLock(pipfilePath, logicalDir)...)
-	} else if reqPath := filepath.Join(accessDir, "requirements.txt"); fileExists(reqPath) {
-		comps = append(comps, extractRequirementsTxt(reqPath, logicalDir)...)
+		return extractPythonTOMLLock(poetryPath, logicalDir, "native-poetry")
 	}
+	if uvPath := filepath.Join(accessDir, "uv.lock"); fileExists(uvPath) {
+		return extractPythonTOMLLock(uvPath, logicalDir, "native-uv")
+	}
+	if pipfilePath := filepath.Join(accessDir, "Pipfile.lock"); fileExists(pipfilePath) {
+		return extractPipfileLock(pipfilePath, logicalDir)
+	}
+	if reqPath := filepath.Join(accessDir, "requirements.txt"); fileExists(reqPath) {
+		return extractRequirementsTxt(reqPath, logicalDir)
+	}
+	return nil
+}
 
-	// Java / Kotlin / Scala: pom.xml & gradle.lockfile (also check parent dir when classpath points to /lib, /libs, /target, or /build)
+func extractJVMDirDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 	jvmDirs := []string{accessDir}
 	switch strings.ToLower(filepath.Base(accessDir)) {
 	case "lib", "libs", "target", "build", "dist":
@@ -419,6 +503,7 @@ func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXCompone
 			jvmDirs = append(jvmDirs, parent)
 		}
 	}
+	var comps []model.CycloneDXComponent
 	for _, jd := range jvmDirs {
 		if pomPath := filepath.Join(jd, "pom.xml"); fileExists(pomPath) {
 			comps = append(comps, extractPomXML(pomPath, logicalDir)...)
@@ -431,51 +516,6 @@ func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXCompone
 			break
 		}
 	}
-
-	// Go: go.mod
-	if gomodPath := filepath.Join(accessDir, "go.mod"); fileExists(gomodPath) {
-		comps = append(comps, extractGoMod(gomodPath, logicalDir)...)
-	}
-
-	// Rust: Cargo.lock
-	if cargoLock := filepath.Join(accessDir, "Cargo.lock"); fileExists(cargoLock) {
-		comps = append(comps, extractCargoLock(cargoLock, logicalDir)...)
-	}
-
-	// PHP: composer.lock
-	if compLock := filepath.Join(accessDir, "composer.lock"); fileExists(compLock) {
-		comps = append(comps, extractComposerLock(compLock, logicalDir)...)
-	}
-
-	// Ruby: Gemfile.lock
-	if gemLock := filepath.Join(accessDir, "Gemfile.lock"); fileExists(gemLock) {
-		comps = append(comps, extractGemfileLock(gemLock, logicalDir)...)
-	}
-
-	// C / C++: conan.lock & vcpkg.json
-	if conanLock := filepath.Join(accessDir, "conan.lock"); fileExists(conanLock) {
-		comps = append(comps, extractConanLock(conanLock, logicalDir)...)
-	}
-	if vcpkgPath := filepath.Join(accessDir, "vcpkg.json"); fileExists(vcpkgPath) {
-		comps = append(comps, extractVcpkgJSON(vcpkgPath, logicalDir)...)
-	}
-
-	// Elixir: mix.lock
-	if mixLock := filepath.Join(accessDir, "mix.lock"); fileExists(mixLock) {
-		comps = append(comps, extractMixLock(mixLock, logicalDir)...)
-	}
-
-	// Swift: Package.resolved
-	if swiftRes := filepath.Join(accessDir, "Package.resolved"); fileExists(swiftRes) {
-		comps = append(comps, extractSwiftPackageResolved(swiftRes, logicalDir)...)
-	}
-
-	// .NET / Windows IIS: *.deps.json, packages.config, *.csproj (NuGet)
-	comps = append(comps, extractNuGetDeps(accessDir, logicalDir)...)
-
-	// Enrich npm components with SPDX licenses from node_modules/*/package.json where missing
-	comps = enrichNpmNodeModulesLicenses(accessDir, comps)
-
 	return comps
 }
 

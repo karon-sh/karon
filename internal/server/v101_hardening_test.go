@@ -74,15 +74,13 @@ func TestServiceNowIdempotentUpsertAndDXSync(t *testing.T) {
 		}
 	})
 
-	// Test PushServiceNow idempotency using custom RoundTripper on default transport via httptest isn't possible without replacing http.DefaultTransport;
-	// instead swap http.DefaultTransport temporarily (test is not t.Parallel)
-	origTransport := http.DefaultTransport
-	http.DefaultTransport = rtFunc(func(req *http.Request) (*http.Response, error) {
-		rec := httptest.NewRecorder()
-		mockHandler.ServeHTTP(rec, req)
-		return rec.Result(), nil
-	})
-	defer func() { http.DefaultTransport = origTransport }()
+	mockClient := &http.Client{
+		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			mockHandler.ServeHTTP(rec, req)
+			return rec.Result(), nil
+		}),
+	}
 
 	snowCfg := ServiceNowConfig{
 		InstanceURL: "https://mock.service-now.example",
@@ -91,7 +89,7 @@ func TestServiceNowIdempotentUpsertAndDXSync(t *testing.T) {
 	}
 
 	// 1st sync: all records created via POST
-	res1, err := store.PushServiceNow(ctx, snowCfg)
+	res1, err := store.PushServiceNowWithClient(ctx, snowCfg, mockClient)
 	if err != nil {
 		t.Fatalf("1st PushServiceNow: %v", err)
 	}
@@ -100,7 +98,7 @@ func TestServiceNowIdempotentUpsertAndDXSync(t *testing.T) {
 	}
 
 	// 2nd sync: 100% idempotent PATCH updates, ZERO duplicate POSTs!
-	res2, err := store.PushServiceNow(ctx, snowCfg)
+	res2, err := store.PushServiceNowWithClient(ctx, snowCfg, mockClient)
 	if err != nil {
 		t.Fatalf("2nd PushServiceNow: %v", err)
 	}
@@ -110,7 +108,7 @@ func TestServiceNowIdempotentUpsertAndDXSync(t *testing.T) {
 
 	// Test native DX push via HTTP handler POST /api/v1/integrations/dx/sync
 	srv := NewServerWithOptions(store, NewCVEEnricher(store), ServerOptions{
-		DX: DXConfig{BaseURL: "https://mock.dx.example/dx", APIToken: "dx-secret-token"},
+		DX: DXConfig{BaseURL: "https://mock.dx.example/dx", APIToken: "dx-secret-token", HTTPClient: mockClient},
 	})
 	defer srv.Close()
 

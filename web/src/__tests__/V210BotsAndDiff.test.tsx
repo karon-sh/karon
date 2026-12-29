@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppDetailPage } from '../components/AppDetailPage';
-import { CompliancePage } from '../components/CompliancePage';
-import { IntegrationsPage } from '../components/IntegrationsPage';
-import { ScorecardsPage } from '../components/ScorecardsPage';
-import { VulnerabilitiesPage } from '../components/VulnerabilitiesPage';
-import type { VulnerabilitySummary } from '../types';
+import { AppDetailPage } from '../pages/console/AppDetailPage';
+import { CompliancePage } from '../pages/console/CompliancePage';
+import { IntegrationsPage } from '../pages/console/IntegrationsPage';
+import { ScorecardsPage } from '../pages/console/ScorecardsPage';
+import { VulnerabilitiesPage } from '../pages/console/VulnerabilitiesPage';
+import type { VulnerabilitySummary } from '../lib';
 
 function okJson(body: unknown) {
   return new Response(JSON.stringify(body), {

@@ -1,0 +1,23 @@
+{
+  "targets": [],
+  "agent": [
+    "github-com-karon-sh-karon-cmd-karon-agent",
+    "github-com-karon-sh-karon-internal-agent"
+  ],
+  "console": [],
+  "tls_auth": [],
+  "api": [
+    "github-com-karon-sh-karon-cmd-karon-server",
+    "github-com-karon-sh-karon-internal-server",
+    "github-com-karon-sh-karon-internal-model",
+    "github-com-karon-sh-karon-internal-version",
+    "github-com-karon-sh-karon-pkg-karonmodel",
+    "github-com-karon-sh-karon-pkg-karonserver"
+  ],
+  "audit": [],
+  "store": [],
+  "enricher": [],
+  "idp": [],
+  "integrations": [],
+  "feeds": []
+}

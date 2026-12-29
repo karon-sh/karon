@@ -27,8 +27,8 @@ const (
 // GoogleAuthConfig enables optional OAuth2/OIDC SSO (Google Workspace, Microsoft Entra ID, Okta, Keycloak, Auth0)
 // while preserving zero-login demo mode when unset.
 type GoogleAuthConfig struct {
-	IssuerURL      string   // Optional OIDC issuer URL (e.g. https://login.microsoftonline.com/<tenant>/v2.0, https://acme.okta.com/oauth2/default); defaults to Google
-	ProviderName   string   // Optional display label (auto-inferred: google, entra, okta, oidc)
+	IssuerURL      string // Optional OIDC issuer URL (e.g. https://login.microsoftonline.com/<tenant>/v2.0, https://acme.okta.com/oauth2/default); defaults to Google
+	ProviderName   string // Optional display label (auto-inferred: google, entra, okta, oidc)
 	ClientID       string
 	ClientSecret   string
 	RedirectURL    string   // Optional explicit callback URL; auto-derived from request Host if empty
@@ -347,6 +347,16 @@ func (a *AuthManager) HandleGoogleLogin(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, authEndpoint+"?"+q.Encode(), http.StatusFound)
 }
 
+type oidcUserProfile struct {
+	Email             string `json:"email"`
+	PreferredUsername string `json:"preferred_username"`
+	UPN               string `json:"upn"`
+	EmailVerified     *bool  `json:"email_verified"`
+	Name              string `json:"name"`
+	Picture           string `json:"picture"`
+	HD                string `json:"hd"`
+}
+
 // HandleGoogleCallback validates CSRF state, exchanges the authorization code, verifies domain allow-list,
 // and mints a signed HttpOnly session cookie (works for Google Workspace, Microsoft Entra ID, Okta, Keycloak, Auth0).
 func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
@@ -358,120 +368,33 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadGateway, "oidc discovery failed: "+err.Error())
 		return
 	}
-	a.mu.RLock()
-	tokenEndpoint := a.tokenURL
-	userInfoEndpoint := a.userInfoURL
-	a.mu.RUnlock()
-
-	stateCookie, err := r.Cookie(stateCookieName)
-	stateParam := r.URL.Query().Get("state")
-	if err != nil || stateCookie.Value == "" || subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(stateParam)) != 1 {
-		writeError(w, http.StatusBadRequest, "invalid oauth state")
+	code, status, errMsg := validateOAuthCallbackRequest(r)
+	if status != 0 {
+		writeError(w, status, errMsg)
 		return
 	}
-	code := strings.TrimSpace(r.URL.Query().Get("code"))
-	if code == "" {
-		writeError(w, http.StatusBadRequest, "missing authorization code")
-		return
-	}
-
-	// Clear one-time state cookie
 	http.SetCookie(w, &http.Cookie{Name: stateCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
 
-	// 1. Exchange authorization code for access token
-	form := url.Values{}
-	form.Set("code", code)
-	form.Set("client_id", a.cfg.ClientID)
-	form.Set("client_secret", a.cfg.ClientSecret)
-	form.Set("redirect_uri", a.resolveRedirectURL(r))
-	form.Set("grant_type", "authorization_code")
+	a.mu.RLock()
+	tokenEndpoint, userInfoEndpoint := a.tokenURL, a.userInfoURL
+	a.mu.RUnlock()
 
-	tokReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "oauth request build failed")
+	accessToken, status, errMsg := a.exchangeOIDCToken(r, tokenEndpoint, code)
+	if status != 0 {
+		writeError(w, status, errMsg)
 		return
 	}
-	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	tokResp, err := a.httpClient.Do(tokReq)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "oidc token exchange failed")
+	profile, status, errMsg := a.fetchOIDCUserInfo(r.Context(), userInfoEndpoint, accessToken)
+	if status != 0 {
+		writeError(w, status, errMsg)
 		return
 	}
-	defer tokResp.Body.Close()
-	if tokResp.StatusCode >= 300 {
-		writeError(w, http.StatusUnauthorized, "oidc token exchange rejected")
-		return
-	}
-	var tokBody struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.NewDecoder(io.LimitReader(tokResp.Body, 1<<20)).Decode(&tokBody); err != nil || tokBody.AccessToken == "" {
-		writeError(w, http.StatusUnauthorized, "invalid oidc token payload")
+	user, status, errMsg := a.buildVerifiedSessionUser(profile)
+	if status != 0 {
+		writeError(w, status, errMsg)
 		return
 	}
 
-	// 2. Fetch verified OIDC userinfo
-	uiReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, userInfoEndpoint, nil)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "userinfo request build failed")
-		return
-	}
-	uiReq.Header.Set("Authorization", "Bearer "+tokBody.AccessToken)
-	uiResp, err := a.httpClient.Do(uiReq)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "oidc userinfo fetch failed")
-		return
-	}
-	defer uiResp.Body.Close()
-	if uiResp.StatusCode >= 300 {
-		writeError(w, http.StatusUnauthorized, "oidc userinfo rejected")
-		return
-	}
-	var profile struct {
-		Email             string `json:"email"`
-		PreferredUsername string `json:"preferred_username"`
-		UPN               string `json:"upn"`
-		EmailVerified     *bool  `json:"email_verified"`
-		Name              string `json:"name"`
-		Picture           string `json:"picture"`
-		HD                string `json:"hd"`
-	}
-	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 1<<20)).Decode(&profile); err != nil {
-		writeError(w, http.StatusUnauthorized, "incomplete oidc user profile")
-		return
-	}
-	// Reject explicitly unverified emails on ALL IdPs; on Google/Okta/Auth0/Keycloak require email_verified=true.
-	if profile.EmailVerified != nil && !*profile.EmailVerified {
-		writeError(w, http.StatusForbidden, "oidc email address is not verified")
-		return
-	}
-	if profile.EmailVerified == nil && (a.provider == "google" || a.provider == "okta" || a.provider == "auth0" || a.provider == "keycloak") {
-		writeError(w, http.StatusForbidden, "oidc provider did not confirm email_verified=true")
-		return
-	}
-	email := firstNonEmpty(strings.TrimSpace(profile.Email), strings.TrimSpace(profile.PreferredUsername), strings.TrimSpace(profile.UPN))
-	localPart, emailDom, hasAt := strings.Cut(email, "@")
-	if !hasAt || localPart == "" || emailDom == "" || strings.Contains(emailDom, "@") {
-		writeError(w, http.StatusUnauthorized, "incomplete oidc user profile")
-		return
-	}
-
-	domain := strings.ToLower(strings.TrimSpace(profile.HD))
-	if domain == "" {
-		domain = strings.ToLower(emailDom)
-	}
-	if len(a.allowedDomain) > 0 && !a.allowedDomain[domain] {
-		writeError(w, http.StatusForbidden, "email domain not authorized for this Karon instance")
-		return
-	}
-
-	user := SessionUser{
-		Email:   email,
-		Name:    firstNonEmpty(profile.Name, email),
-		Picture: profile.Picture,
-		Domain:  domain,
-		Exp:     time.Now().UTC().Add(sessionDuration).Unix(),
-	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    a.signSessionToken(user),
@@ -482,6 +405,96 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 		Secure:   isSecureRequest(r),
 	})
 	http.Redirect(w, r, "/app", http.StatusFound)
+}
+
+func validateOAuthCallbackRequest(r *http.Request) (string, int, string) {
+	stateCookie, err := r.Cookie(stateCookieName)
+	stateParam := r.URL.Query().Get("state")
+	if err != nil || stateCookie.Value == "" || subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(stateParam)) != 1 {
+		return "", http.StatusBadRequest, "invalid oauth state"
+	}
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	if code == "" {
+		return "", http.StatusBadRequest, "missing authorization code"
+	}
+	return code, 0, ""
+}
+
+func (a *AuthManager) exchangeOIDCToken(r *http.Request, tokenEndpoint, code string) (string, int, string) {
+	form := url.Values{}
+	form.Set("code", code)
+	form.Set("client_id", a.cfg.ClientID)
+	form.Set("client_secret", a.cfg.ClientSecret)
+	form.Set("redirect_uri", a.resolveRedirectURL(r))
+	form.Set("grant_type", "authorization_code")
+
+	tokReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", http.StatusInternalServerError, "oauth request build failed"
+	}
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tokResp, err := a.httpClient.Do(tokReq)
+	if err != nil {
+		return "", http.StatusBadGateway, "oidc token exchange failed"
+	}
+	defer tokResp.Body.Close()
+	if tokResp.StatusCode >= 300 {
+		return "", http.StatusUnauthorized, "oidc token exchange rejected"
+	}
+	var tokBody struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(tokResp.Body, 1<<20)).Decode(&tokBody); err != nil || tokBody.AccessToken == "" {
+		return "", http.StatusUnauthorized, "invalid oidc token payload"
+	}
+	return tokBody.AccessToken, 0, ""
+}
+
+func (a *AuthManager) fetchOIDCUserInfo(ctx context.Context, userInfoEndpoint, accessToken string) (oidcUserProfile, int, string) {
+	var profile oidcUserProfile
+	uiReq, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoEndpoint, nil)
+	if err != nil {
+		return profile, http.StatusInternalServerError, "userinfo request build failed"
+	}
+	uiReq.Header.Set("Authorization", "Bearer "+accessToken)
+	uiResp, err := a.httpClient.Do(uiReq)
+	if err != nil {
+		return profile, http.StatusBadGateway, "oidc userinfo fetch failed"
+	}
+	defer uiResp.Body.Close()
+	if uiResp.StatusCode >= 300 {
+		return profile, http.StatusUnauthorized, "oidc userinfo rejected"
+	}
+	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 1<<20)).Decode(&profile); err != nil {
+		return profile, http.StatusUnauthorized, "incomplete oidc user profile"
+	}
+	return profile, 0, ""
+}
+
+func (a *AuthManager) buildVerifiedSessionUser(profile oidcUserProfile) (SessionUser, int, string) {
+	// Reject explicitly unverified emails on ALL IdPs; on Google/Okta/Auth0/Keycloak require email_verified=true.
+	if profile.EmailVerified != nil && !*profile.EmailVerified {
+		return SessionUser{}, http.StatusForbidden, "oidc email address is not verified"
+	}
+	if profile.EmailVerified == nil && (a.provider == "google" || a.provider == "okta" || a.provider == "auth0" || a.provider == "keycloak") {
+		return SessionUser{}, http.StatusForbidden, "oidc provider did not confirm email_verified=true"
+	}
+	email := firstNonEmpty(strings.TrimSpace(profile.Email), strings.TrimSpace(profile.PreferredUsername), strings.TrimSpace(profile.UPN))
+	localPart, emailDom, hasAt := strings.Cut(email, "@")
+	if !hasAt || localPart == "" || emailDom == "" || strings.Contains(emailDom, "@") {
+		return SessionUser{}, http.StatusUnauthorized, "incomplete oidc user profile"
+	}
+	domain := strings.ToLower(firstNonEmpty(strings.TrimSpace(profile.HD), emailDom))
+	if len(a.allowedDomain) > 0 && !a.allowedDomain[domain] {
+		return SessionUser{}, http.StatusForbidden, "email domain not authorized for this Karon instance"
+	}
+	return SessionUser{
+		Email:   email,
+		Name:    firstNonEmpty(profile.Name, email),
+		Picture: profile.Picture,
+		Domain:  domain,
+		Exp:     time.Now().UTC().Add(sessionDuration).Unix(),
+	}, 0, ""
 }
 
 // HandleLogout clears the signed session cookie.

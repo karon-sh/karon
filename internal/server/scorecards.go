@@ -230,6 +230,15 @@ func (s *Store) GetScorecards(ctx context.Context) (*ScorecardsResponse, error) 
 	}, nil
 }
 
+type teamScorecardAcc struct {
+	sc             TeamScorecard
+	appIDs         map[string]bool
+	totalProcs     int
+	provProcs      int
+	seenKEV        map[string]bool
+	seenExploitCVE map[string]bool
+}
+
 func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, error) {
 	apps, err := s.ListApps(ctx, "", "", "")
 	if err != nil {
@@ -240,30 +249,23 @@ func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, err
 	vulns, _ := s.ListVulnerabilities(ctx, "", "", "")
 	highLicByApp := s.countHighRiskLicensesByApp(ctx)
 
-	type teamAcc struct {
-		sc             TeamScorecard
-		appIDs         map[string]bool
-		totalProcs     int
-		provProcs      int
-		seenKEV        map[string]bool
-		seenExploitCVE map[string]bool
-	}
-	byTeam := map[string]*teamAcc{}
-	appToTeam := map[string]string{}
+	byTeam, appToTeam := initTeamScorecardBuckets(apps, highLicByApp)
+	accumulateScorecardProcesses(procs, byTeam, appToTeam)
+	accumulateScorecardCerts(certs, byTeam, appToTeam)
+	accumulateScorecardVulns(vulns, byTeam, appToTeam)
+	return finalizeTeamScorecards(byTeam), nil
+}
 
+func initTeamScorecardBuckets(apps []AppSummary, highLicByApp map[string]int) (map[string]*teamScorecardAcc, map[string]string) {
+	byTeam := map[string]*teamScorecardAcc{}
+	appToTeam := map[string]string{}
 	for _, a := range apps {
-		team := strings.TrimSpace(a.Team)
-		if team == "" {
-			team = "unassigned"
-		}
+		team := firstNonEmpty(strings.TrimSpace(a.Team), "unassigned")
 		appToTeam[a.ID] = team
 		acc, ok := byTeam[team]
 		if !ok {
-			acc = &teamAcc{
-				sc: TeamScorecard{
-					Team:         team,
-					BusinessUnit: a.BusinessUnit,
-				},
+			acc = &teamScorecardAcc{
+				sc:             TeamScorecard{Team: team, BusinessUnit: a.BusinessUnit},
 				appIDs:         map[string]bool{},
 				seenKEV:        map[string]bool{},
 				seenExploitCVE: map[string]bool{},
@@ -273,10 +275,12 @@ func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, err
 		acc.appIDs[a.ID] = true
 		acc.sc.HighRiskLicenses += highLicByApp[a.ID]
 	}
+	return byTeam, appToTeam
+}
 
+func accumulateScorecardProcesses(procs []ProcessView, byTeam map[string]*teamScorecardAcc, appToTeam map[string]string) {
 	for _, p := range procs {
-		team := appToTeam[p.AppID]
-		acc, ok := byTeam[team]
+		acc, ok := byTeam[appToTeam[p.AppID]]
 		if !ok {
 			continue
 		}
@@ -291,15 +295,20 @@ func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, err
 			acc.sc.ShadowCount++
 		}
 	}
+}
 
+func accumulateScorecardCerts(certs []TLSCertView, byTeam map[string]*teamScorecardAcc, appToTeam map[string]string) {
 	for _, c := range certs {
-		if c.Status == "expired" || c.Status == "expiring_soon" {
-			if acc, ok := byTeam[appToTeam[c.AppID]]; ok {
-				acc.sc.ExpiringCerts++
-			}
+		if c.Status != "expired" && c.Status != "expiring_soon" {
+			continue
+		}
+		if acc, ok := byTeam[appToTeam[c.AppID]]; ok {
+			acc.sc.ExpiringCerts++
 		}
 	}
+}
 
+func accumulateScorecardVulns(vulns []VulnerabilitySummary, byTeam map[string]*teamScorecardAcc, appToTeam map[string]string) {
 	for _, v := range vulns {
 		if v.IsSuppressed {
 			continue
@@ -323,21 +332,18 @@ func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, err
 			}
 		}
 	}
+}
 
+func finalizeTeamScorecards(byTeam map[string]*teamScorecardAcc) []TeamScorecard {
 	out := make([]TeamScorecard, 0, len(byTeam))
 	for _, acc := range byTeam {
 		acc.sc.AppCount = len(acc.appIDs)
 		if acc.totalProcs > 0 {
 			acc.sc.ProvenanceCoverage = (acc.provProcs * 100) / acc.totalProcs
 		}
-		// Compute 0-100 runtime hygiene score normalized across team size
-		score := 100
-		score -= acc.sc.KEVCount * 18
-		score -= acc.sc.ExploitableCVEs * 6
-		score -= acc.sc.EOLCount * 10
-		score -= acc.sc.ExpiringCerts * 10
-		score -= acc.sc.ShadowCount * 12
-		score -= acc.sc.HighRiskLicenses * 10
+		score := 100 - acc.sc.KEVCount*18 - acc.sc.ExploitableCVEs*6 -
+			acc.sc.EOLCount*10 - acc.sc.ExpiringCerts*10 -
+			acc.sc.ShadowCount*12 - acc.sc.HighRiskLicenses*10
 		if score < 5 {
 			score = 5
 		}
@@ -348,14 +354,13 @@ func (s *Store) computeTeamScorecards(ctx context.Context) ([]TeamScorecard, err
 		acc.sc.Grade = gradeForScore(score)
 		out = append(out, acc.sc)
 	}
-
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Score != out[j].Score {
-			return out[i].Score < out[j].Score // Lowest-scoring teams first for immediate leadership focus
+			return out[i].Score < out[j].Score
 		}
 		return out[i].Team < out[j].Team
 	})
-	return out, nil
+	return out
 }
 
 func (s *Store) countHighRiskLicensesByApp(ctx context.Context) map[string]int {

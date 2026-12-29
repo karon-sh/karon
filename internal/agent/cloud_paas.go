@@ -34,6 +34,39 @@ type CloudPaaSTarget struct {
 	App             model.AppMeta `yaml:"app"`
 }
 
+type awsPaaSClient struct {
+	ctx         context.Context
+	httpClient  *http.Client
+	endpointURL string
+	region      string
+	ak, sk, st  string
+	now         time.Time
+}
+
+func (c *awsPaaSClient) get(service, hostPrefix, pathAndQuery string) ([]byte, error) {
+	base := strings.TrimRight(strings.TrimSpace(c.endpointURL), "/")
+	if base == "" {
+		base = fmt.Sprintf("https://%s.%s.amazonaws.com", hostPrefix, c.region)
+	}
+	req, err := http.NewRequestWithContext(c.ctx, http.MethodGet, base+pathAndQuery, nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.ak != "" && c.sk != "" {
+		signAWSv4(req, c.region, service, c.ak, c.sk, c.st, c.now)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("aws %s returned HTTP %d", service, resp.StatusCode)
+	}
+	return body, nil
+}
+
 // CollectAWSManagedDataServices discovers AWS RDS/Aurora, MSK (Kafka), ElastiCache, and EKS cluster versions
 // agentlessly using Karon's zero-SDK pure-Go SigV4 signer.
 func CollectAWSManagedDataServices(ctx context.Context, target CloudPaaSTarget, agentVersion string, httpClient *http.Client) (*model.Snapshot, error) {
@@ -44,193 +77,193 @@ func CollectAWSManagedDataServices(ctx context.Context, target CloudPaaSTarget, 
 	if region == "" {
 		return nil, fmt.Errorf("aws region is required for managed data service discovery")
 	}
-	ak := firstNonEmpty(target.AccessKeyID, os.Getenv("AWS_ACCESS_KEY_ID"))
-	sk := firstNonEmpty(target.SecretAccessKey, os.Getenv("AWS_SECRET_ACCESS_KEY"))
-	st := firstNonEmpty(target.SessionToken, os.Getenv("AWS_SESSION_TOKEN"))
-	if (ak == "" || sk == "") && target.EndpointURL == "" {
-		if a, s, t, ok := resolveAWSAmbientCredentials(ctx, region, httpClient); ok {
-			ak, sk, st = a, s, t
-		}
+	ak, sk, st := resolveAWSCredentials(ctx, target.AccessKeyID, target.SecretAccessKey, target.SessionToken, target.EndpointURL, region, httpClient)
+	client := &awsPaaSClient{
+		ctx:         ctx,
+		httpClient:  httpClient,
+		endpointURL: target.EndpointURL,
+		region:      region,
+		ak:          ak,
+		sk:          sk,
+		st:          st,
+		now:         time.Now().UTC(),
 	}
 
-	now := time.Now().UTC()
 	var procs []model.ProcessInfo
 	var findings []model.SecurityFinding
 	pidSeq := int32(7000)
 
-	doAWSGet := func(service, hostPrefix, pathAndQuery string) ([]byte, error) {
-		base := strings.TrimRight(strings.TrimSpace(target.EndpointURL), "/")
-		if base == "" {
-			base = fmt.Sprintf("https://%s.%s.amazonaws.com", hostPrefix, region)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+pathAndQuery, nil)
-		if err != nil {
-			return nil, err
-		}
-		if ak != "" && sk != "" {
-			signAWSv4(req, region, service, ak, sk, st, now)
-		}
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		if resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("aws %s returned HTTP %d", service, resp.StatusCode)
-		}
-		return body, nil
-	}
-
-	// 1. Amazon RDS / Aurora (DescribeDBInstances)
-	if raw, err := doAWSGet("rds", "rds", "/?Action=DescribeDBInstances&Version=2014-10-31"); err == nil {
-		var rdsResp struct {
-			DBInstances []struct {
-				DBInstanceIdentifier string `xml:"DBInstanceIdentifier"`
-				Engine               string `xml:"Engine"`
-				EngineVersion        string `xml:"EngineVersion"`
-				PubliclyAccessible   bool   `xml:"PubliclyAccessible"`
-				EndpointPort         uint32 `xml:"Endpoint>Port"`
-			} `xml:"DescribeDBInstancesResult>DBInstances>DBInstance"`
-		}
-		if xml.Unmarshal(raw, &rdsResp) == nil {
-			for _, db := range rdsResp.DBInstances {
-				pidSeq++
-				rt := normalizeCloudDBEngine(db.Engine)
-				exp := "network"
-				if db.PubliclyAccessible {
-					exp = "internet"
-					findings = append(findings, model.SecurityFinding{
-						CheckID:     "unencrypted-datastore",
-						Severity:    "CRITICAL",
-						Title:       fmt.Sprintf("AWS RDS instance %q (%s %s) is PubliclyAccessible", db.DBInstanceIdentifier, db.Engine, db.EngineVersion),
-						Detail:      fmt.Sprintf("Managed RDS database %s in %s has PubliclyAccessible=true.", db.DBInstanceIdentifier, region),
-						Remediation: "Disable PubliclyAccessible on the RDS instance and restrict access to private VPC subnets.",
-						AppName:     db.DBInstanceIdentifier,
-					})
-				}
-				var ports []uint32
-				if db.EndpointPort > 0 {
-					ports = []uint32{db.EndpointPort}
-				}
-				procs = append(procs, model.ProcessInfo{
-					PID:            pidSeq,
-					Name:           db.DBInstanceIdentifier,
-					AppName:        db.DBInstanceIdentifier,
-					Runtime:        rt,
-					RuntimeVersion: db.EngineVersion,
-					Framework:      "AWS RDS (" + db.Engine + ")",
-					ServedDir:      fmt.Sprintf("aws://rds/%s/%s", region, db.DBInstanceIdentifier),
-					Exposure:       exp,
-					ListeningPorts: ports,
-				})
-			}
-		}
-	}
-
-	// 2. Amazon MSK (Managed Kafka)
-	if raw, err := doAWSGet("kafka", "kafka", "/api/v1/clusters"); err == nil {
-		var mskResp struct {
-			ClusterInfoList []struct {
-				ClusterName              string `json:"clusterName"`
-				CurrentBrokerSoftwareInfo struct {
-					KafkaVersion string `json:"kafkaVersion"`
-				} `json:"currentBrokerSoftwareInfo"`
-				EncryptionInfo struct {
-					EncryptionInTransit struct {
-						ClientBroker string `json:"clientBroker"`
-					} `json:"encryptionInTransit"`
-				} `json:"encryptionInfo"`
-			} `json:"clusterInfoList"`
-		}
-		if json.Unmarshal(raw, &mskResp) == nil {
-			for _, cl := range mskResp.ClusterInfoList {
-				pidSeq++
-				ver := cl.CurrentBrokerSoftwareInfo.KafkaVersion
-				procs = append(procs, model.ProcessInfo{
-					PID:            pidSeq,
-					Name:           cl.ClusterName,
-					AppName:        cl.ClusterName,
-					Runtime:        "kafka",
-					RuntimeVersion: ver,
-					Framework:      "AWS MSK (Managed Kafka)",
-					ServedDir:      fmt.Sprintf("aws://msk/%s/%s", region, cl.ClusterName),
-					Exposure:       "network",
-					ListeningPorts: []uint32{9092},
-				})
-				if strings.Contains(strings.ToUpper(cl.EncryptionInfo.EncryptionInTransit.ClientBroker), "PLAINTEXT") {
-					findings = append(findings, model.SecurityFinding{
-						CheckID:     "kafka-plaintext",
-						Severity:    "HIGH",
-						Title:       fmt.Sprintf("AWS MSK cluster %q allows PLAINTEXT client-broker traffic", cl.ClusterName),
-						Detail:      fmt.Sprintf("MSK cluster %s permits unencrypted clientBroker=%s.", cl.ClusterName, cl.EncryptionInfo.EncryptionInTransit.ClientBroker),
-						Remediation: "Enforce clientBroker=TLS on AWS MSK EncryptionInTransit settings.",
-						AppName:     cl.ClusterName,
-					})
-				}
-			}
-		}
-	}
-
-	// 3. Amazon ElastiCache (Redis / Valkey / Memcached)
-	if raw, err := doAWSGet("elasticache", "elasticache", "/?Action=DescribeCacheClusters&Version=2015-02-02"); err == nil {
-		var ecResp struct {
-			Clusters []struct {
-				CacheClusterId string `xml:"CacheClusterId"`
-				Engine         string `xml:"Engine"`
-				EngineVersion  string `xml:"EngineVersion"`
-			} `xml:"DescribeCacheClustersResult>CacheClusters>CacheCluster"`
-		}
-		if xml.Unmarshal(raw, &ecResp) == nil {
-			for _, cl := range ecResp.Clusters {
-				pidSeq++
-				procs = append(procs, model.ProcessInfo{
-					PID:            pidSeq,
-					Name:           cl.CacheClusterId,
-					AppName:        cl.CacheClusterId,
-					Runtime:        normalizeCloudDBEngine(cl.Engine),
-					RuntimeVersion: cl.EngineVersion,
-					Framework:      "AWS ElastiCache (" + cl.Engine + ")",
-					ServedDir:      fmt.Sprintf("aws://elasticache/%s/%s", region, cl.CacheClusterId),
-					Exposure:       "network",
-				})
-			}
-		}
-	}
-
-	// 4. Amazon EKS Cluster Versions (Kubernetes EOL Radar)
-	if raw, err := doAWSGet("eks", "eks", "/clusters"); err == nil {
-		var listResp struct {
-			Clusters []string `json:"clusters"`
-		}
-		if json.Unmarshal(raw, &listResp) == nil {
-			for _, name := range listResp.Clusters {
-				if detRaw, derr := doAWSGet("eks", "eks", "/clusters/"+url.PathEscape(name)); derr == nil {
-					var det struct {
-						Cluster struct {
-							Name    string `json:"name"`
-							Version string `json:"version"`
-						} `json:"cluster"`
-					}
-					if json.Unmarshal(detRaw, &det) == nil && det.Cluster.Version != "" {
-						pidSeq++
-						procs = append(procs, model.ProcessInfo{
-							PID:            pidSeq,
-							Name:           "eks:" + name,
-							AppName:        name,
-							Runtime:        "kubernetes",
-							RuntimeVersion: det.Cluster.Version,
-							Framework:      "Amazon EKS Control Plane",
-							ServedDir:      fmt.Sprintf("aws://eks/%s/%s", region, name),
-							Exposure:       "network",
-						})
-					}
-				}
-			}
-		}
-	}
+	collectAWSRDSInstances(client, &pidSeq, &procs, &findings)
+	collectAWSMSKClusters(client, &pidSeq, &procs, &findings)
+	collectAWSElastiCacheClusters(client, &pidSeq, &procs)
+	collectAWSEKSClusters(client, &pidSeq, &procs)
 
 	return buildCloudPaaSSnapshot("aws-paas-"+region, "aws-paas", "AWS Managed Data & K8s ("+region+")", region, target.App, procs, findings, agentVersion), nil
+}
+
+func collectAWSRDSInstances(client *awsPaaSClient, pidSeq *int32, procs *[]model.ProcessInfo, findings *[]model.SecurityFinding) {
+	raw, err := client.get("rds", "rds", "/?Action=DescribeDBInstances&Version=2014-10-31")
+	if err != nil {
+		return
+	}
+	var rdsResp struct {
+		DBInstances []struct {
+			DBInstanceIdentifier string `xml:"DBInstanceIdentifier"`
+			Engine               string `xml:"Engine"`
+			EngineVersion        string `xml:"EngineVersion"`
+			PubliclyAccessible   bool   `xml:"PubliclyAccessible"`
+			EndpointPort         uint32 `xml:"Endpoint>Port"`
+		} `xml:"DescribeDBInstancesResult>DBInstances>DBInstance"`
+	}
+	if xml.Unmarshal(raw, &rdsResp) != nil {
+		return
+	}
+	for _, db := range rdsResp.DBInstances {
+		*pidSeq++
+		exp := "network"
+		if db.PubliclyAccessible {
+			exp = "internet"
+			*findings = append(*findings, model.SecurityFinding{
+				CheckID:     "unencrypted-datastore",
+				Severity:    "CRITICAL",
+				Title:       fmt.Sprintf("AWS RDS instance %q (%s %s) is PubliclyAccessible", db.DBInstanceIdentifier, db.Engine, db.EngineVersion),
+				Detail:      fmt.Sprintf("Managed RDS database %s in %s has PubliclyAccessible=true.", db.DBInstanceIdentifier, client.region),
+				Remediation: "Disable PubliclyAccessible on the RDS instance and restrict access to private VPC subnets.",
+				AppName:     db.DBInstanceIdentifier,
+			})
+		}
+		var ports []uint32
+		if db.EndpointPort > 0 {
+			ports = []uint32{db.EndpointPort}
+		}
+		*procs = append(*procs, model.ProcessInfo{
+			PID:            *pidSeq,
+			Name:           db.DBInstanceIdentifier,
+			AppName:        db.DBInstanceIdentifier,
+			Runtime:        normalizeCloudDBEngine(db.Engine),
+			RuntimeVersion: db.EngineVersion,
+			Framework:      "AWS RDS (" + db.Engine + ")",
+			ServedDir:      fmt.Sprintf("aws://rds/%s/%s", client.region, db.DBInstanceIdentifier),
+			Exposure:       exp,
+			ListeningPorts: ports,
+		})
+	}
+}
+
+func collectAWSMSKClusters(client *awsPaaSClient, pidSeq *int32, procs *[]model.ProcessInfo, findings *[]model.SecurityFinding) {
+	raw, err := client.get("kafka", "kafka", "/api/v1/clusters")
+	if err != nil {
+		return
+	}
+	var mskResp struct {
+		ClusterInfoList []struct {
+			ClusterName               string `json:"clusterName"`
+			CurrentBrokerSoftwareInfo struct {
+				KafkaVersion string `json:"kafkaVersion"`
+			} `json:"currentBrokerSoftwareInfo"`
+			EncryptionInfo struct {
+				EncryptionInTransit struct {
+					ClientBroker string `json:"clientBroker"`
+				} `json:"encryptionInTransit"`
+			} `json:"encryptionInfo"`
+		} `json:"clusterInfoList"`
+	}
+	if json.Unmarshal(raw, &mskResp) != nil {
+		return
+	}
+	for _, cl := range mskResp.ClusterInfoList {
+		*pidSeq++
+		*procs = append(*procs, model.ProcessInfo{
+			PID:            *pidSeq,
+			Name:           cl.ClusterName,
+			AppName:        cl.ClusterName,
+			Runtime:        "kafka",
+			RuntimeVersion: cl.CurrentBrokerSoftwareInfo.KafkaVersion,
+			Framework:      "AWS MSK (Managed Kafka)",
+			ServedDir:      fmt.Sprintf("aws://msk/%s/%s", client.region, cl.ClusterName),
+			Exposure:       "network",
+			ListeningPorts: []uint32{9092},
+		})
+		if strings.Contains(strings.ToUpper(cl.EncryptionInfo.EncryptionInTransit.ClientBroker), "PLAINTEXT") {
+			*findings = append(*findings, model.SecurityFinding{
+				CheckID:     "kafka-plaintext",
+				Severity:    "HIGH",
+				Title:       fmt.Sprintf("AWS MSK cluster %q allows PLAINTEXT client-broker traffic", cl.ClusterName),
+				Detail:      fmt.Sprintf("MSK cluster %s permits unencrypted clientBroker=%s.", cl.ClusterName, cl.EncryptionInfo.EncryptionInTransit.ClientBroker),
+				Remediation: "Enforce clientBroker=TLS on AWS MSK EncryptionInTransit settings.",
+				AppName:     cl.ClusterName,
+			})
+		}
+	}
+}
+
+func collectAWSElastiCacheClusters(client *awsPaaSClient, pidSeq *int32, procs *[]model.ProcessInfo) {
+	raw, err := client.get("elasticache", "elasticache", "/?Action=DescribeCacheClusters&Version=2015-02-02")
+	if err != nil {
+		return
+	}
+	var ecResp struct {
+		Clusters []struct {
+			CacheClusterId string `xml:"CacheClusterId"`
+			Engine         string `xml:"Engine"`
+			EngineVersion  string `xml:"EngineVersion"`
+		} `xml:"DescribeCacheClustersResult>CacheClusters>CacheCluster"`
+	}
+	if xml.Unmarshal(raw, &ecResp) != nil {
+		return
+	}
+	for _, cl := range ecResp.Clusters {
+		*pidSeq++
+		*procs = append(*procs, model.ProcessInfo{
+			PID:            *pidSeq,
+			Name:           cl.CacheClusterId,
+			AppName:        cl.CacheClusterId,
+			Runtime:        normalizeCloudDBEngine(cl.Engine),
+			RuntimeVersion: cl.EngineVersion,
+			Framework:      "AWS ElastiCache (" + cl.Engine + ")",
+			ServedDir:      fmt.Sprintf("aws://elasticache/%s/%s", client.region, cl.CacheClusterId),
+			Exposure:       "network",
+		})
+	}
+}
+
+func collectAWSEKSClusters(client *awsPaaSClient, pidSeq *int32, procs *[]model.ProcessInfo) {
+	raw, err := client.get("eks", "eks", "/clusters")
+	if err != nil {
+		return
+	}
+	var listResp struct {
+		Clusters []string `json:"clusters"`
+	}
+	if json.Unmarshal(raw, &listResp) != nil {
+		return
+	}
+	for _, name := range listResp.Clusters {
+		detRaw, derr := client.get("eks", "eks", "/clusters/"+url.PathEscape(name))
+		if derr != nil {
+			continue
+		}
+		var det struct {
+			Cluster struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"cluster"`
+		}
+		if json.Unmarshal(detRaw, &det) != nil || det.Cluster.Version == "" {
+			continue
+		}
+		*pidSeq++
+		*procs = append(*procs, model.ProcessInfo{
+			PID:            *pidSeq,
+			Name:           "eks:" + name,
+			AppName:        name,
+			Runtime:        "kubernetes",
+			RuntimeVersion: det.Cluster.Version,
+			Framework:      "Amazon EKS Control Plane",
+			ServedDir:      fmt.Sprintf("aws://eks/%s/%s", client.region, name),
+			Exposure:       "network",
+		})
+	}
 }
 
 // CollectGCPManagedDataServices discovers GCP Cloud SQL, Memorystore for Redis, and GKE cluster versions agentlessly.

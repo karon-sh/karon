@@ -17,8 +17,8 @@ import (
 // VCenterTarget configures agentless read-only discovery of a VMware vCenter Server and all its ESXi hypervisors.
 type VCenterTarget struct {
 	Name               string        `yaml:"name"`
-	URL                string        `yaml:"url"`                  // e.g. https://vcenter-dc1.corp.internal
-	Username           string        `yaml:"username,omitempty"`   // Read-only vSphere user (e.g. karon-ro@vsphere.local)
+	URL                string        `yaml:"url"`                // e.g. https://vcenter-dc1.corp.internal
+	Username           string        `yaml:"username,omitempty"` // Read-only vSphere user (e.g. karon-ro@vsphere.local)
 	Password           string        `yaml:"password,omitempty"`
 	InsecureSkipVerify bool          `yaml:"insecure_skip_verify"` // Common for internal vCenter CA certificates
 	App                model.AppMeta `yaml:"app"`
@@ -93,46 +93,57 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 		vcLogout(logoutCtx, httpClient, baseURL, sessionID, legacyAPI)
 	}()
 
-	vcGet := func(modernPath, legacyPath string) ([]byte, error) {
-		p := modernPath
-		if legacyAPI {
-			p = legacyPath
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+p, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("vmware-api-session-id", sessionID)
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			return nil, fmt.Errorf("GET %s returned %d: %s", p, resp.StatusCode, strings.TrimSpace(string(body)))
-		}
-		return io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
-	}
-
-	// 1. Fetch vCenter Server Appliance version
 	var appVer vcApplianceVersion
-	if body, err := vcGet("/api/appliance/system/version", "/rest/appliance/system/version"); err == nil {
+	if body, err := vcAPIGet(ctx, httpClient, baseURL, sessionID, legacyAPI, "/api/appliance/system/version", "/rest/appliance/system/version"); err == nil {
 		_ = decodeVCenterPayload(body, &appVer)
 	}
-
-	// 2. Fetch all ESXi hypervisor hosts
 	var hosts []vcHostSummary
-	if body, err := vcGet("/api/vcenter/host", "/rest/vcenter/host"); err == nil {
+	if body, err := vcAPIGet(ctx, httpClient, baseURL, sessionID, legacyAPI, "/api/vcenter/host", "/rest/vcenter/host"); err == nil {
 		_ = decodeVCenterPayload(body, &hosts)
 	}
-
-	// 3. Fetch VM inventory count (for visibility into hypervisor workload density)
 	var vms []vcVMSummary
-	if body, err := vcGet("/api/vcenter/vm", "/rest/vcenter/vm"); err == nil {
+	if body, err := vcAPIGet(ctx, httpClient, baseURL, sessionID, legacyAPI, "/api/vcenter/vm", "/rest/vcenter/vm"); err == nil {
 		_ = decodeVCenterPayload(body, &vms)
 	}
+
+	poweredOnVMs, vmsByHost := summarizeVCenterVMs(vms)
+	vcHostname := resolveVCenterHostname(target.Name, baseURL)
+	baseApp := defaultVCenterAppMeta(target.App)
+	vcVer := firstNonEmpty(strings.TrimSpace(appVer.Version), "unknown")
+	now := time.Now().UTC()
+
+	snapshots := make([]*model.Snapshot, 0, len(hosts)+1)
+	snapshots = append(snapshots, buildVCenterServerSnapshot(vcHostname, vcVer, appVer.Build, baseURL, agentVersion, baseApp, len(hosts), poweredOnVMs, now, start))
+	for i, h := range hosts {
+		snapshots = append(snapshots, buildESXiHostSnapshot(i, h, vcHostname, vcVer, baseURL, agentVersion, baseApp, vmsByHost[h.Host], now, start))
+	}
+	return snapshots, nil
+}
+
+func vcAPIGet(ctx context.Context, httpClient *http.Client, baseURL, sessionID string, legacyAPI bool, modernPath, legacyPath string) ([]byte, error) {
+	p := modernPath
+	if legacyAPI {
+		p = legacyPath
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+p, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("vmware-api-session-id", sessionID)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, fmt.Errorf("GET %s returned %d: %s", p, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
+}
+
+func summarizeVCenterVMs(vms []vcVMSummary) (int, map[string]int) {
 	poweredOnVMs := 0
 	vmsByHost := map[string]int{}
 	for _, vm := range vms {
@@ -143,18 +154,20 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 			vmsByHost[vm.Host]++
 		}
 	}
+	return poweredOnVMs, vmsByHost
+}
 
-	vcHostname := strings.TrimSpace(target.Name)
-	if vcHostname == "" {
-		if u, err := url.Parse(baseURL); err == nil && u.Hostname() != "" {
-			vcHostname = u.Hostname()
-		}
+func resolveVCenterHostname(targetName, baseURL string) string {
+	if h := strings.TrimSpace(targetName); h != "" {
+		return h
 	}
-	if vcHostname == "" {
-		vcHostname = "vcenter-server"
+	if u, err := url.Parse(baseURL); err == nil && u.Hostname() != "" {
+		return u.Hostname()
 	}
+	return "vcenter-server"
+}
 
-	baseApp := target.App
+func defaultVCenterAppMeta(baseApp model.AppMeta) model.AppMeta {
 	if baseApp.Name == "" {
 		baseApp.Name = "vmware-virtualization"
 	}
@@ -170,17 +183,12 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 	if baseApp.Criticality == "" {
 		baseApp.Criticality = "tier-1"
 	}
+	return baseApp
+}
 
-	now := time.Now().UTC()
-	var snapshots []*model.Snapshot
-
-	// Emit snapshot for the vCenter Server itself
-	vcVer := strings.TrimSpace(appVer.Version)
-	if vcVer == "" {
-		vcVer = "unknown"
-	}
+func buildVCenterServerSnapshot(vcHostname, vcVer, build, baseURL, agentVersion string, baseApp model.AppMeta, hostCount, poweredOnVMs int, now, start time.Time) *model.Snapshot {
 	vcPURL := fmt.Sprintf("pkg:generic/vmware/vcenter@%s", vcVer)
-	vcSnap := &model.Snapshot{
+	return &model.Snapshot{
 		SchemaVersion: "1.0",
 		AgentID:       "karon-vcenter-" + strings.ToLower(vcHostname),
 		AgentVersion:  agentVersion,
@@ -193,7 +201,7 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 			OSName:        "VMware vCenter Server",
 			OSVersion:     vcVer,
 			OSDistro:      "vcenter",
-			KernelVersion: appVer.Build,
+			KernelVersion: build,
 			Arch:          "amd64",
 			Platform:      "vcenter",
 			CPUs:          4,
@@ -206,13 +214,13 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 				User:           "vpxd",
 				Name:           "vpxd",
 				Exe:            "/usr/lib/vmware-vpx/vpxd",
-				Cmdline:        fmt.Sprintf("vpxd (managing %d ESXi hosts, %d powered-on VMs)", len(hosts), poweredOnVMs),
+				Cmdline:        fmt.Sprintf("vpxd (managing %d ESXi hosts, %d powered-on VMs)", hostCount, poweredOnVMs),
 				Cwd:            "/usr/lib/vmware-vpx",
 				ServedDir:      "/usr/lib/vmware-vpx",
 				Entrypoint:     "vpxd",
 				Runtime:        "vcenter",
 				RuntimeVersion: vcVer,
-				RuntimeDetail:  strings.TrimSpace(fmt.Sprintf("VMware vCenter Server %s build %s (%d ESXi hosts)", vcVer, appVer.Build, len(hosts))),
+				RuntimeDetail:  strings.TrimSpace(fmt.Sprintf("VMware vCenter Server %s build %s (%d ESXi hosts)", vcVer, build, hostCount)),
 				Framework:      "VMware vSphere",
 				ListeningPorts: []uint32{443},
 				StartedAt:      now,
@@ -244,102 +252,97 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 			DurationMS:    time.Since(start).Milliseconds(),
 		},
 	}
-	snapshots = append(snapshots, vcSnap)
+}
 
-	// Emit a snapshot per managed ESXi hypervisor host
-	for i, h := range hosts {
-		hName := firstNonEmpty(h.Name, h.Host, fmt.Sprintf("esxi-host-%d", i+1))
-		esxiVer := firstNonEmpty(h.Version, vcVer)
-		esxiPURL := fmt.Sprintf("pkg:generic/vmware/esxi@%s", esxiVer)
+func buildESXiHostSnapshot(i int, h vcHostSummary, vcHostname, vcVer, baseURL, agentVersion string, baseApp model.AppMeta, vmCount int, now, start time.Time) *model.Snapshot {
+	hName := firstNonEmpty(h.Name, h.Host, fmt.Sprintf("esxi-host-%d", i+1))
+	esxiVer := firstNonEmpty(h.Version, vcVer)
+	esxiPURL := fmt.Sprintf("pkg:generic/vmware/esxi@%s", esxiVer)
 
-		cpus := h.CPUs
-		if cpus <= 0 {
-			cpus = 32
-		}
-		memMB := h.MemoryMB
-		if memMB == 0 {
-			memMB = 131072
-		}
+	cpus := h.CPUs
+	if cpus <= 0 {
+		cpus = 32
+	}
+	memMB := h.MemoryMB
+	if memMB == 0 {
+		memMB = 131072
+	}
 
-		detail := fmt.Sprintf("VMware ESXi %s", esxiVer)
-		if h.Build != "" {
-			detail += " build " + h.Build
-		}
-		if h.ConnectionState != "" {
-			detail += " [" + h.ConnectionState + "]"
-		}
-		if cnt := vmsByHost[h.Host]; cnt > 0 {
-			detail += fmt.Sprintf(" (%d VMs)", cnt)
-		}
+	detail := fmt.Sprintf("VMware ESXi %s", esxiVer)
+	if h.Build != "" {
+		detail += " build " + h.Build
+	}
+	if h.ConnectionState != "" {
+		detail += " [" + h.ConnectionState + "]"
+	}
+	if vmCount > 0 {
+		detail += fmt.Sprintf(" (%d VMs)", vmCount)
+	}
 
-		esxiSnap := &model.Snapshot{
-			SchemaVersion: "1.0",
-			AgentID:       "karon-esxi-" + strings.ToLower(hName),
-			AgentVersion:  agentVersion,
-			CollectedAt:   now,
-			App:           baseApp,
-			Host: model.HostInfo{
-				Hostname:      hName,
-				MachineID:     "esxi-" + strings.ToLower(vcHostname) + "-" + strings.ToLower(firstNonEmpty(h.Host, hName)),
-				OS:            "esxi",
-				OSName:        "VMware ESXi",
-				OSVersion:     esxiVer,
-				OSDistro:      "esxi",
-				KernelVersion: h.Build,
-				Arch:          "amd64",
-				Platform:      "vmware-esxi",
-				CPUs:          cpus,
-				MemoryMB:      memMB,
+	return &model.Snapshot{
+		SchemaVersion: "1.0",
+		AgentID:       "karon-esxi-" + strings.ToLower(hName),
+		AgentVersion:  agentVersion,
+		CollectedAt:   now,
+		App:           baseApp,
+		Host: model.HostInfo{
+			Hostname:      hName,
+			MachineID:     "esxi-" + strings.ToLower(vcHostname) + "-" + strings.ToLower(firstNonEmpty(h.Host, hName)),
+			OS:            "esxi",
+			OSName:        "VMware ESXi",
+			OSVersion:     esxiVer,
+			OSDistro:      "esxi",
+			KernelVersion: h.Build,
+			Arch:          "amd64",
+			Platform:      "vmware-esxi",
+			CPUs:          cpus,
+			MemoryMB:      memMB,
+		},
+		Processes: []model.ProcessInfo{
+			{
+				PID:            200 + int32(i),
+				PPID:           1,
+				User:           "root",
+				Name:           "hostd",
+				Exe:            "/sbin/hostd",
+				Cmdline:        fmt.Sprintf("ESXi Hypervisor %s (vCenter: %s)", esxiVer, vcHostname),
+				Cwd:            "/vmfs/volumes",
+				ServedDir:      "/vmfs/volumes",
+				Entrypoint:     "hostd",
+				Runtime:        "esxi",
+				RuntimeVersion: esxiVer,
+				RuntimeDetail:  detail,
+				Framework:      "VMware ESXi Hypervisor",
+				ListeningPorts: []uint32{443, 902},
+				StartedAt:      now,
 			},
-			Processes: []model.ProcessInfo{
+		},
+		SBOM: model.CycloneDXBOM{
+			BOMFormat:   "CycloneDX",
+			SpecVersion: "1.5",
+			Version:     1,
+			Components: []model.CycloneDXComponent{
 				{
-					PID:            200 + int32(i),
-					PPID:           1,
-					User:           "root",
-					Name:           "hostd",
-					Exe:            "/sbin/hostd",
-					Cmdline:        fmt.Sprintf("ESXi Hypervisor %s (vCenter: %s)", esxiVer, vcHostname),
-					Cwd:            "/vmfs/volumes",
-					ServedDir:      "/vmfs/volumes",
-					Entrypoint:     "hostd",
-					Runtime:        "esxi",
-					RuntimeVersion: esxiVer,
-					RuntimeDetail:  detail,
-					Framework:      "VMware ESXi Hypervisor",
-					ListeningPorts: []uint32{443, 902},
-					StartedAt:      now,
-				},
-			},
-			SBOM: model.CycloneDXBOM{
-				BOMFormat:   "CycloneDX",
-				SpecVersion: "1.5",
-				Version:     1,
-				Components: []model.CycloneDXComponent{
-					{
-						BOMRef:  esxiPURL,
-						Type:    "operating-system",
-						Name:    "VMware ESXi",
-						Version: esxiVer,
-						PURL:    esxiPURL,
-						Properties: []model.CycloneDXProperty{
-							{Name: "karon:ecosystem", Value: "VMware-vSphere"},
-							{Name: "karon:source_dir", Value: "/vmfs/volumes"},
-							{Name: "karon:scanner", Value: "vcenter-api"},
-						},
+					BOMRef:  esxiPURL,
+					Type:    "operating-system",
+					Name:    "VMware ESXi",
+					Version: esxiVer,
+					PURL:    esxiPURL,
+					Properties: []model.CycloneDXProperty{
+						{Name: "karon:ecosystem", Value: "VMware-vSphere"},
+						{Name: "karon:source_dir", Value: "/vmfs/volumes"},
+						{Name: "karon:scanner", Value: "vcenter-api"},
 					},
 				},
 			},
-			Scanner: model.ScannerInfo{
-				SyftAvailable: false,
-				SyftVersion:   "vcenter-rest-api",
-				ScannedPaths:  []string{baseURL},
-				DurationMS:    time.Since(start).Milliseconds(),
-			},
-		}
-		snapshots = append(snapshots, esxiSnap)
+		},
+		Scanner: model.ScannerInfo{
+			SyftAvailable: false,
+			SyftVersion:   "vcenter-rest-api",
+			ScannedPaths:  []string{baseURL},
+			DurationMS:    time.Since(start).Milliseconds(),
+		},
 	}
-
-	return snapshots, nil
 }
 
 func vcLogin(ctx context.Context, httpClient *http.Client, baseURL, user, pass string) (token string, legacy bool, err error) {

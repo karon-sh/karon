@@ -110,273 +110,289 @@ func (a *RemediationAdvisor) Generate(ctx context.Context, detail *AppDetailResp
 	return brief
 }
 
+type briefVulnPkgKey struct {
+	name string
+	inst string
+	eco  string
+}
+
+type briefVulnPkgAgg struct {
+	pkgName   string
+	installed string
+	fixed     string
+	ecosystem string
+	sourceDir string
+	isKEV     bool
+	maxSev    string
+	cveIDs    []string
+}
+
+type briefRiskCounts struct {
+	score           int
+	kevCount        int
+	critCount       int
+	highCount       int
+	eolRuntimeCount int
+	eolOSCount      int
+}
+
 // BuildDeterministicBrief produces a zero-hallucination, air-gap-safe modernization & CVE remediation brief.
 func BuildDeterministicBrief(detail *AppDetailResponse) *RemediationBrief {
 	if detail == nil {
 		detail = &AppDetailResponse{}
 	}
-	now := time.Now().UTC()
 	brief := &RemediationBrief{
 		AppID:       detail.App.ID,
 		AppName:     detail.App.Name,
 		Environment: detail.App.Environment,
 		GeneratedBy: "karon-playbook-engine",
-		GeneratedAt: now.Format(time.RFC3339),
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		Steps:       []RemediationStep{},
 	}
 
-	score := 0
-	kevCount := 0
-	critCount := 0
-	highCount := 0
+	var counts briefRiskCounts
+	brief.Steps = append(brief.Steps, buildBriefVulnSteps(detail.Vulnerabilities, &counts)...)
+	brief.Steps = append(brief.Steps, buildBriefRuntimeEOLSteps(detail.Processes, &counts)...)
+	brief.Steps = append(brief.Steps, buildBriefOSEOLSteps(detail.App.Name, detail.Hosts, &counts)...)
+	brief.Steps = append(brief.Steps, buildBriefGovernanceSteps(detail.App, &counts)...)
 
-	// 1. Package vulnerability remediation steps (P0 for CISA KEV / CRITICAL, P1 for HIGH/MEDIUM)
-	type pkgKey struct {
-		name string
-		inst string
-		eco  string
-	}
-	type pkgAgg struct {
-		pkgName   string
-		installed string
-		fixed     string
-		ecosystem string
-		sourceDir string
-		isKEV     bool
-		maxSev    string
-		cveIDs    []string
-	}
-	byPkg := map[pkgKey]*pkgAgg{}
-	var pkgOrder []pkgKey
+	sortRemediationSteps(brief.Steps)
+	brief.RiskScore, brief.RiskRating = finalizeBriefRiskScore(counts.score, counts.kevCount)
+	brief.ExecutiveSummary = buildExecutiveSummary(detail, counts.kevCount, counts.critCount, counts.highCount, counts.eolRuntimeCount, counts.eolOSCount)
+	brief.MarkdownReport = renderRemediationMarkdown(brief)
+	return brief
+}
 
-	for _, v := range detail.Vulnerabilities {
-		if v.IsSuppressed {
+func buildBriefVulnSteps(vulns []VulnerabilitySummary, counts *briefRiskCounts) []RemediationStep {
+	byPkg := map[briefVulnPkgKey]*briefVulnPkgAgg{}
+	var pkgOrder []briefVulnPkgKey
+
+	for _, v := range vulns {
+		activeTargets, active := activeVulnTargetsForBrief(v)
+		if !active {
 			continue
-		}
-		var activeTargets []VulnImpactTarget
-		for _, br := range v.BlastRadius {
-			if (VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
-				continue
-			}
-			activeTargets = append(activeTargets, br)
-		}
-		if len(v.BlastRadius) > 0 && len(activeTargets) == 0 {
-			continue
-		}
-		if v.IsKEV {
-			kevCount++
-			score += 35
 		}
 		sev := strings.ToUpper(v.Severity)
-		switch sev {
-		case "CRITICAL":
-			critCount++
-			score += 20
-		case "HIGH":
-			highCount++
-			score += 8
-		case "MEDIUM":
-			score += 3
-		}
-
+		accumulateBriefVulnScore(v.IsKEV, sev, counts)
 		for _, br := range activeTargets {
-			k := pkgKey{name: br.PackageName, inst: br.InstalledVersion, eco: br.Ecosystem}
-			agg, exists := byPkg[k]
-			if !exists {
-				agg = &pkgAgg{
-					pkgName:   br.PackageName,
-					installed: br.InstalledVersion,
-					fixed:     br.FixedVersion,
-					ecosystem: br.Ecosystem,
-					sourceDir: br.SourceDir,
-					maxSev:    sev,
-				}
-				byPkg[k] = agg
-				pkgOrder = append(pkgOrder, k)
-			}
-			if v.IsKEV {
-				agg.isKEV = true
-			}
-			if severityRank(sev) < severityRank(agg.maxSev) {
-				agg.maxSev = sev
-			}
-			if br.FixedVersion != "" && (agg.fixed == "" || compareSemverStrings(br.FixedVersion, agg.fixed) > 0) {
-				agg.fixed = br.FixedVersion
-			}
-			if !containsStr(agg.cveIDs, v.ID) {
-				agg.cveIDs = append(agg.cveIDs, v.ID)
-			}
+			mergeBriefPkgAgg(byPkg, &pkgOrder, v.ID, v.IsKEV, sev, br)
 		}
 	}
 
+	steps := make([]RemediationStep, 0, len(pkgOrder))
 	for _, k := range pkgOrder {
-		agg := byPkg[k]
-		priority := "P1"
-		cat := "high-cve"
-		if agg.isKEV {
-			priority = "P0"
-			cat = "cisa-kev"
-		} else if agg.maxSev == "CRITICAL" {
-			priority = "P0"
-			cat = "critical-cve"
-		}
-
-		targetVer := agg.fixed
-		if targetVer == "" {
-			targetVer = "latest patched release"
-		}
-		title := fmt.Sprintf("Upgrade %s (%s → %s)", agg.pkgName, agg.installed, targetVer)
-		if agg.isKEV {
-			title = "PATCH ACTIVELY EXPLOITED KEV: " + title
-		}
-
-		impact := fmt.Sprintf("Eliminates %d %s vulnerability (%s)", len(agg.cveIDs), agg.maxSev, strings.Join(agg.cveIDs, ", "))
-		if agg.isKEV {
-			impact = "Actively exploited in the wild (CISA KEV) — " + impact
-		}
-		targetLoc := agg.ecosystem
-		if agg.sourceDir != "" {
-			targetLoc = fmt.Sprintf("%s · %s", agg.ecosystem, agg.sourceDir)
-		}
-
-		brief.Steps = append(brief.Steps, RemediationStep{
-			Priority: priority,
-			Category: cat,
-			Title:    title,
-			Impact:   impact,
-			Target:   targetLoc,
-			Action:   fmt.Sprintf("Update %s from %s to %s, rebuild/redeploy artifact, and verify Karon next sweep clears %s.", agg.pkgName, agg.installed, targetVer, strings.Join(agg.cveIDs, ", ")),
-			Command:  upgradeCommandForPackage(agg.ecosystem, agg.pkgName, agg.fixed),
-			CVEIDs:   agg.cveIDs,
-			IsKEV:    agg.isKEV,
-		})
+		steps = append(steps, makeBriefPkgStep(byPkg[k]))
 	}
+	return steps
+}
 
-	// 2. Runtime End-of-Life modernization steps
+func activeVulnTargetsForBrief(v VulnerabilitySummary) ([]VulnImpactTarget, bool) {
+	if v.IsSuppressed {
+		return nil, false
+	}
+	var activeTargets []VulnImpactTarget
+	for _, br := range v.BlastRadius {
+		if !(VEXStatement{Status: br.VEXStatus}).IsSuppressing() {
+			activeTargets = append(activeTargets, br)
+		}
+	}
+	if len(v.BlastRadius) > 0 && len(activeTargets) == 0 {
+		return nil, false
+	}
+	return activeTargets, true
+}
+
+func accumulateBriefVulnScore(isKEV bool, sev string, counts *briefRiskCounts) {
+	if isKEV {
+		counts.kevCount++
+		counts.score += 35
+	}
+	switch sev {
+	case "CRITICAL":
+		counts.critCount++
+		counts.score += 20
+	case "HIGH":
+		counts.highCount++
+		counts.score += 8
+	case "MEDIUM":
+		counts.score += 3
+	}
+}
+
+func mergeBriefPkgAgg(byPkg map[briefVulnPkgKey]*briefVulnPkgAgg, pkgOrder *[]briefVulnPkgKey, vulnID string, isKEV bool, sev string, br VulnImpactTarget) {
+	k := briefVulnPkgKey{name: br.PackageName, inst: br.InstalledVersion, eco: br.Ecosystem}
+	agg, exists := byPkg[k]
+	if !exists {
+		agg = &briefVulnPkgAgg{
+			pkgName: br.PackageName, installed: br.InstalledVersion, fixed: br.FixedVersion,
+			ecosystem: br.Ecosystem, sourceDir: br.SourceDir, maxSev: sev,
+		}
+		byPkg[k] = agg
+		*pkgOrder = append(*pkgOrder, k)
+	}
+	if isKEV {
+		agg.isKEV = true
+	}
+	if severityRank(sev) < severityRank(agg.maxSev) {
+		agg.maxSev = sev
+	}
+	if br.FixedVersion != "" && (agg.fixed == "" || compareSemverStrings(br.FixedVersion, agg.fixed) > 0) {
+		agg.fixed = br.FixedVersion
+	}
+	if !containsStr(agg.cveIDs, vulnID) {
+		agg.cveIDs = append(agg.cveIDs, vulnID)
+	}
+}
+
+func makeBriefPkgStep(agg *briefVulnPkgAgg) RemediationStep {
+	priority, cat := "P1", "high-cve"
+	if agg.isKEV {
+		priority, cat = "P0", "cisa-kev"
+	} else if agg.maxSev == "CRITICAL" {
+		priority, cat = "P0", "critical-cve"
+	}
+	targetVer := firstNonEmpty(agg.fixed, "latest patched release")
+	title := fmt.Sprintf("Upgrade %s (%s → %s)", agg.pkgName, agg.installed, targetVer)
+	if agg.isKEV {
+		title = "PATCH ACTIVELY EXPLOITED KEV: " + title
+	}
+	impact := fmt.Sprintf("Eliminates %d %s vulnerability (%s)", len(agg.cveIDs), agg.maxSev, strings.Join(agg.cveIDs, ", "))
+	if agg.isKEV {
+		impact = "Actively exploited in the wild (CISA KEV) — " + impact
+	}
+	targetLoc := agg.ecosystem
+	if agg.sourceDir != "" {
+		targetLoc = fmt.Sprintf("%s · %s", agg.ecosystem, agg.sourceDir)
+	}
+	return RemediationStep{
+		Priority: priority, Category: cat, Title: title, Impact: impact, Target: targetLoc,
+		Action:  fmt.Sprintf("Update %s from %s to %s, rebuild/redeploy artifact, and verify Karon next sweep clears %s.", agg.pkgName, agg.installed, targetVer, strings.Join(agg.cveIDs, ", ")),
+		Command: upgradeCommandForPackage(agg.ecosystem, agg.pkgName, agg.fixed),
+		CVEIDs:  agg.cveIDs,
+		IsKEV:   agg.isKEV,
+	}
+}
+
+func buildBriefRuntimeEOLSteps(procs []ProcessView, counts *briefRiskCounts) []RemediationStep {
 	seenRT := map[string]bool{}
-	eolRuntimeCount := 0
-	for _, p := range detail.Processes {
+	var steps []RemediationStep
+	for _, p := range procs {
 		rtKey := p.Runtime + "@" + p.RuntimeVersion
-		if (p.EOLStatus == "eol" || p.EOLStatus == "approaching") && !seenRT[rtKey] {
-			seenRT[rtKey] = true
-			eolRuntimeCount++
-			priority := "P1"
-			if p.EOLStatus == "eol" {
-				score += 20
-			} else {
-				priority = "P2"
-				score += 8
-			}
-			rec := p.LatestCycle
-			if rec == "" {
-				rec = "current LTS"
-			}
-			title := fmt.Sprintf("Modernize %s %s → %s", p.Runtime, p.RuntimeVersion, rec)
-			impact := fmt.Sprintf("Runtime %s since %s — receives no upstream security patches", strings.ToUpper(p.EOLStatus), p.EOLDate)
-			if p.EOLStatus == "approaching" {
-				impact = fmt.Sprintf("Runtime reaches End-of-Life on %s", p.EOLDate)
-			}
-			brief.Steps = append(brief.Steps, RemediationStep{
-				Priority: priority,
-				Category: "runtime-eol",
-				Title:    title,
-				Impact:   impact,
-				Target:   fmt.Sprintf("%s (%s)", p.Hostname, firstNonEmpty(p.ServedDir, p.Cwd, p.Entrypoint)),
-				Action:   runtimeMigrationGuidance(p.Runtime, p.RuntimeVersion, rec, p.Framework),
-				Command:  runtimeUpgradeSnippet(p.Runtime, rec),
-			})
+		if (p.EOLStatus != "eol" && p.EOLStatus != "approaching") || seenRT[rtKey] {
+			continue
 		}
-	}
-
-	// 3. Host Operating System EOL migration steps
-	seenOS := map[string]bool{}
-	eolOSCount := 0
-	for _, h := range detail.Hosts {
-		osKey := h.OSName + "@" + h.OSVersion
-		if (h.OSEOLStatus == "eol" || h.OSEOLStatus == "approaching") && !seenOS[osKey] {
-			seenOS[osKey] = true
-			eolOSCount++
-			priority := "P1"
-			if h.OSEOLStatus == "eol" {
-				score += 15
-			} else {
-				priority = "P2"
-				score += 5
-			}
-			rec := h.OSLatestCycle
-			if rec == "" {
-				rec = "supported OS release"
-			}
-			brief.Steps = append(brief.Steps, RemediationStep{
-				Priority: priority,
-				Category: "os-eol",
-				Title:    fmt.Sprintf("Replatform off EOL OS: %s %s → %s", h.OSName, h.OSVersion, rec),
-				Impact:   fmt.Sprintf("Operating system %s (%s) on %s (%s)", strings.ToUpper(h.OSEOLStatus), h.OSEOLDate, h.Hostname, h.Platform),
-				Target:   fmt.Sprintf("%s (%s/%s)", h.Hostname, h.Platform, h.Arch),
-				Action:   fmt.Sprintf("Migrate %s off %s %s onto %s (or containerize into a minimal supported base image) to restore OS kernel/OpenSSL security patching.", detail.App.Name, h.OSName, h.OSVersion, rec),
-			})
-		}
-	}
-
-	// 4. Shadow IT / Unmapped & Legacy Untouched Artifact governance
-	if detail.App.HasShadow {
-		score += 15
-		brief.Steps = append(brief.Steps, RemediationStep{
-			Priority: "P1",
-			Category: "shadow-it",
-			Title:    "Assign Formal Ownership or Decommission Shadow Workload",
-			Impact:   "Running in production outside configured application ownership rules (unmapped process).",
-			Target:   detail.App.Name,
-			Action:   "Confirm business owner and register an explicit `app_mappings` rule in `agent.yaml`, or inspect ingress/traffic logs for 14 days and schedule safe decommissioning.",
-		})
-	}
-	if detail.App.OldestArtifactDays >= 365 {
-		if detail.App.OldestArtifactDays >= 730 {
-			score += 10
+		seenRT[rtKey] = true
+		counts.eolRuntimeCount++
+		priority := "P1"
+		if p.EOLStatus == "eol" {
+			counts.score += 20
 		} else {
-			score += 5
+			priority = "P2"
+			counts.score += 8
 		}
-		years := float64(detail.App.OldestArtifactDays) / 365.0
-		brief.Steps = append(brief.Steps, RemediationStep{
-			Priority: "P2",
-			Category: "legacy-artifact",
-			Title:    fmt.Sprintf("Verify Build Reproducibility & CI/CD Pipeline (Deployed %.1f Years Ago)", years),
-			Impact:   fmt.Sprintf("Artifact on disk has not been rebuilt in %d days — high risk of broken build pipeline during emergency CVE patching.", detail.App.OldestArtifactDays),
-			Target:   detail.App.Name,
-			Action:   "Locate source repository, verify a clean rebuild in staging, and automate dependency updates before an urgent zero-day forces a blind patch.",
+		rec := firstNonEmpty(p.LatestCycle, "current LTS")
+		impact := fmt.Sprintf("Runtime %s since %s — receives no upstream security patches", strings.ToUpper(p.EOLStatus), p.EOLDate)
+		if p.EOLStatus == "approaching" {
+			impact = fmt.Sprintf("Runtime reaches End-of-Life on %s", p.EOLDate)
+		}
+		steps = append(steps, RemediationStep{
+			Priority: priority, Category: "runtime-eol",
+			Title:   fmt.Sprintf("Modernize %s %s → %s", p.Runtime, p.RuntimeVersion, rec),
+			Impact:  impact,
+			Target:  fmt.Sprintf("%s (%s)", p.Hostname, firstNonEmpty(p.ServedDir, p.Cwd, p.Entrypoint)),
+			Action:  runtimeMigrationGuidance(p.Runtime, p.RuntimeVersion, rec, p.Framework),
+			Command: runtimeUpgradeSnippet(p.Runtime, rec),
 		})
 	}
+	return steps
+}
 
-	// Sort steps: P0 -> P1 -> P2, KEV first within P0
-	sort.SliceStable(brief.Steps, func(i, j int) bool {
-		pi, pj := priorityRank(brief.Steps[i].Priority), priorityRank(brief.Steps[j].Priority)
+func buildBriefOSEOLSteps(appName string, hosts []HostSummary, counts *briefRiskCounts) []RemediationStep {
+	seenOS := map[string]bool{}
+	var steps []RemediationStep
+	for _, h := range hosts {
+		osKey := h.OSName + "@" + h.OSVersion
+		if (h.OSEOLStatus != "eol" && h.OSEOLStatus != "approaching") || seenOS[osKey] {
+			continue
+		}
+		seenOS[osKey] = true
+		counts.eolOSCount++
+		priority := "P1"
+		if h.OSEOLStatus == "eol" {
+			counts.score += 15
+		} else {
+			priority = "P2"
+			counts.score += 5
+		}
+		rec := firstNonEmpty(h.OSLatestCycle, "supported OS release")
+		steps = append(steps, RemediationStep{
+			Priority: priority, Category: "os-eol",
+			Title:  fmt.Sprintf("Replatform off EOL OS: %s %s → %s", h.OSName, h.OSVersion, rec),
+			Impact: fmt.Sprintf("Operating system %s (%s) on %s (%s)", strings.ToUpper(h.OSEOLStatus), h.OSEOLDate, h.Hostname, h.Platform),
+			Target: fmt.Sprintf("%s (%s/%s)", h.Hostname, h.Platform, h.Arch),
+			Action: fmt.Sprintf("Migrate %s off %s %s onto %s (or containerize into a minimal supported base image) to restore OS kernel/OpenSSL security patching.", appName, h.OSName, h.OSVersion, rec),
+		})
+	}
+	return steps
+}
+
+func buildBriefGovernanceSteps(app AppSummary, counts *briefRiskCounts) []RemediationStep {
+	var steps []RemediationStep
+	if app.HasShadow {
+		counts.score += 15
+		steps = append(steps, RemediationStep{
+			Priority: "P1", Category: "shadow-it",
+			Title:  "Assign Formal Ownership or Decommission Shadow Workload",
+			Impact: "Running in production outside configured application ownership rules (unmapped process).",
+			Target: app.Name,
+			Action: "Confirm business owner and register an explicit `app_mappings` rule in `agent.yaml`, or inspect ingress/traffic logs for 14 days and schedule safe decommissioning.",
+		})
+	}
+	if app.OldestArtifactDays >= 365 {
+		if app.OldestArtifactDays >= 730 {
+			counts.score += 10
+		} else {
+			counts.score += 5
+		}
+		years := float64(app.OldestArtifactDays) / 365.0
+		steps = append(steps, RemediationStep{
+			Priority: "P2", Category: "legacy-artifact",
+			Title:  fmt.Sprintf("Verify Build Reproducibility & CI/CD Pipeline (Deployed %.1f Years Ago)", years),
+			Impact: fmt.Sprintf("Artifact on disk has not been rebuilt in %d days — high risk of broken build pipeline during emergency CVE patching.", app.OldestArtifactDays),
+			Target: app.Name,
+			Action: "Locate source repository, verify a clean rebuild in staging, and automate dependency updates before an urgent zero-day forces a blind patch.",
+		})
+	}
+	return steps
+}
+
+func sortRemediationSteps(steps []RemediationStep) {
+	sort.SliceStable(steps, func(i, j int) bool {
+		pi, pj := priorityRank(steps[i].Priority), priorityRank(steps[j].Priority)
 		if pi != pj {
 			return pi < pj
 		}
-		if brief.Steps[i].IsKEV != brief.Steps[j].IsKEV {
-			return brief.Steps[i].IsKEV
+		if steps[i].IsKEV != steps[j].IsKEV {
+			return steps[i].IsKEV
 		}
-		return brief.Steps[i].Title < brief.Steps[j].Title
+		return steps[i].Title < steps[j].Title
 	})
+}
 
+func finalizeBriefRiskScore(score, kevCount int) (int, string) {
 	if score > 100 {
 		score = 100
 	}
-	brief.RiskScore = score
 	switch {
 	case score >= 70 || kevCount > 0:
-		brief.RiskRating = "CRITICAL"
+		return score, "CRITICAL"
 	case score >= 40:
-		brief.RiskRating = "HIGH"
+		return score, "HIGH"
 	case score >= 15:
-		brief.RiskRating = "MODERATE"
+		return score, "MODERATE"
 	default:
-		brief.RiskRating = "LOW"
+		return score, "LOW"
 	}
-
-	brief.ExecutiveSummary = buildExecutiveSummary(detail, kevCount, critCount, highCount, eolRuntimeCount, eolOSCount)
-	brief.MarkdownReport = renderRemediationMarkdown(brief)
-	return brief
 }
 
 func buildExecutiveSummary(detail *AppDetailResponse, kev, crit, high, eolRT, eolOS int) string {
@@ -408,16 +424,16 @@ func buildExecutiveSummary(detail *AppDetailResponse, kev, crit, high, eolRT, eo
 		strings.Join(signals, ", "), len(detail.Hosts), len(detail.Processes))
 }
 
-func upgradeCommandForPackage(ecosystem, pkg, fixed string) string {
-	eco := strings.ToLower(strings.TrimSpace(ecosystem))
-	ver := strings.TrimSpace(fixed)
-	switch {
-	case eco == "npm":
+type pkgUpgradeCmdBuilder func(pkg, ver string) string
+
+var ecosystemUpgradeBuilders = map[string]pkgUpgradeCmdBuilder{
+	"npm": func(pkg, ver string) string {
 		if ver != "" {
 			return fmt.Sprintf("npm install %s@%s && npm audit", pkg, ver)
 		}
 		return fmt.Sprintf("npm update %s && npm audit", pkg)
-	case eco == "maven":
+	},
+	"maven": func(pkg, ver string) string {
 		parts := strings.SplitN(pkg, ":", 2)
 		if len(parts) == 2 && ver != "" {
 			return fmt.Sprintf("<!-- pom.xml --> <dependency><groupId>%s</groupId><artifactId>%s</artifactId><version>%s</version></dependency>", parts[0], parts[1], ver)
@@ -426,57 +442,80 @@ func upgradeCommandForPackage(ecosystem, pkg, fixed string) string {
 			return fmt.Sprintf("mvn versions:use-dep-version -Dincludes=%s -DdepVersion=%s", pkg, ver)
 		}
 		return fmt.Sprintf("mvn versions:display-dependency-updates -Dincludes=%s", pkg)
-	case eco == "pypi":
+	},
+	"pypi": func(pkg, ver string) string {
 		if ver != "" {
 			return fmt.Sprintf("pip install --upgrade \"%s>=%s\"", pkg, ver)
 		}
 		return fmt.Sprintf("pip install --upgrade %s", pkg)
-	case eco == "go" || eco == "golang":
-		if ver != "" {
-			if strings.HasPrefix(ver, "V") {
-				ver = "v" + ver[1:]
-			} else if !strings.HasPrefix(ver, "v") {
-				ver = "v" + ver
-			}
-			return fmt.Sprintf("go get %s@%s && go mod tidy", pkg, ver)
-		}
-		return fmt.Sprintf("go get -u %s && go mod tidy", pkg)
-	case eco == "nuget":
+	},
+	"go":     buildGoUpgradeCmd,
+	"golang": buildGoUpgradeCmd,
+	"nuget": func(pkg, ver string) string {
 		if ver != "" {
 			return fmt.Sprintf("dotnet add package %s --version %s", pkg, ver)
 		}
 		return fmt.Sprintf("dotnet add package %s", pkg)
-	case eco == "crates.io" || eco == "cargo":
-		if ver != "" {
-			return fmt.Sprintf("cargo update -p %s --precise %s && cargo audit", pkg, ver)
-		}
-		return fmt.Sprintf("cargo update -p %s && cargo audit", pkg)
-	case eco == "packagist" || eco == "composer":
-		if ver != "" {
-			return fmt.Sprintf("composer require %s:^%s --with-all-dependencies && composer audit", pkg, ver)
-		}
-		return fmt.Sprintf("composer update %s && composer audit", pkg)
-	case eco == "rubygems" || eco == "gem":
-		return fmt.Sprintf("bundle update --conservative %s && bundle audit", pkg)
-	case eco == "conan":
+	},
+	"crates.io": buildCargoUpgradeCmd,
+	"cargo":     buildCargoUpgradeCmd,
+	"packagist": buildComposerUpgradeCmd,
+	"composer":  buildComposerUpgradeCmd,
+	"rubygems":  func(pkg, _ string) string { return fmt.Sprintf("bundle update --conservative %s && bundle audit", pkg) },
+	"gem":       func(pkg, _ string) string { return fmt.Sprintf("bundle update --conservative %s && bundle audit", pkg) },
+	"conan": func(pkg, ver string) string {
 		if ver != "" {
 			return fmt.Sprintf("conan install --requires=%s/%s --build=missing", pkg, ver)
 		}
 		return fmt.Sprintf("conan install --requires=%s --update", pkg)
-	case eco == "hex":
-		return fmt.Sprintf("mix deps.update %s", pkg)
-	case eco == "swifturl" || eco == "swift":
-		return fmt.Sprintf("swift package update %s", pkg)
+	},
+	"hex":      func(pkg, _ string) string { return fmt.Sprintf("mix deps.update %s", pkg) },
+	"swifturl": func(pkg, _ string) string { return fmt.Sprintf("swift package update %s", pkg) },
+	"swift":    func(pkg, _ string) string { return fmt.Sprintf("swift package update %s", pkg) },
+}
+
+func buildGoUpgradeCmd(pkg, ver string) string {
+	if ver == "" {
+		return fmt.Sprintf("go get -u %s && go mod tidy", pkg)
+	}
+	if strings.HasPrefix(ver, "V") {
+		ver = "v" + ver[1:]
+	} else if !strings.HasPrefix(ver, "v") {
+		ver = "v" + ver
+	}
+	return fmt.Sprintf("go get %s@%s && go mod tidy", pkg, ver)
+}
+
+func buildCargoUpgradeCmd(pkg, ver string) string {
+	if ver != "" {
+		return fmt.Sprintf("cargo update -p %s --precise %s && cargo audit", pkg, ver)
+	}
+	return fmt.Sprintf("cargo update -p %s && cargo audit", pkg)
+}
+
+func buildComposerUpgradeCmd(pkg, ver string) string {
+	if ver != "" {
+		return fmt.Sprintf("composer require %s:^%s --with-all-dependencies && composer audit", pkg, ver)
+	}
+	return fmt.Sprintf("composer update %s && composer audit", pkg)
+}
+
+func upgradeCommandForPackage(ecosystem, pkg, fixed string) string {
+	eco := strings.ToLower(strings.TrimSpace(ecosystem))
+	ver := strings.TrimSpace(fixed)
+	if fn, ok := ecosystemUpgradeBuilders[eco]; ok {
+		return fn(pkg, ver)
+	}
+	switch {
 	case strings.Contains(eco, "red hat") || strings.Contains(eco, "rhel") || strings.Contains(eco, "oracle"):
 		return fmt.Sprintf("sudo dnf upgrade -y %s", pkg)
 	case strings.Contains(eco, "ubuntu") || strings.Contains(eco, "debian"):
 		return fmt.Sprintf("sudo apt-get update && sudo apt-get install --only-upgrade -y %s", pkg)
 	case strings.Contains(eco, "alpine"):
 		return fmt.Sprintf("apk update && apk upgrade %s", pkg)
+	case ver != "":
+		return fmt.Sprintf("# Upgrade %s to %s", pkg, ver)
 	default:
-		if ver != "" {
-			return fmt.Sprintf("# Upgrade %s to %s", pkg, ver)
-		}
 		return fmt.Sprintf("# Upgrade %s to latest vendor-supported release", pkg)
 	}
 }

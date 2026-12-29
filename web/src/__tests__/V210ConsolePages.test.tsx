@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { api, setDemoRoleHeader } from '../api';
-import { CBOMPage } from '../components/CBOMPage';
-import { AIRadarPage } from '../components/AIRadarPage';
-import { CompliancePage } from '../components/CompliancePage';
-import { PoliciesPage } from '../components/PoliciesPage';
-import { CampaignsPage } from '../components/CampaignsPage';
-import { IntegrationsPage } from '../components/IntegrationsPage';
-import { OverviewPage } from '../components/OverviewPage';
-import { QuantumStatusBadge } from '../components/Badges';
+import { api, setDemoRoleHeader } from '../lib';
+import { CBOMPage } from '../pages/console/CBOMPage';
+import { AIRadarPage } from '../pages/console/AIRadarPage';
+import { CompliancePage } from '../pages/console/CompliancePage';
+import { PoliciesPage } from '../pages/console/PoliciesPage';
+import { CampaignsPage } from '../pages/console/CampaignsPage';
+import { IntegrationsPage } from '../pages/console/IntegrationsPage';
+import { OverviewPage } from '../pages/console/OverviewPage';
+import { QuantumStatusBadge } from '../components/ui';
 import App from '../App';
 
 function okJson(data: unknown) {

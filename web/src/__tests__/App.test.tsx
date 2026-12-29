@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
-import { parseRoute } from '../routes';
+import { parseRoute } from '../lib';
 
 const mockOverview = {
   total_apps: 2,

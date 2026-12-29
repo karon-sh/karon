@@ -46,7 +46,7 @@ type TLSConfig struct {
 // ZOSMFTarget configures agentless remote discovery of an IBM z/OS LPAR via z/OSMF or Zowe REST APIs.
 type ZOSMFTarget struct {
 	Name               string        `yaml:"name"`
-	URL                string        `yaml:"url"`                  // e.g. https://zosmf.corp.internal:10443
+	URL                string        `yaml:"url"` // e.g. https://zosmf.corp.internal:10443
 	Username           string        `yaml:"username,omitempty"`
 	Password           string        `yaml:"password,omitempty"`
 	Token              string        `yaml:"token,omitempty"`      // Optional Bearer / Zowe APIML JWT
@@ -122,7 +122,15 @@ func LoadConfig(path string) (*Config, error) {
 		expandConfigEnvs(cfg)
 	}
 
-	// Environment variable overrides (convenient for Docker / Kubernetes Downward API)
+	applyServerEnv(cfg)
+	applyTLSEnv(cfg)
+	applyTargetEnv(cfg)
+	normalizeLoadedConfig(cfg)
+
+	return cfg, nil
+}
+
+func applyServerEnv(cfg *Config) {
 	if v := os.Getenv("KARON_AGENT_ID"); v != "" {
 		cfg.AgentID = v
 	}
@@ -132,6 +140,42 @@ func LoadConfig(path string) (*Config, error) {
 	if v := os.Getenv("KARON_API_KEY"); v != "" {
 		cfg.APIKey = v
 	}
+	if v := os.Getenv("KARON_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			cfg.Interval = d
+		}
+	}
+	applyAppEnv(&cfg.App)
+	if v := strings.TrimSpace(os.Getenv("KARON_SPOOL_DIR")); v != "" {
+		cfg.SpoolDir = v
+	}
+	if envBool("KARON_NET_CONNTRACK") {
+		cfg.Scan.NetConntrack = true
+	}
+}
+
+func applyAppEnv(app *model.AppMeta) {
+	if v := os.Getenv("KARON_APP_NAME"); v != "" {
+		app.Name = v
+	}
+	if v := os.Getenv("KARON_ENV"); v != "" {
+		app.Environment = v
+	}
+	if v := os.Getenv("KARON_TEAM"); v != "" {
+		app.Team = v
+	}
+	if v := os.Getenv("KARON_OWNER"); v != "" {
+		app.Owner = v
+	}
+	if v := os.Getenv("KARON_BUSINESS_UNIT"); v != "" {
+		app.BusinessUnit = v
+	}
+	if v := os.Getenv("KARON_CRITICALITY"); v != "" {
+		app.Criticality = v
+	}
+}
+
+func applyTLSEnv(cfg *Config) {
 	if v := os.Getenv("KARON_CA_CERT"); v != "" {
 		cfg.TLS.CACert = v
 	}
@@ -144,41 +188,21 @@ func LoadConfig(path string) (*Config, error) {
 	if envBool("KARON_TLS_INSECURE") {
 		cfg.TLS.InsecureSkipVerify = true
 	}
-	if v := os.Getenv("KARON_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			cfg.Interval = d
-		}
-	}
-	if v := os.Getenv("KARON_APP_NAME"); v != "" {
-		cfg.App.Name = v
-	}
-	if v := os.Getenv("KARON_ENV"); v != "" {
-		cfg.App.Environment = v
-	}
-	if v := os.Getenv("KARON_TEAM"); v != "" {
-		cfg.App.Team = v
-	}
-	if v := os.Getenv("KARON_OWNER"); v != "" {
-		cfg.App.Owner = v
-	}
-	if v := os.Getenv("KARON_BUSINESS_UNIT"); v != "" {
-		cfg.App.BusinessUnit = v
-	}
-	if v := os.Getenv("KARON_CRITICALITY"); v != "" {
-		cfg.App.Criticality = v
-	}
-	if v := strings.TrimSpace(os.Getenv("KARON_SPOOL_DIR")); v != "" {
-		cfg.SpoolDir = v
-	}
-	if envBool("KARON_NET_CONNTRACK") {
-		cfg.Scan.NetConntrack = true
-	}
+}
+
+func applyTargetEnv(cfg *Config) {
+	applyOnPremTargetEnv(cfg)
+	applyServerlessTargetEnv(cfg)
+	applyCloudPaaSTargetEnv(cfg)
+}
+
+func applyOnPremTargetEnv(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("KARON_ZOSMF_URL")); v != "" {
 		zosApp := cfg.App
 		if zName := strings.TrimSpace(os.Getenv("KARON_ZOSMF_APP_NAME")); zName != "" {
 			zosApp.Name = zName
 		}
-		target := ZOSMFTarget{
+		cfg.ZOSMFTargets = append(cfg.ZOSMFTargets, ZOSMFTarget{
 			Name:               zosApp.Name,
 			URL:                v,
 			Username:           os.Getenv("KARON_ZOSMF_USER"),
@@ -186,8 +210,7 @@ func LoadConfig(path string) (*Config, error) {
 			Token:              os.Getenv("KARON_ZOSMF_TOKEN"),
 			InsecureSkipVerify: envBool("KARON_ZOSMF_INSECURE"),
 			App:                zosApp,
-		}
-		cfg.ZOSMFTargets = append(cfg.ZOSMFTargets, target)
+		})
 	}
 	if envBool("KARON_ZOSMF_ONLY") {
 		cfg.ZOSMFOnly = true
@@ -209,12 +232,11 @@ func LoadConfig(path string) (*Config, error) {
 	if envBool("KARON_VCENTER_ONLY") {
 		cfg.VCenterOnly = true
 	}
+}
+
+func applyServerlessTargetEnv(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("KARON_AWS_LAMBDA_REGIONS")); v != "" {
-		for _, reg := range strings.Split(v, ",") {
-			reg = strings.TrimSpace(reg)
-			if reg == "" {
-				continue
-			}
+		for _, reg := range splitTrimCSV(v) {
 			cfg.AWSLambdaTargets = append(cfg.AWSLambdaTargets, AWSLambdaTarget{
 				Region:      reg,
 				EndpointURL: os.Getenv("KARON_AWS_LAMBDA_ENDPOINT"),
@@ -226,15 +248,8 @@ func LoadConfig(path string) (*Config, error) {
 		cfg.AWSLambdaOnly = true
 	}
 	if proj := strings.TrimSpace(os.Getenv("KARON_GCP_PROJECT")); proj != "" {
-		regions := strings.TrimSpace(os.Getenv("KARON_GCP_REGIONS"))
-		if regions == "" {
-			regions = "-"
-		}
-		for _, reg := range strings.Split(regions, ",") {
-			reg = strings.TrimSpace(reg)
-			if reg == "" {
-				continue
-			}
+		regions := firstNonEmpty(strings.TrimSpace(os.Getenv("KARON_GCP_REGIONS")), "-")
+		for _, reg := range splitTrimCSV(regions) {
 			cfg.GCPServerlessTargets = append(cfg.GCPServerlessTargets, GCPServerlessTarget{
 				Project:     proj,
 				Region:      reg,
@@ -256,24 +271,48 @@ func LoadConfig(path string) (*Config, error) {
 	if envBool("KARON_AZURE_ONLY") {
 		cfg.AzureOnly = true
 	}
+}
+
+func applyCloudPaaSTargetEnv(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("KARON_AWS_PAAS_REGIONS")); v != "" {
-		for _, reg := range strings.Split(v, ",") {
-			if reg = strings.TrimSpace(reg); reg != "" {
-				cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "aws", Region: reg, App: cfg.App})
-			}
+		for _, reg := range splitTrimCSV(v) {
+			cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "aws", Region: reg, App: cfg.App})
 		}
 	}
 	if proj := strings.TrimSpace(os.Getenv("KARON_GCP_PAAS_PROJECT")); proj != "" {
 		reg := firstNonEmpty(os.Getenv("KARON_GCP_PAAS_REGION"), "-")
-		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "gcp", Project: proj, Region: reg, AccessToken: os.Getenv("GCP_ACCESS_TOKEN"), App: cfg.App})
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{
+			Provider:    "gcp",
+			Project:     proj,
+			Region:      reg,
+			AccessToken: os.Getenv("GCP_ACCESS_TOKEN"),
+			App:         cfg.App,
+		})
 	}
 	if sub := strings.TrimSpace(os.Getenv("KARON_AZURE_PAAS_SUBSCRIPTION_ID")); sub != "" {
-		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "azure", SubscriptionID: sub, AccessToken: os.Getenv("AZURE_ACCESS_TOKEN"), App: cfg.App})
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{
+			Provider:       "azure",
+			SubscriptionID: sub,
+			AccessToken:    os.Getenv("AZURE_ACCESS_TOKEN"),
+			App:            cfg.App,
+		})
 	}
 	if envBool("KARON_CLOUD_PAAS_ONLY") {
 		cfg.CloudPaaSOnly = true
 	}
+}
 
+func splitTrimCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func normalizeLoadedConfig(cfg *Config) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 60 * time.Second
 	}
@@ -284,8 +323,6 @@ func LoadConfig(path string) (*Config, error) {
 		cfg.Scan.SyftPath = "syft"
 	}
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
-
-	return cfg, nil
 }
 
 func envBool(key string) bool {
