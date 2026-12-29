@@ -1,0 +1,69 @@
+{
+  "go": {
+    "goos": "linux",
+    "goarch": "amd64",
+    "cgo": false
+  },
+  "boundaries": {
+    "layers": {
+      "kernel": [
+        "internal/model/**",
+        "internal/version/**"
+      ],
+      "agent": [
+        "internal/agent/**"
+      ],
+      "server": [
+        "internal/server/**"
+      ],
+      "pkg": [
+        "pkg/**"
+      ],
+      "cmd": [
+        "cmd/**"
+      ]
+    },
+    "rules": [
+      {
+        "from": "kernel",
+        "allow": [],
+        "reason": "Shared domain models and version metadata must remain dependency-free kernels with zero internal imports"
+      },
+      {
+        "from": "agent",
+        "disallow": [
+          "server",
+          "cmd",
+          "pkg"
+        ],
+        "reason": "karon-agent must stay decoupled from karon-server, CLI entrypoints, and public server facades to preserve its <10 MiB static footprint"
+      },
+      {
+        "from": "server",
+        "disallow": [
+          "agent",
+          "cmd"
+        ],
+        "reason": "karon-server core must never import host-inspection agent collectors or CLI entrypoints"
+      },
+      {
+        "from": "pkg",
+        "disallow": [
+          "cmd",
+          "agent"
+        ],
+        "reason": "Embeddable public packages (pkg/karonmodel, pkg/karonserver) must expose stable contracts without pulling CLI binaries or agent collectors"
+      },
+      {
+        "from": "cmd",
+        "allow": [
+          "agent",
+          "server",
+          "kernel",
+          "pkg"
+        ],
+        "reason": "CLI entrypoints may only compose agent, server, kernel, and public pkg layers"
+      }
+    ]
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "boundaries": {
+    "layers": {
+      "lib": [
+        "src/lib/**",
+        "src/data/**"
+      ],
+      "utils": [
+        "src/utils/**"
+      ],
+      "hooks": [
+        "src/hooks/**"
+      ],
+      "ui": [
+        "src/components/**",
+        "src/pages/**"
+      ]
+    },
+    "rules": [
+      {
+        "from": "lib",
+        "allow": [],
+        "reason": "Core API clients, domain types, routes, and static datasets must have zero upward dependencies on utils, hooks, or UI"
+      },
+      {
+        "from": "utils",
+        "allow": [
+          "lib"
+        ],
+        "reason": "Pure utility functions may depend only on core lib types and data, never on React hooks or UI components"
+      },
+      {
+        "from": "hooks",
+        "allow": [
+          "lib",
+          "utils"
+        ],
+        "reason": "React hooks may depend only on lib and pure utils, preventing circular coupling back into UI components"
+      },
+      {
+        "from": "ui",
+        "allow": [
+          "lib",
+          "utils",
+          "hooks"
+        ],
+        "reason": "UI components and pages may depend on lib, utils, and hooks while preserving unidirectional data flow"
+      }
+    ]
+  }
+}
