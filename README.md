@@ -48,26 +48,14 @@
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  subgraph Targets["Production Fleets (K8s DaemonSet · Docker · VMware · Windows · Linux · AIX · IBM Z / z/OS · Cloud Serverless)"]
-    P["Live Processes (Java, Kotlin, Node, Python, Go, .NET, COBOL, CICS, Db2, Rust, PHP, ...)"]
-    A["karon-agent / Agentless Collectors\n(/proc + cgroup K8s attribution + Syft/native SBOM + disk spool)"]
-    P -->|read-only inspect + on-host secret redaction| A
-  end
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/architecture/karon-runtime-architecture.dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/architecture/karon-runtime-architecture.light.svg" />
+  <img alt="Karon Runtime Architecture — Discovery, Ingestion, Enrichment & Trust Boundaries" src="./docs/architecture/karon-runtime-architecture.light.svg" />
+</picture>
 
-  subgraph Central["Central Server (karon-server · Non-Root UID 10001 · Multi-Replica HA)"]
-    API["HTTPS / Strict mTLS · OIDC SSO (Google/Entra/Okta) · RBAC · MCP"]
-    DB[("PostgreSQL HA (Advisory Locks) / SQLite\nApps · Hosts · Agents · SBOM · CVEs · OpenVEX · Audit")]
-    CVE["CVE / KEV / EPSS / EOL Engine\n(OSV.dev + Pinned Anchore Grype + Attack Paths)"]
-    API --> DB
-    CVE <--> DB
-  end
-
-  OUT["Ecosystem Integrations\nWeb Console · Slack · ServiceNow (Idempotent) · DX · Renovate · Claude/Copilot MCP · Prometheus/Grafana · OTLP · SIEM"]
-  A -->|"Gzipped CycloneDX 1.5 + Runtime Snapshot (mTLS)"| API
-  API --> OUT
-```
+> **Primary path:** `Target Workloads` → `karon-agent` *(read-only inspect & on-host redaction)* → `karon-server API` *(mTLS gzipped snapshot)* → `Inventory Store` *(PostgreSQL HA RLS / SQLite)* ↔ `CVE & EOL Engine` *(OSV.dev, Anchore Grype, CISA KEV, EPSS, EOL)* → `Web Console`.  
+> See [Architecture & Code Analysis](./docs/architecture/README.md) for the interactive offline diagram ([`karon-runtime-architecture.html`](./docs/architecture/karon-runtime-architecture.html)), Archify IR source, and Go/TypeScript module coupling, cycle, and hotspot analysis.
 
 ### Verified Enterprise Scale Benchmarks (`v1.2.0`)
 
