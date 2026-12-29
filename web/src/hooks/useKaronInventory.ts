@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, getDemoRoleHeader, setDemoRoleHeader } from '../api';
-import { IS_STATIC_SITE } from '../routes';
+import { api, getDemoRoleHeader, setDemoRoleHeader } from '../lib';
+import { IS_STATIC_SITE } from '../lib';
 import type {
   AppSummary,
   AuthStatus,
@@ -11,7 +11,7 @@ import type {
   RuntimeMatrixRow,
   SyncStatus,
   VulnerabilitySummary,
-} from '../types';
+} from '../lib';
 
 const DEFAULT_PREVIEW_TEAMS = ['fulfilment-eng', 'supply-chain', 'digital-experience', 'store-systems'];
 

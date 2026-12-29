@@ -22,7 +22,7 @@ import type {
   ProcessView,
   RuntimeMatrixRow,
   VulnerabilitySummary,
-} from '../types';
+} from '../lib';
 
 const severityArb = fc.constantFrom('CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN', '');
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as fc from 'fast-check';
-import { ErrorBoundary } from '../components/ErrorBoundary';
+import { ErrorBoundary } from '../components/ui';
 import {
   AgeBadge,
   CertStatusBadge,
@@ -18,9 +18,9 @@ import {
   SeverityBadge,
   ShadowBadge,
   VulnCountPills,
-} from '../components/Badges';
-import { OnboardModal } from '../components/OnboardModal';
-import { CommandPalette } from '../components/CommandPalette';
+} from '../components/ui';
+import { OnboardModal } from '../components/ui';
+import { CommandPalette } from '../components/ui';
 
 afterEach(() => {
   vi.unstubAllGlobals();

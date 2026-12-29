@@ -4,7 +4,7 @@ import type {
   ProcessView,
   RuntimeMatrixRow,
   VulnerabilitySummary,
-} from '../types';
+} from '../lib';
 
 export type LegacyFilterMode = 'all' | 'eol' | 'stale' | 'shadow';
 
@@ -77,6 +77,32 @@ export function countVulnerabilitySignals(
   return { kevCount, exploitableCount, loadedCount };
 }
 
+function matchesVulnSeverity(v: VulnerabilitySummary, normalizedSev: string): boolean {
+  if (normalizedSev === 'ALL') return true;
+  if (normalizedSev === 'KEV') return Boolean(v.is_kev);
+  if (normalizedSev === 'LOADED') return Boolean(v.confirmed_loaded);
+  if (normalizedSev === 'EXPLOITABLE') {
+    const epss = typeof v.epss_score === 'number' && Number.isFinite(v.epss_score) ? v.epss_score : 0;
+    return Boolean(v.is_kev) || epss >= 0.1;
+  }
+  return (v.severity || '').toUpperCase() === normalizedSev;
+}
+
+function includesLower(value: string | undefined | null, q: string): boolean {
+  return (value || '').toLowerCase().includes(q);
+}
+
+function matchesVulnQuery(v: VulnerabilitySummary, q: string): boolean {
+  if (!q) return true;
+  if (includesLower(v.id, q) || includesLower(v.summary, q)) return true;
+  if ((v.aliases || []).some((a) => includesLower(a, q))) return true;
+  return (v.blast_radius || []).some(
+    (b) =>
+      Boolean(b) &&
+      (includesLower(b.package_name, q) || includesLower(b.app_name, q) || includesLower(b.hostname, q))
+  );
+}
+
 /**
  * Filters vulnerabilities by severity/signal pill and free-text query (CVE ID, summary, aliases, blast radius).
  */
@@ -89,35 +115,7 @@ export function filterVulnerabilities(
   const normalizedSev = (sevFilter || 'ALL').toUpperCase();
   const q = (search || '').trim().toLowerCase();
 
-  return list.filter((v) => {
-    if (!v) return false;
-    if (normalizedSev === 'KEV') {
-      if (!v.is_kev) return false;
-    } else if (normalizedSev === 'EXPLOITABLE') {
-      const epss = typeof v.epss_score === 'number' && Number.isFinite(v.epss_score) ? v.epss_score : 0;
-      if (!v.is_kev && epss < 0.1) return false;
-    } else if (normalizedSev === 'LOADED') {
-      if (!v.confirmed_loaded) return false;
-    } else if (normalizedSev !== 'ALL' && (v.severity || '').toUpperCase() !== normalizedSev) {
-      return false;
-    }
-
-    if (q) {
-      return (
-        (v.id || '').toLowerCase().includes(q) ||
-        (v.summary || '').toLowerCase().includes(q) ||
-        (v.aliases || []).some((a) => (a || '').toLowerCase().includes(q)) ||
-        (v.blast_radius || []).some(
-          (b) =>
-            Boolean(b) &&
-            ((b.package_name || '').toLowerCase().includes(q) ||
-              (b.app_name || '').toLowerCase().includes(q) ||
-              (b.hostname || '').toLowerCase().includes(q))
-        )
-      );
-    }
-    return true;
-  });
+  return list.filter((v) => Boolean(v) && matchesVulnSeverity(v, normalizedSev) && matchesVulnQuery(v, q));
 }
 
 /**

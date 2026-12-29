@@ -7,7 +7,7 @@ import {
   stripBase,
   withBase,
   type AppView,
-} from '../routes';
+} from '../lib';
 import { readInitialAppId, readInitialTab, VALID_TABS } from '../hooks/useKaronNavigation';
 
 const VALID_KINDS = new Set<AppView['kind']>([
@@ -76,7 +76,7 @@ describe('Property-Based Tests: routes.ts & navigation parsing', () => {
   it('stripBase(withBase(relPath)) round-trip normalizes relative paths under non-root BASE_URL', async () => {
     vi.stubEnv('BASE_URL', '/karon');
     vi.resetModules();
-    const mod = await import('../routes');
+    const mod = await import('../lib');
     expect(mod.BASE_PATH).toBe('/karon/');
     expect(mod.stripBase('/karon')).toBe('/');
     expect(mod.stripBase('/karon/')).toBe('/');
@@ -109,7 +109,7 @@ describe('Property-Based Tests: routes.ts & navigation parsing', () => {
     // With external demo URL set
     vi.stubGlobal('__KARON_DEMO_URL__', 'https://demo.karon.sh');
     vi.resetModules();
-    const mod = await import('../routes');
+    const mod = await import('../lib');
     expect(mod.IS_STATIC_SITE).toBe(true);
 
     fc.assert(

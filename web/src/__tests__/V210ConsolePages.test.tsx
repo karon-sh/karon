@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { api, setDemoRoleHeader } from '../api';
-import { CBOMPage } from '../components/CBOMPage';
-import { AIRadarPage } from '../components/AIRadarPage';
-import { CompliancePage } from '../components/CompliancePage';
-import { PoliciesPage } from '../components/PoliciesPage';
-import { QuantumStatusBadge } from '../components/Badges';
+import { api, setDemoRoleHeader } from '../lib';
+import { CBOMPage } from '../pages/console/CBOMPage';
+import { AIRadarPage } from '../pages/console/AIRadarPage';
+import { CompliancePage } from '../pages/console/CompliancePage';
+import { PoliciesPage } from '../pages/console/PoliciesPage';
+import { QuantumStatusBadge } from '../components/ui';
 
 function okJson(data: unknown) {
   return new Response(JSON.stringify(data), {

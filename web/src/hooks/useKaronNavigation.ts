@@ -8,7 +8,7 @@ import {
   stripBase,
   withBase,
   type AppView,
-} from '../routes';
+} from '../lib';
 
 export type Tab =
   | 'overview'
@@ -93,6 +93,40 @@ export interface KaronNavigationState {
   goHome: () => void;
 }
 
+function resolveConsoleBasePath(): string {
+  const currentRel = stripBase(window.location.pathname);
+  if (isDemoHost() && (currentRel === '/' || currentRel === '')) {
+    return withBase('/');
+  }
+  if (currentRel === '/app' || currentRel.startsWith('/app/')) {
+    return window.location.pathname;
+  }
+  return withBase('/app');
+}
+
+function buildConsoleUrl(nextTab: Tab, nextAppId: string | null): string {
+  const basePath = resolveConsoleBasePath();
+  const params = new URLSearchParams();
+  if (nextTab !== 'overview' || nextAppId) {
+    params.set('tab', nextTab);
+  }
+  if (nextAppId) {
+    params.set('app', nextAppId);
+  }
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+function pushUrlIfChanged(targetUrl: string, scrollToTop = false): void {
+  const currentUrl = `${window.location.pathname}${window.location.search}`;
+  if (currentUrl !== targetUrl) {
+    window.history.pushState({}, '', targetUrl);
+  }
+  if (scrollToTop) {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }
+}
+
 export function useKaronNavigation(): KaronNavigationState {
   const [view, setView] = useState<AppView>(() => parseRoute(window.location.pathname));
   const [tab, setTab] = useState<Tab>(() => readInitialTab());
@@ -101,26 +135,7 @@ export function useKaronNavigation(): KaronNavigationState {
   const [searchOpen, setSearchOpen] = useState(false);
 
   const pushConsoleUrl = useCallback((nextTab: Tab, nextAppId: string | null) => {
-    const currentRel = stripBase(window.location.pathname);
-    const basePath =
-      isDemoHost() && (currentRel === '/' || currentRel === '')
-        ? withBase('/')
-        : currentRel === '/app' || currentRel.startsWith('/app/')
-          ? window.location.pathname
-          : withBase('/app');
-    const params = new URLSearchParams();
-    if (nextTab !== 'overview' || nextAppId) {
-      params.set('tab', nextTab);
-    }
-    if (nextAppId) {
-      params.set('app', nextAppId);
-    }
-    const qs = params.toString();
-    const targetUrl = qs ? `${basePath}?${qs}` : basePath;
-    const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (currentUrl !== targetUrl) {
-      window.history.pushState({}, '', targetUrl);
-    }
+    pushUrlIfChanged(buildConsoleUrl(nextTab, nextAppId));
   }, []);
 
   const navigateTab = useCallback(
@@ -187,59 +202,39 @@ export function useKaronNavigation(): KaronNavigationState {
         window.location.assign(buildExternalDemoUrl(initialTab));
         return;
       }
-      const nextTab: Tab = initialTab && VALID_TABS.has(initialTab) ? (initialTab as Tab) : tab;
-      if (initialTab && VALID_TABS.has(initialTab)) {
+      const isValidInitial = Boolean(initialTab && VALID_TABS.has(initialTab));
+      const nextTab: Tab = isValidInitial ? (initialTab as Tab) : tab;
+      if (isValidInitial) {
         setTab(nextTab);
         setSelectedAppId(null);
       }
       setView({ kind: 'app' });
-      const appPath = withBase('/app');
       const qs = nextTab !== 'overview' ? `?tab=${encodeURIComponent(nextTab)}` : '';
-      const targetUrl = `${appPath}${qs}`;
-      if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
-        window.history.pushState({}, '', targetUrl);
-      }
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      pushUrlIfChanged(`${withBase('/app')}${qs}`, true);
     },
     [tab]
   );
 
   const openPlatform = useCallback(() => {
     setView({ kind: 'platform' });
-    const p = withBase('/platform');
-    if (`${window.location.pathname}${window.location.search}` !== p) {
-      window.history.pushState({}, '', p);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    pushUrlIfChanged(withBase('/platform'), true);
   }, []);
 
   const openPricing = useCallback(() => {
     setView({ kind: 'pricing' });
-    const p = withBase('/pricing');
-    if (`${window.location.pathname}${window.location.search}` !== p) {
-      window.history.pushState({}, '', p);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    pushUrlIfChanged(withBase('/pricing'), true);
   }, []);
 
   const openInsights = useCallback((slug?: string) => {
     const cleanSlug = slug?.trim() || undefined;
     setView({ kind: 'insights', slug: cleanSlug });
-    const p = cleanSlug ? withBase(`/insights/${cleanSlug}`) : withBase('/insights');
-    if (`${window.location.pathname}${window.location.search}` !== p) {
-      window.history.pushState({}, '', p);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    pushUrlIfChanged(cleanSlug ? withBase(`/insights/${cleanSlug}`) : withBase('/insights'), true);
   }, []);
 
   const openDocs = useCallback((slug = 'getting-started') => {
     const cleanSlug = slug.trim() || 'getting-started';
     setView({ kind: 'docs', slug: cleanSlug });
-    const docsPath = withBase(`/docs/${cleanSlug}`);
-    if (`${window.location.pathname}${window.location.search}` !== docsPath) {
-      window.history.pushState({}, '', docsPath);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    pushUrlIfChanged(withBase(`/docs/${cleanSlug}`), true);
   }, []);
 
   const goHome = useCallback(() => {
@@ -248,11 +243,7 @@ export function useKaronNavigation(): KaronNavigationState {
       return;
     }
     setView({ kind: 'home' });
-    const homePath = withBase('/');
-    if (`${window.location.pathname}${window.location.search}` !== homePath) {
-      window.history.pushState({}, '', homePath);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    pushUrlIfChanged(withBase('/'), true);
   }, []);
 
   return {

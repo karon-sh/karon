@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fc from 'fast-check';
-import { api, encodePathSegment, getDemoRoleHeader, setDemoRoleHeader } from '../api';
+import { api, encodePathSegment, getDemoRoleHeader, setDemoRoleHeader } from '../lib';
 
 // Strings rich with URL-breaking characters (&, ?, #, /, %, =, spaces, Unicode, dot-segments)
 const urlHostileStringArb = fc.oneof(

@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { HostsPage } from '../components/HostsPage';
-import { VulnerabilitiesPage } from '../components/VulnerabilitiesPage';
-import { CompliancePage } from '../components/CompliancePage';
-import { PoliciesPage } from '../components/PoliciesPage';
-import { PosturePage } from '../components/PosturePage';
-import { LicensesPage } from '../components/LicensesPage';
-import { ScorecardsPage } from '../components/ScorecardsPage';
-import { AppsPage } from '../components/AppsPage';
-import { RuntimesPage } from '../components/RuntimesPage';
-import { LegacyRadarPage } from '../components/LegacyRadarPage';
-import { ChangesPage } from '../components/ChangesPage';
-import { ComponentsPage } from '../components/ComponentsPage';
+import { HostsPage } from '../pages/console/HostsPage';
+import { VulnerabilitiesPage } from '../pages/console/VulnerabilitiesPage';
+import { CompliancePage } from '../pages/console/CompliancePage';
+import { PoliciesPage } from '../pages/console/PoliciesPage';
+import { PosturePage } from '../pages/console/PosturePage';
+import { LicensesPage } from '../pages/console/LicensesPage';
+import { ScorecardsPage } from '../pages/console/ScorecardsPage';
+import { AppsPage } from '../pages/console/AppsPage';
+import { RuntimesPage } from '../pages/console/RuntimesPage';
+import { LegacyRadarPage } from '../pages/console/LegacyRadarPage';
+import { ChangesPage } from '../pages/console/ChangesPage';
+import { ComponentsPage } from '../pages/console/ComponentsPage';
 import App from '../App';
-import type { AppSummary, HostSummary, ProcessView, RuntimeMatrixRow, VulnerabilitySummary } from '../types';
+import type { AppSummary, HostSummary, ProcessView, RuntimeMatrixRow, VulnerabilitySummary } from '../lib';
 
 function okJson(data: unknown) {
   return new Response(JSON.stringify(data), {
