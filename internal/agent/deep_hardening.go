@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"runtime"
 	"strings"
 
@@ -97,7 +96,7 @@ func AuditDeepHardening(host model.HostInfo, procs []model.ProcessInfo, opts Dee
 var errFileTooLarge = errors.New("file exceeds safety size cap")
 
 func readDeepHardeningFile(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openSafeReadOnly(path)
 	if err != nil {
 		return nil, err
 	}

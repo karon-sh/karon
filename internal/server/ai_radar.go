@@ -18,6 +18,7 @@ type AIRadarSummary struct {
 	ExposedMCPServers     int `json:"exposed_mcp_servers"`
 	AIDataFlowRisks       int `json:"ai_data_flow_risks"`
 	MLBOMModels           int `json:"ml_bom_models"`
+	ServingNowModels      int `json:"serving_now_models,omitempty"`
 	ShadowAIFindings      int `json:"shadow_ai_findings"`
 }
 
@@ -40,6 +41,7 @@ type AILocalModelView struct {
 	User           string   `json:"user,omitempty"`
 	ListeningPorts []uint32 `json:"listening_ports,omitempty"`
 	UnsafeFormat   bool     `json:"unsafe_format,omitempty"`
+	ServingNow     bool     `json:"serving_now,omitempty"`
 	RiskLevel      string   `json:"risk_level"` // CRITICAL, HIGH, MEDIUM, LOW
 	Detail         string   `json:"detail,omitempty"`
 }
@@ -144,6 +146,11 @@ type aiSaasAcc struct {
 	seenSDK   map[string]bool
 }
 
+type aiMLModelRef struct {
+	purl   string
+	srcDir string
+}
+
 type aiRadarState struct {
 	report               *AIRadarReport
 	appByID              map[string]AppSummary
@@ -158,6 +165,7 @@ type aiRadarState struct {
 	mcpSDKsByApp         map[string][]string
 	mcpSDKSeen           map[string]bool
 	seenMLModel          map[string]bool
+	mlModelMetaByIdx     map[int]aiMLModelRef
 	datastoresByApp      map[string][]string
 	datastoreSeen        map[string]bool
 	egressProvidersByApp map[string]map[string]bool
@@ -222,6 +230,7 @@ func newAIRadarState(apps []AppSummary, preHosts []HostSummary, acc AccessContex
 		mcpSDKsByApp:         map[string][]string{},
 		mcpSDKSeen:           map[string]bool{},
 		seenMLModel:          map[string]bool{},
+		mlModelMetaByIdx:     map[int]aiMLModelRef{},
 		datastoresByApp:      map[string][]string{},
 		datastoreSeen:        map[string]bool{},
 		egressProvidersByApp: map[string]map[string]bool{},
@@ -411,6 +420,8 @@ func (s *Store) scanAIComponents(ctx context.Context, tenantID string, st *aiRad
 			st.recordSaaSLLMSDK(app, name, ver, purl, eco, provider, loadedInt != 0)
 		}
 	}
+	_ = rows.Close()
+	s.enrichAIRadarServingNow(ctx, tenantID, st)
 }
 
 func (s *Store) findMatchedAIComponentNames(ctx context.Context, tenantID string) []string {
@@ -449,6 +460,7 @@ func (st *aiRadarState) recordMLBOMModel(app AppSummary, hostID, name, ver, purl
 		risk = "HIGH"
 		detail = fmt.Sprintf("Unsafe pickle-based model format (%s) allows arbitrary code execution on load", fmtLabel)
 	}
+	st.mlModelMetaByIdx[len(st.report.LocalModels)] = aiMLModelRef{purl: purl, srcDir: srcDir}
 	st.report.LocalModels = append(st.report.LocalModels, AILocalModelView{
 		Kind: "ml_bom_model", AppID: app.ID, AppName: app.Name, Environment: app.Environment, Team: app.Team,
 		HostID: hostID, Hostname: st.hostNameByID[hostID], Platform: st.hostPlatformByID[hostID],
@@ -764,6 +776,13 @@ func (st *aiRadarState) finalizeSummary() {
 		}
 		return st.report.LocalModels[i].ModelName < st.report.LocalModels[j].ModelName
 	})
+	servingNowCount := 0
+	for _, m := range st.report.LocalModels {
+		if m.ServingNow {
+			servingNowCount++
+		}
+	}
+	st.report.Summary.ServingNowModels = servingNowCount
 	st.report.Summary.TotalAIApps = len(st.aiAppIDs)
 	st.report.Summary.SaaSLLMSDKApps = len(st.report.SaaSLLMWorkloads)
 	st.report.Summary.AIDataFlowRisks = len(st.report.AIDataFlowPaths)

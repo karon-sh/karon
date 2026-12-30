@@ -47,6 +47,7 @@ export function AiRadarHeaderAndKpis({
 
   const localInference = summary?.local_inference_servers ?? 0;
   const mlBomModels = summary?.ml_bom_models ?? 0;
+  const servingNowModels = summary?.serving_now_models ?? 0;
   const exposedMCP = summary?.exposed_mcp_servers ?? 0;
   const dataFlowRisks = summary?.ai_data_flow_risks ?? dataFlowPaths.length;
 
@@ -54,7 +55,7 @@ export function AiRadarHeaderAndKpis({
     <>
       <AiRadarBanner shadowFindings={summary?.shadow_ai_findings ?? 0} generatedAt={report.generated_at} />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
           <div className="text-[11px] font-medium text-slate-400">Total AI Apps</div>
           <div className="mt-1 font-mono text-2xl font-bold text-white">{summary?.total_ai_apps ?? 0}</div>
@@ -74,6 +75,19 @@ export function AiRadarHeaderAndKpis({
           <div className="mt-0.5 text-[10px] text-slate-400">
             {localInference} servers · {mlBomModels} models
           </div>
+        </button>
+
+        <button
+          onClick={() => onSelectTab('local')}
+          className={`rounded-xl border p-4 text-left transition ${
+            servingNowModels > 0
+              ? 'border-emerald-500/45 bg-emerald-950/20 hover:border-emerald-400/60'
+              : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-emerald-300">Serving Now (VRAM)</div>
+          <div className="mt-1 font-mono text-2xl font-bold text-emerald-200">{servingNowModels}</div>
+          <div className="mt-0.5 text-[10px] text-emerald-300/75">Active GPU-loaded models</div>
         </button>
 
         <button

@@ -23,6 +23,13 @@ const CHECK_LABELS: Record<string, string> = {
   'infra-control-exposed': 'Exposed Infra Control Plane',
   'shadow-ai-exposed': 'Shadow AI / Unauth LLM Endpoint',
   'unsafe-ml-pickle': 'Unsafe Pickle ML Weights',
+  'ipv6-imds-egress': 'IPv6 IMDS Egress',
+  'ecs-task-metadata-egress': 'ECS Task Metadata Egress',
+  'linux-sshd-weak-config': 'Weak Linux SSHD Effective Config',
+  'linux-systemd-hardening': 'Weak Linux Systemd Service Hardening',
+  'iis-custom-errors-off': 'IIS Custom Errors Disabled',
+  'iis-elevated-apppool': 'IIS Elevated AppPool Identity',
+  'iis-weak-tls-schannel': 'IIS Weak TLS / Schannel Protocol',
 };
 
 export function PosturePage({ onSelectApp }: Props) {

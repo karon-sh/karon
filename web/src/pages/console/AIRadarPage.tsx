@@ -51,7 +51,17 @@ function filterSaas(items: AISaaSLLMWorkload[], q: string): AISaaSLLMWorkload[] 
 
 function filterLocal(items: AILocalModelView[], q: string): AILocalModelView[] {
   return items.filter((m) =>
-    matchesFields(q, [m.app_name, m.hostname, m.runtime, m.framework, m.model_name, m.model_format, m.kind, m.detail])
+    matchesFields(q, [
+      m.app_name,
+      m.hostname,
+      m.runtime,
+      m.framework,
+      m.model_name,
+      m.model_format,
+      m.kind,
+      m.detail,
+      m.serving_now ? 'serving now vram' : '',
+    ])
   );
 }
 

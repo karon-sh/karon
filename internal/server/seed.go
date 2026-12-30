@@ -81,6 +81,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 
 	snapshots := append(demoCoreWorkloads(now), demoExtendedWorkloads(now)...)
 	for i := range snapshots {
+		appendSeedTLSCBOMComponents(&snapshots[i])
 		appID, err := store.IngestSnapshot(ctx, &snapshots[i])
 		if err != nil {
 			return err
@@ -254,25 +255,32 @@ func demoCoreWorkloads(now time.Time) []model.Snapshot {
 			},
 			TLSCerts: []model.TLSCertInfo{
 				{
-					Port:            8443,
-					Source:          "loopback-tls",
-					SubjectCN:       "erp-legacy.corp.internal",
-					Issuer:          "Internal Legacy CA v1",
-					NotBefore:       daysAgo(400).Format(time.RFC3339),
-					NotAfter:        now.Add(-4 * 24 * time.Hour).Format(time.RFC3339),
-					DaysUntilExpiry: -4,
-					IsExpired:       true,
-					IsSelfSigned:    false,
-					SignatureAlgo:   "SHA1-RSA",
-					WeakAlgo:        true,
-					Status:          "expired",
-					ProcessName:     "java",
-					ServedDir:       "/opt/tomcat-erp/webapps",
-					PublicKeyAlgo:   "RSA",
-					KeySizeBits:     1024,
-					TLSVersion:      "TLS 1.1",
-					CipherSuite:     "TLS_RSA_WITH_AES_128_CBC_SHA",
-					QuantumStatus:   "weak_classic",
+					Port:                     8443,
+					Source:                   "loopback-tls",
+					SubjectCN:                "erp-legacy.corp.internal",
+					Issuer:                   "Internal Legacy CA v1",
+					NotBefore:                daysAgo(400).Format(time.RFC3339),
+					NotAfter:                 now.Add(-4 * 24 * time.Hour).Format(time.RFC3339),
+					DaysUntilExpiry:          -4,
+					IsExpired:                true,
+					IsSelfSigned:             false,
+					SignatureAlgo:            "SHA1-RSA",
+					WeakAlgo:                 true,
+					Status:                   "expired",
+					ProcessName:              "java",
+					ServedDir:                "/opt/tomcat-erp/webapps",
+					PublicKeyAlgo:            "RSA",
+					KeySizeBits:              1024,
+					TLSVersion:               "TLS 1.1",
+					CipherSuite:              "TLS_RSA_WITH_AES_128_CBC_SHA",
+					QuantumStatus:            "weak_classic",
+					ChainVerified:            false,
+					ChainLength:              1,
+					ChainError:               "unknown_authority",
+					LegacyTLSFallback:        true,
+					LegacyTLSVersion:         "TLS 1.0",
+					ClassicalFallbackAllowed: true,
+					HopScope:                 "local_listener",
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/opt/tomcat-erp/webapps"}, DurationMS: 610},
@@ -342,8 +350,8 @@ func demoCoreWorkloads(now time.Time) []model.Snapshot {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					compLic("library", "next", "13.4.12", "pkg:npm/next@13.4.12", "npm", "/app/storefront", "syft", "MIT"),
-					compLic("library", "axios", "1.5.1", "pkg:npm/axios@1.5.1", "npm", "/app/storefront", "syft", "MIT"),
+					compLicStaticallyImported("library", "next", "13.4.12", "pkg:npm/next@13.4.12", "npm", "/app/storefront", "syft", "MIT"),
+					compLicStaticallyImported("library", "axios", "1.5.1", "pkg:npm/axios@1.5.1", "npm", "/app/storefront", "syft", "MIT"),
 					compLic("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/app/storefront", "syft", "MIT"),
 					compLic("library", "express", "4.18.2", "pkg:npm/express@4.18.2", "npm", "/app/storefront", "syft", "MIT"),
 				},
@@ -428,9 +436,9 @@ func demoCoreWorkloads(now time.Time) []model.Snapshot {
 				Version:     1,
 				Components: []model.CycloneDXComponent{
 					compLic("library", "fastapi", "0.104.1", "pkg:pypi/fastapi@0.104.1", "PyPI", "/opt/pricing-engine", "syft", "MIT"),
-					compLic("library", "cryptography", "41.0.4", "pkg:pypi/cryptography@41.0.4", "PyPI", "/opt/pricing-engine", "syft", "Apache-2.0 OR BSD-3-Clause"),
+					compLicLoadedAndImported("library", "cryptography", "41.0.4", "pkg:pypi/cryptography@41.0.4", "PyPI", "/opt/pricing-engine", "syft", "Apache-2.0 OR BSD-3-Clause"),
 					compLic("library", "urllib3", "2.0.4", "pkg:pypi/urllib3@2.0.4", "PyPI", "/opt/pricing-engine", "syft", "MIT"),
-					compLic("library", "jinja2", "3.1.2", "pkg:pypi/jinja2@3.1.2", "PyPI", "/opt/pricing-engine", "syft", "BSD-3-Clause"),
+					compLicStaticallyImported("library", "jinja2", "3.1.2", "pkg:pypi/jinja2@3.1.2", "PyPI", "/opt/pricing-engine", "syft", "BSD-3-Clause"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/opt/pricing-engine"}, DurationMS: 380},
@@ -444,6 +452,16 @@ func demoCoreWorkloads(now time.Time) []model.Snapshot {
 					PID:         2841,
 					ProcessName: "python3",
 					ServedDir:   "/opt/pricing-engine",
+				},
+				{
+					CheckID:     "linux-sshd-weak-config",
+					Severity:    "HIGH",
+					Title:       "Weak effective OpenSSH server configuration (PermitRootLogin yes, PasswordAuthentication yes)",
+					Detail:      "Effective sshd configuration on bm-gpu-pricing-01.corp.internal permits direct root login and password authentication on network-reachable port 22.",
+					Remediation: "Set PermitRootLogin no and PasswordAuthentication no in /etc/ssh/sshd_config.d/99-hardening.conf and reload sshd.",
+					PID:         0,
+					ProcessName: "sshd",
+					ServedDir:   "/etc/ssh",
 				},
 			},
 		},
@@ -877,4 +895,73 @@ func compLicLoaded(ctype, name, ver, purl, eco, srcDir, scanner, licenseID strin
 	c := compLic(ctype, name, ver, purl, eco, srcDir, scanner, licenseID)
 	c.Properties = append(c.Properties, model.CycloneDXProperty{Name: "karon:loaded_in_memory", Value: "true"})
 	return c
+}
+
+func compLicStaticallyImported(ctype, name, ver, purl, eco, srcDir, scanner, licenseID string) model.CycloneDXComponent {
+	c := compLic(ctype, name, ver, purl, eco, srcDir, scanner, licenseID)
+	c.Properties = append(c.Properties,
+		model.CycloneDXProperty{Name: "karon:statically_imported", Value: "true"},
+		model.CycloneDXProperty{Name: "karon:reachability_evidence", Value: "entrypoint_import_graph"},
+	)
+	return c
+}
+
+func compLicLoadedAndImported(ctype, name, ver, purl, eco, srcDir, scanner, licenseID string) model.CycloneDXComponent {
+	c := compLicLoaded(ctype, name, ver, purl, eco, srcDir, scanner, licenseID)
+	c.Properties = append(c.Properties,
+		model.CycloneDXProperty{Name: "karon:statically_imported", Value: "true"},
+		model.CycloneDXProperty{Name: "karon:reachability_evidence", Value: "entrypoint_import_graph"},
+	)
+	return c
+}
+
+// appendSeedTLSCBOMComponents emits CycloneDX 1.6 cryptographic-asset components for
+// seeded TLS certificates carrying v2.3.0 handshake, chain, fallback, or hop-scope metadata
+// so mergeSnapshotTLSProperties projects them with zero DB schema migrations.
+func appendSeedTLSCBOMComponents(snap *model.Snapshot) {
+	if snap == nil || len(snap.TLSCerts) == 0 {
+		return
+	}
+	appID := makeAppID(snap.App.Name, snap.App.Environment)
+	for _, tc := range snap.TLSCerts {
+		if tc.KeyExchangeGroup == "" && !tc.HybridPQC && !tc.ChainVerified && tc.ChainLength == 0 &&
+			tc.ChainError == "" && !tc.LegacyTLSFallback && !tc.ClassicalFallbackAllowed && tc.HopScope == "" {
+			continue
+		}
+		snap.SBOM.SpecVersion = "1.6"
+		view := TLSCertView{
+			AppID:                    appID,
+			Hostname:                 snap.Host.Hostname,
+			Port:                     tc.Port,
+			SubjectCN:                tc.SubjectCN,
+			Issuer:                   tc.Issuer,
+			NotBefore:                tc.NotBefore,
+			NotAfter:                 tc.NotAfter,
+			SignatureAlgo:            tc.SignatureAlgo,
+			WeakAlgo:                 tc.WeakAlgo,
+			PublicKeyAlgo:            tc.PublicKeyAlgo,
+			KeySizeBits:              tc.KeySizeBits,
+			TLSVersion:               tc.TLSVersion,
+			CipherSuite:              tc.CipherSuite,
+			QuantumStatus:            classifyServerTLSCertInfoQuantumStatus(tc),
+			KeyExchangeGroup:         tc.KeyExchangeGroup,
+			HybridPQC:                tc.HybridPQC,
+			ChainVerified:            tc.ChainVerified,
+			ChainLength:              tc.ChainLength,
+			ChainError:               tc.ChainError,
+			LegacyTLSFallback:        tc.LegacyTLSFallback,
+			LegacyTLSVersion:         tc.LegacyTLSVersion,
+			ClassicalFallbackAllowed: tc.ClassicalFallbackAllowed,
+			HopScope:                 tc.HopScope,
+		}
+		pub := tc.PublicKeyAlgo
+		if pub == "" {
+			pub = inferAlgoFromSignature(tc.SignatureAlgo)
+		}
+		certComp := buildServerCertCBOMAsset(view, pub, pub, view.QuantumStatus, "", "")
+		if tc.ServedDir != "" {
+			certComp.Properties = append(certComp.Properties, model.CycloneDXProperty{Name: "karon:source_dir", Value: tc.ServedDir})
+		}
+		snap.SBOM.Components = append(snap.SBOM.Components, certComp)
+	}
 }

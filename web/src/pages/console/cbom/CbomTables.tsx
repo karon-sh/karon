@@ -1,6 +1,7 @@
 import { Cpu, Lock } from 'lucide-react';
 import type { CBOMCryptoLibrary, TLSCertView } from '../../../lib';
 import { CertStatusBadge, EnvBadge, QuantumStatusBadge } from '../../../components/ui';
+import { CbomCertSignalBadges, CbomLibPqcBadges } from './CbomBadges';
 
 export function CbomCertsTable({
   certs,
@@ -69,6 +70,7 @@ export function CbomCertsTable({
                   <div className="max-w-[220px] truncate text-[10px] text-slate-500" title={cert.cipher_suite || ''}>
                     {cert.cipher_suite || '—'}
                   </div>
+                  <CbomCertSignalBadges cert={cert} />
                 </td>
                 <td className="px-4 py-2.5">
                   <CertStatusBadge status={cert.status} days={cert.days_until_expiry} />
@@ -168,6 +170,7 @@ export function CbomLibrariesTable({
                 </td>
                 <td className="px-4 py-2.5">
                   <QuantumStatusBadge status={lib.quantum_status} />
+                  <CbomLibPqcBadges lib={lib} />
                 </td>
               </tr>
             ))}

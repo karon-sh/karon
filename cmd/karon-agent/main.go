@@ -25,6 +25,8 @@ import (
 
 const defaultEnrollDir = "/var/lib/karon/pki"
 
+var applyLandlockFn = agent.ApplyLandlock
+
 type cliOptions struct {
 	ShowVersion     bool
 	ConfigPath      string
@@ -59,10 +61,13 @@ type cliOptions struct {
 	NetConntrack     bool
 	ProbeAIVRAM      bool
 	ProbeTLSFallback bool
-	EnrollToken     string
-	EnrollDir       string
-	Once            bool
-	DryRun          bool
+	EnrollToken          string
+	EnrollDir            string
+	LandlockMode         string
+	LandlockEnvAllowRead string
+	LandlockAllowRead    string
+	Once                 bool
+	DryRun               bool
 }
 
 func main() {
@@ -119,12 +124,22 @@ func parseCLIFlags(args []string, getenv func(string) string, stderr io.Writer) 
 	fs.BoolVar(&opts.ProbeTLSFallback, "probe-tls-fallback", false, "Opt-in read-only secondary TLS probe for legacy TLS 1.0/1.1 and classical non-PQC fallback")
 	fs.StringVar(&opts.EnrollToken, "enroll-token", getenv("KARON_ENROLL_TOKEN"), "Optional short-lived bootstrap token for 1-click host-scoped mTLS certificate enrollment")
 	fs.StringVar(&opts.EnrollDir, "enroll-dir", getenv("KARON_ENROLL_DIR"), "Directory to persist enrolled mTLS client cert/key & CA for zero-restart rotation")
+	var cliLandlockMode string
+	var cliLandlockAllowRead string
+	fs.StringVar(&cliLandlockMode, "landlock", "", "Linux Landlock LSM read-only scoping mode: auto, strict, or off (default: auto)")
+	fs.StringVar(&cliLandlockAllowRead, "landlock-allow-read", "", "Comma-separated extra read-only paths allowed under Landlock")
 	fs.BoolVar(&opts.Once, "once", false, "Run a single discovery & submission cycle and exit")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
+	opts.LandlockMode = strings.TrimSpace(cliLandlockMode)
+	if opts.LandlockMode == "" {
+		opts.LandlockMode = strings.TrimSpace(getenv("KARON_LANDLOCK"))
+	}
+	opts.LandlockEnvAllowRead = strings.TrimSpace(getenv("KARON_LANDLOCK_ALLOW_READ"))
+	opts.LandlockAllowRead = strings.TrimSpace(cliLandlockAllowRead)
 	return opts, nil
 }
 
@@ -258,6 +273,14 @@ func applyCLIOverrides(cfg *agent.Config, opts *cliOptions) {
 	if opts.ProbeTLSFallback {
 		cfg.Scan.ProbeTLSFallback = true
 	}
+	if strings.TrimSpace(opts.LandlockMode) != "" {
+		cfg.Landlock.Mode = strings.TrimSpace(opts.LandlockMode)
+	}
+	cfg.Landlock.AllowRead = agent.MergeAllowRead(
+		cfg.Landlock.AllowRead,
+		agent.ParseAllowReadCSV(opts.LandlockEnvAllowRead),
+		agent.ParseAllowReadCSV(opts.LandlockAllowRead),
+	)
 }
 
 func resolveEnrollDir(enrollDir string) string {
@@ -365,6 +388,10 @@ func runWithHTTPClient(args []string, getenv func(string) string, stdout, stderr
 		return 1
 	}
 	applyCLIOverrides(cfg, opts)
+	if err := initLandlock(cfg, opts); err != nil {
+		fmt.Fprintf(stderr, "karon-agent: %v\n", err)
+		return 1
+	}
 
 	// Optional 1-click bootstrap enrollment: mints host-scoped mTLS client cert & persists under --enroll-dir.
 	if strings.TrimSpace(opts.EnrollToken) != "" {
@@ -586,6 +613,35 @@ func runWithHTTPClient(args []string, getenv func(string) string, stdout, stderr
 	defer stop()
 	runDaemon(ctx)
 	return 0
+}
+
+func initLandlock(cfg *agent.Config, opts *cliOptions) error {
+	llMode, err := agent.NormalizeLandlockMode(cfg.Landlock.Mode)
+	if err != nil {
+		return err
+	}
+	cfg.Landlock.Mode = llMode
+
+	var effectiveEnrollDir string
+	if strings.TrimSpace(opts.EnrollToken) != "" || strings.TrimSpace(opts.EnrollDir) != "" {
+		effectiveEnrollDir = resolveEnrollDir(opts.EnrollDir)
+	}
+	if llMode != agent.LandlockModeOff {
+		if err := agent.PrepareLandlockWriteDirs(cfg.SpoolDir, effectiveEnrollDir); err != nil {
+			if llMode == agent.LandlockModeStrict {
+				return fmt.Errorf("landlock write dir setup: %w", err)
+			}
+			log.Printf("[karon-agent] warning: landlock write dir setup: %v", err)
+		}
+	}
+	if _, err := applyLandlockFn(cfg, agent.LandlockOptions{
+		ConfigPath: opts.ConfigPath,
+		EnrollDir:  effectiveEnrollDir,
+		ScanImage:  opts.ScanImage,
+	}); err != nil {
+		return fmt.Errorf("landlock: %w", err)
+	}
+	return nil
 }
 
 func jitterDuration(base time.Duration, rng *rand.Rand) time.Duration {

@@ -109,6 +109,7 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 		hostsSet := map[string]bool{}
 		bestReach := "local-only"
 		anyLoaded := false
+		anyStaticallyImported := false
 		teamVEXStatus := ""
 		seenAnyVEX := false
 		firstAnyVEXOwnerAllowed := false
@@ -125,6 +126,9 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 				hostsSet[br.HostID] = true
 				if br.LoadedInMemory {
 					anyLoaded = true
+				}
+				if br.StaticallyImported {
+					anyStaticallyImported = true
 				}
 				if br.Exposure == "internet-exposed" {
 					bestReach = "internet-exposed"
@@ -145,6 +149,7 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 			v.AffectedHosts = len(hostsSet)
 			v.Reachability = bestReach
 			v.ConfirmedLoaded = anyLoaded
+			v.StaticallyImported = anyStaticallyImported
 			// Recompute VEX visibility strictly from the caller's team targets (never leak another team's VEX).
 			if teamVEXStatus == "" {
 				v.VEXStatus = ""

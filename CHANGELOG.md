@@ -2,6 +2,11 @@
 
 All notable changes to Karon are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+### Added
+- **Linux Landlock LSM Read-Only Filesystem Scoping (`--landlock=auto|strict|off`, `--landlock-allow-read`, `internal/agent/landlock_linux.go`, `internal/agent/sensitive_path.go`)**: Pure-Go (`CGO_ENABLED=0`, zero new Go dependencies) Linux 5.13+ Landlock kernel sandboxing via `AllThreadsSyscall` that enforces read-only access on minimal system/app roots and explicit safe `/etc` subpaths, kernel-blocks `/home`, `/root`, `/etc/shadow`, `.ssh`, `.aws`, and `.kube`, grants zero write rights by default (bounded RW only for explicitly configured `spool_dir`/`enroll_dir`), and pairs with cross-platform `IsSensitivePathBlocked` protection across macOS, Windows, and AIX. Live-verified on Linux 7.0.14 Landlock ABI v8 (`EACCES`).
+- **`v2.3.0` Runtime & Intelligence Console UI Badges (`internal/server/v230_sbom_enrich.go`, `web/src/pages/console/`)**: Zero-migration read projections from `snapshots.raw_sbom_json` and console UI badges surfacing `STATICALLY IMPORTED` reachability alongside `CONFIRMED LOADED`, `SERVING NOW (VRAM)` AI Radar indicators, CBOM Hybrid PQC (`X25519MLKEM768`), Chain Verified/Unverified, Legacy TLS / Classical Fallback, East-West Hop, `PQC FFI: liboqs` (`ML-KEM`, `ML-DSA`), and friendly Posture labels for `ipv6-imds-egress`, `ecs-task-metadata-egress`, `linux-sshd-weak-config`, `linux-systemd-hardening`, and IIS deep hardening checks, plus enriched `--seed-demo` data.
+
 ## [2.3.0] - 2026-12-30
 ### Added (Community-Sourced Runtime Depth, AI & PQC Intelligence - Apache-2.0)
 - **Entrypoint-to-Symbol Static Reachability (`internal/agent/reachability_static.go`)**: Pure-JS/Node.js, Pure-Python, and Go (`debug/buildinfo` + AST) static import graph analysis stamping `karon:statically_imported=true` on CycloneDX components while preserving the `<10 MiB` RAM budget and 100% read-only guarantees.

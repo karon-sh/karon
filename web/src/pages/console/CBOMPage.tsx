@@ -39,6 +39,15 @@ function filterCerts(certs: TLSCertView[], statusFilter: CbomStatusFilter, q: st
       c.signature_algo,
       c.tls_version,
       c.cipher_suite,
+      c.key_exchange_group,
+      c.hop_scope,
+      c.legacy_tls_version,
+      c.chain_error,
+      c.hybrid_pqc ? 'hybrid pqc' : '',
+      c.legacy_tls_fallback ? 'legacy tls fallback' : '',
+      c.classical_fallback_allowed ? 'classical fallback' : '',
+      c.chain_verified === true ? 'chain verified' : '',
+      c.chain_verified === false || c.chain_error ? 'chain unverified' : '',
     ])
   );
 }
@@ -52,6 +61,9 @@ function filterLibs(libs: CBOMCryptoLibrary[], statusFilter: CbomStatusFilter, q
       lib.app_name,
       lib.hostname,
       lib.ecosystem,
+      lib.pqc_provider,
+      lib.pqc_ffi ? 'pqc ffi' : '',
+      ...(lib.pqc_algorithms || []),
     ])
   );
 }

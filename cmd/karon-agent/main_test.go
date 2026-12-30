@@ -363,6 +363,15 @@ func TestJitterDurationBounds(t *testing.T) {
 func TestRunEndToEndWiring(t *testing.T) {
 	prev := runtime.GOMAXPROCS(0)
 	defer runtime.GOMAXPROCS(prev)
+	prevLL := applyLandlockFn
+	applyLandlockFn = func(cfg *agent.Config, opts agent.LandlockOptions) (agent.LandlockResult, error) {
+		plan, err := agent.BuildLandlockPlan(cfg, opts)
+		if err != nil {
+			return agent.LandlockResult{}, err
+		}
+		return agent.LandlockResult{Mode: plan.Mode, Skipped: true}, nil
+	}
+	defer func() { applyLandlockFn = prevLL }()
 
 	// 1. --version prints normalized version and exits 0
 	var out, errBuf bytes.Buffer
@@ -467,6 +476,116 @@ func TestRunEndToEndWiring(t *testing.T) {
 	errBuf.Reset()
 	if code := run([]string{"--config", badCfgPath, "--once", "--dry-run"}, func(string) string { return "" }, &out, &errBuf); code != 1 {
 		t.Fatalf("invalid TLS config exit code = %d, want 1", code)
+	}
+}
+
+func TestLandlockCLIFlagPrecedenceAndWiring(t *testing.T) {
+	prev := runtime.GOMAXPROCS(0)
+	defer runtime.GOMAXPROCS(prev)
+
+	// 1. CLI --landlock overrides KARON_LANDLOCK env and YAML; allow-read merges deterministically.
+	yamlPath := filepath.Join(t.TempDir(), "agent.yaml")
+	if err := os.WriteFile(yamlPath, []byte("landlock:\n  mode: off\n  allow_read:\n    - /data/yaml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var capturedCfg *agent.Config
+	var capturedOpts agent.LandlockOptions
+	prevLL := applyLandlockFn
+	applyLandlockFn = func(cfg *agent.Config, opts agent.LandlockOptions) (agent.LandlockResult, error) {
+		cp := *cfg
+		capturedCfg = &cp
+		capturedOpts = opts
+		return agent.LandlockResult{Mode: cfg.Landlock.Mode}, nil
+	}
+	defer func() { applyLandlockFn = prevLL }()
+
+	env := map[string]string{
+		"KARON_LANDLOCK":            "strict",
+		"KARON_LANDLOCK_ALLOW_READ": "/data/env1,/data/yaml",
+	}
+	getenv := func(k string) string { return env[k] }
+
+	var out, errBuf bytes.Buffer
+	code := run([]string{
+		"--config", yamlPath,
+		"--landlock", "auto",
+		"--landlock-allow-read", "/data/cli1, /data/env1",
+		"--once",
+		"--dry-run",
+		"--zosmf-only",
+	}, getenv, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("run() exit code = %d, stderr=%s", code, errBuf.String())
+	}
+	if capturedCfg == nil {
+		t.Fatal("expected applyLandlockFn to be invoked")
+	}
+	if capturedCfg.Landlock.Mode != agent.LandlockModeAuto {
+		t.Fatalf("CLI mode override = %q, want auto", capturedCfg.Landlock.Mode)
+	}
+	wantAllow := []string{"/data/yaml", "/data/env1", "/data/cli1"}
+	if strings.Join(capturedCfg.Landlock.AllowRead, ",") != strings.Join(wantAllow, ",") {
+		t.Fatalf("merged allow_read = %v, want %v", capturedCfg.Landlock.AllowRead, wantAllow)
+	}
+	if capturedOpts.ConfigPath != yamlPath {
+		t.Fatalf("capturedOpts.ConfigPath = %q, want %q", capturedOpts.ConfigPath, yamlPath)
+	}
+	if capturedOpts.EnrollDir != "" {
+		t.Fatalf("expected empty EnrollDir when enrollment not configured, got %q", capturedOpts.EnrollDir)
+	}
+
+	// 2. Env overrides YAML when CLI --landlock is omitted.
+	capturedCfg = nil
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"--config", yamlPath, "--once", "--dry-run", "--zosmf-only"}, getenv, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("env override run() exit code = %d, stderr=%s", code, errBuf.String())
+	}
+	if capturedCfg.Landlock.Mode != agent.LandlockModeStrict {
+		t.Fatalf("env mode override = %q, want strict", capturedCfg.Landlock.Mode)
+	}
+
+	// 3. Invalid --landlock mode exits 1 with clear message.
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"--landlock", "bogus", "--once", "--dry-run", "--zosmf-only"}, func(string) string { return "" }, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("invalid --landlock exit code = %d, want 1", code)
+	}
+	if !strings.Contains(errBuf.String(), "invalid landlock mode") {
+		t.Fatalf("expected invalid mode error on stderr, got %q", errBuf.String())
+	}
+
+	// 4. --enroll-token without --enroll-dir passes defaultEnrollDir to Landlock options.
+	capturedOpts = agent.LandlockOptions{}
+	applyLandlockFn = func(cfg *agent.Config, opts agent.LandlockOptions) (agent.LandlockResult, error) {
+		capturedOpts = opts
+		return agent.LandlockResult{}, errors.New("stop-after-capture")
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"--enroll-token", "tok-1", "--landlock", "off", "--once", "--dry-run"}, func(string) string { return "" }, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("expected exit 1 on applyLandlock error, got %d", code)
+	}
+	if capturedOpts.EnrollDir != defaultEnrollDir {
+		t.Fatalf("EnrollDir with --enroll-token = %q, want %q", capturedOpts.EnrollDir, defaultEnrollDir)
+	}
+
+	// 5. Real strict failure on non-Linux exits 1 with ErrLandlockUnsupported.
+	if runtime.GOOS != "linux" {
+		applyLandlockFn = agent.ApplyLandlock
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"--landlock", "strict", "--once", "--dry-run", "--zosmf-only"}, func(string) string { return "" }, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("non-Linux --landlock=strict exit code = %d, want 1", code)
+		}
+		if !strings.Contains(errBuf.String(), "landlock") {
+			t.Fatalf("expected landlock error on stderr, got %q", errBuf.String())
+		}
 	}
 }
 

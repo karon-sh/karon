@@ -104,7 +104,9 @@ scan:
   use_syft: true
 EOF
 
-"$TMP_DIR/karon-agent" --config="$TMP_DIR/agent.yaml" --once
+# Scope Landlock read-only access to the testenv workspace and temp dir so Linux CI runners
+# executing under /home/runner/... and inspecting $TMP_DIR/demo-go-svc work under default auto mode.
+"$TMP_DIR/karon-agent" --config="$TMP_DIR/agent.yaml" --landlock-allow-read="${ROOT_DIR}/testenv,${TMP_DIR}" --once
 
 echo "==> [5/5] Verifying discovered apps, runtimes, served folders, SBOMs, and UI..."
 UI_STATUS="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/")"
@@ -244,7 +246,7 @@ if [ "$KEEP_RUNNING" = true ]; then
   echo " Running workloads: demo-node-api (:19001), demo-python-svc (:19002), demo-go-svc (:19003)"
   echo " Press Ctrl+C to stop all services cleanly."
   echo "=================================================================="
-  "$TMP_DIR/karon-agent" --config="$TMP_DIR/agent.yaml" --interval=15s &
+  "$TMP_DIR/karon-agent" --config="$TMP_DIR/agent.yaml" --landlock-allow-read="${ROOT_DIR}/testenv,${TMP_DIR}" --interval=15s &
   PIDS+=($!)
   wait
 fi

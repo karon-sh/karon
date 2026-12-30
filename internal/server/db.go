@@ -474,8 +474,9 @@ type ComponentView struct {
 	Scanner        string `json:"scanner"`
 	License        string `json:"license,omitempty"`
 	LicenseRisk    string `json:"license_risk,omitempty"`
-	LoadedInMemory bool   `json:"loaded_in_memory,omitempty"`
-	VulnCount      int    `json:"vuln_count"`
+	LoadedInMemory     bool   `json:"loaded_in_memory,omitempty"`
+	StaticallyImported bool   `json:"statically_imported,omitempty"`
+	VulnCount          int    `json:"vuln_count"`
 	MaxSeverity    string `json:"max_severity"`
 }
 
@@ -531,9 +532,10 @@ type VulnerabilitySummary struct {
 	IsKEV            bool               `json:"is_kev"`
 	EPSSScore        float64            `json:"epss_score"`
 	EPSSPercentile   float64            `json:"epss_percentile"`
-	Reachability     string             `json:"reachability"` // internet-exposed, network-exposed, local-only
-	ConfirmedLoaded  bool               `json:"confirmed_loaded,omitempty"`
-	VEXStatus        string             `json:"vex_status,omitempty"`
+	Reachability       string             `json:"reachability"` // internet-exposed, network-exposed, local-only
+	ConfirmedLoaded    bool               `json:"confirmed_loaded,omitempty"`
+	StaticallyImported bool               `json:"statically_imported,omitempty"`
+	VEXStatus          string             `json:"vex_status,omitempty"`
 	VEXJustification string             `json:"vex_justification,omitempty"`
 	VEXExpiresAt     string             `json:"vex_expires_at,omitempty"`
 	IsSuppressed     bool               `json:"is_suppressed,omitempty"`
@@ -550,9 +552,10 @@ type VulnImpactTarget struct {
 	HostID           string `json:"host_id"`
 	Hostname         string `json:"hostname"`
 	Platform         string `json:"platform"`
-	Exposure         string `json:"exposure"`
-	LoadedInMemory   bool   `json:"loaded_in_memory,omitempty"`
-	VEXStatus        string `json:"vex_status,omitempty"`
+	Exposure           string `json:"exposure"`
+	LoadedInMemory     bool   `json:"loaded_in_memory,omitempty"`
+	StaticallyImported bool   `json:"statically_imported,omitempty"`
+	VEXStatus          string `json:"vex_status,omitempty"`
 	PackageName      string `json:"package_name"`
 	InstalledVersion string `json:"installed_version"`
 	FixedVersion     string `json:"fixed_version"`

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { api } from '../../lib';
 import type { ComponentView } from '../../lib';
-import { EnvBadge, LicenseRiskBadge, SeverityBadge } from '../../components/ui';
+import { EnvBadge, LicenseRiskBadge, SeverityBadge, StaticallyImportedBadge } from '../../components/ui';
 
 interface Props {
   onSelectApp: (appId: string) => void;
@@ -148,7 +148,15 @@ export function ComponentsPage({ onSelectApp }: Props) {
                 items.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-800/40">
                     <td className="px-4 py-2.5">
-                      <div className="font-mono font-medium text-slate-100">{c.name}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono font-medium text-slate-100">
+                        <span>{c.name}</span>
+                        {c.loaded_in_memory && (
+                          <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-300">
+                            CONFIRMED LOADED
+                          </span>
+                        )}
+                        {c.statically_imported && <StaticallyImportedBadge compact />}
+                      </div>
                       {c.purl && <div className="truncate max-w-xs font-mono text-[10px] text-slate-500">{c.purl}</div>}
                     </td>
                     <td className="px-4 py-2.5 font-mono text-slate-300">{c.version}</td>

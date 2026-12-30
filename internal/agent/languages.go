@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -467,7 +466,7 @@ func detectPHPFramework(servedDir string) string {
 }
 
 func readFilePrefix(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openSafeReadOnly(path)
 	if err != nil {
 		return nil, err
 	}

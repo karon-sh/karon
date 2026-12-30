@@ -74,12 +74,15 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ## Prioritized Backlog (Open Core & Karon Cloud)
 
-### Apache-2.0 Open Core (`v2.4.0` Horizon)
+### Apache-2.0 Open Core (`v2.4.0` In Progress - Shipping on `main`)
 
-1. **Linux Landlock LSM Read-Only Filesystem Scoping for `karon-agent` (`@_sumeetc` feedback)**
-   - Enforce opt-in / default-safe Linux 5.13+ Landlock kernel path rules inside `karon-agent` (`CGO_ENABLED=0` pure-Go syscalls) so the kernel itself blocks reading `~/.ssh`, `~/.aws`, `/etc/shadow`, and `.env` files even if a manifest/SBOM parser were ever compromised, complementing existing mTLS egress pinning and on-host redaction.
-2. **Remaining Live Integration Verification (ServiceNow PDI)**
-   - Complete live ServiceNow Personal Developer Instance (`cmdb_ci_appl` + Incident auto-resolve) verification and AI-voiced proof video once `developer.servicenow.com` reopens free PDI provisioning after holiday maintenance (9/10 Part 1B integrations are live-verified).
+- [x] **Linux Landlock LSM Read-Only Filesystem Scoping for `karon-agent` (`@_sumeetc` feedback) - Built, QA-Verified & Shipping on `main`**
+  - Pure-Go Linux 5.13+ Landlock kernel path confinement (`444`/`445`/`446` + `PR_SET_NO_NEW_PRIVS`, `CGO_ENABLED=0`, zero new Go dependencies, graceful `ENOSYS`/`EOPNOTSUPP` fallback) in `internal/agent/landlock_linux.go`, `landlock_other.go`, `landlock_plan.go`, and `sensitive_path.go` with `--landlock` (`auto`/`strict`/`off`) and `--landlock-allow-read`. Enforces zero filesystem write access by default (bounded RW only for explicit `spool_dir` and `enroll_dir`) and blocks `/home`, `/root`, `/etc/shadow`, `/etc/gshadow`, `/etc/sudoers`, `.aws`, `.kube`, `.ssh`, and `.gnupg`, complemented by cross-platform `IsSensitivePathBlocked` / `openSafeReadOnly` guards across all agent readers.
+  - Fuzz-verified (`FuzzIsSensitivePathBlocked` 130k+ execs, `FuzzBuildLandlockPlan` 93k+ execs), live-verified on Linux Landlock ABI v8 in Docker (`CGO_ENABLED=0` and `-race`), 7/7 cross-compile targets (`linux/{amd64,arm64,s390x,ppc64le}`, `darwin/arm64`, `windows/amd64`, `aix/ppc64`), and `<10 MiB` RAM budget preserved (`retained_heap_delta=0.00MB`). Spec: [`docs/specs/v2.4-landlock-and-ui-badges.md`](./specs/v2.4-landlock-and-ui-badges.md) | QA Audits: [`docs/qa/v2.4.0-audit.md`](./qa/v2.4.0-audit.md), [`docs/qa/v2.4-landlock-and-ui-badges-audit.md`](./qa/v2.4-landlock-and-ui-badges-audit.md).
+- [x] **`v2.3.0` Console UI Badges (Reachability, AI VRAM Serving & Hybrid PQC TLS CBOM) - Built, QA-Verified & Shipping on `main`**
+  - Zero-migration server read projections (`internal/server/v230_sbom_enrich.go`) for `statically_imported` and `serving_now` / `serving_now_models`, enriched `--seed-demo` (`internal/server/seed.go`), and full Console UI badges in `web/src/components/ui/ReachabilityBadges.tsx` (`STATICALLY IMPORTED` alongside `CONFIRMED LOADED`), `web/src/pages/console/cbom/CbomBadges.tsx` (Hybrid PQC / `X25519MLKEM768`, `Chain Verified`/`Chain Unverified`, `Legacy TLS Fallback`, `Classical Fallback`, `East-West Hop`, `liboqs` PQC FFI / `ML-KEM`, `ML-DSA` + KPI callouts), `AIRadarPage` (`SERVING NOW (VRAM)` badge + KPI), and `PosturePage` (7 new `CHECK_LABELS`), backed by `web/src/__tests__/V230ConsoleBadges.test.tsx` (95/95 web tests passing). Spec: [`docs/specs/v2.4-landlock-and-ui-badges.md`](./specs/v2.4-landlock-and-ui-badges.md) | QA Audits: [`docs/qa/v2.4.0-audit.md`](./qa/v2.4.0-audit.md), [`docs/qa/v2.4-landlock-and-ui-badges-audit.md`](./qa/v2.4-landlock-and-ui-badges-audit.md).
+- [ ] **Remaining Live Integration Verification (ServiceNow PDI)**
+  - Complete live ServiceNow Personal Developer Instance (`cmdb_ci_appl` + Incident auto-resolve) verification and AI-voiced proof video once `developer.servicenow.com` reopens free PDI provisioning after holiday maintenance (9/10 Part 1B integrations are live-verified).
 
 ### Karon Cloud (Founder Gate Required)
 

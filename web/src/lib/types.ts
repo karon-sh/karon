@@ -121,6 +121,7 @@ export interface ComponentView {
   license?: string;
   license_risk?: string;
   loaded_in_memory?: boolean;
+  statically_imported?: boolean;
   vuln_count: number;
   max_severity: string;
 }
@@ -174,6 +175,7 @@ export interface VulnImpactTarget {
   platform: string;
   exposure?: string;
   loaded_in_memory?: boolean;
+  statically_imported?: boolean;
   vex_status?: string;
   package_name: string;
   installed_version: string;
@@ -198,6 +200,7 @@ export interface VulnerabilitySummary {
   epss_percentile?: number;
   reachability?: string;
   confirmed_loaded?: boolean;
+  statically_imported?: boolean;
   vex_status?: string;
   vex_justification?: string;
   vex_expires_at?: string;
@@ -243,6 +246,15 @@ export interface TLSCertView {
   tls_version?: string;
   cipher_suite?: string;
   quantum_status?: 'quantum_safe' | 'quantum_vulnerable' | 'weak_classic' | string;
+  key_exchange_group?: string;
+  hybrid_pqc?: boolean;
+  chain_verified?: boolean;
+  chain_length?: number;
+  chain_error?: string;
+  legacy_tls_fallback?: boolean;
+  legacy_tls_version?: string;
+  classical_fallback_allowed?: boolean;
+  hop_scope?: string;
   last_seen_at: string;
 }
 
@@ -930,6 +942,9 @@ export interface CBOMSummary {
   weak_tls_count: number;
   crypto_libraries_count: number;
   quantum_readiness_score: number;
+  hybrid_pqc_count?: number;
+  legacy_fallback_count?: number;
+  unverified_chain_count?: number;
 }
 
 export interface CBOMAlgorithmBreakdown {
@@ -954,6 +969,9 @@ export interface CBOMCryptoLibrary {
   ecosystem?: string;
   loaded_in_memory: boolean;
   quantum_status: 'quantum_safe' | 'quantum_vulnerable' | 'weak_classic' | string;
+  pqc_provider?: string;
+  pqc_ffi?: boolean;
+  pqc_algorithms?: string[];
 }
 
 export interface CBOMPriorityMigration {
@@ -992,6 +1010,7 @@ export interface AIRadarSummary {
   ai_data_flow_risks: number;
   ml_bom_models: number;
   shadow_ai_findings: number;
+  serving_now_models?: number;
 }
 
 export interface AILocalModelView {
@@ -1012,6 +1031,7 @@ export interface AILocalModelView {
   user?: string;
   listening_ports?: number[];
   unsafe_format?: boolean;
+  serving_now?: boolean;
   risk_level: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | string;
   detail?: string;
 }

@@ -41,6 +41,9 @@ export function CbomHeroBanner({ report, statusFilter, onStatusFilterChange }: P
   const cryptoLibraries = report.crypto_libraries || [];
   const score = Math.max(0, Math.min(100, summary?.quantum_readiness_score ?? 0));
   const scoreTone = getScoreTone(score);
+  const hybridPqcCount = summary?.hybrid_pqc_count ?? 0;
+  const legacyFallbackCount = summary?.legacy_fallback_count ?? 0;
+  const unverifiedChainCount = summary?.unverified_chain_count ?? 0;
   const toggleFilter = (target: CbomStatusFilter) =>
     onStatusFilterChange(statusFilter === target ? 'all' : target);
 
@@ -170,6 +173,44 @@ export function CbomHeroBanner({ report, statusFilter, onStatusFilterChange }: P
           <div className="mt-0.5 text-[10px] text-slate-400">
             {cryptoLibraries.filter((l) => l.loaded_in_memory).length} confirmed loaded in memory
           </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
+            hybridPqcCount > 0 ? 'border-teal-500/40 bg-teal-950/20' : 'border-slate-800 bg-slate-900/60'
+          }`}
+        >
+          <div>
+            <div className="text-[11px] font-medium text-teal-300">Hybrid PQC</div>
+            <div className="text-[10px] text-slate-400">Endpoints negotiating ML-KEM hybrid TLS</div>
+          </div>
+          <div className="font-mono text-xl font-bold text-teal-200">{hybridPqcCount}</div>
+        </div>
+
+        <div
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
+            legacyFallbackCount > 0 ? 'border-rose-500/40 bg-rose-950/20' : 'border-slate-800 bg-slate-900/60'
+          }`}
+        >
+          <div>
+            <div className="text-[11px] font-medium text-rose-300">Legacy Fallback</div>
+            <div className="text-[10px] text-slate-400">TLS 1.0/1.1 protocol downgrade accepted</div>
+          </div>
+          <div className="font-mono text-xl font-bold text-rose-200">{legacyFallbackCount}</div>
+        </div>
+
+        <div
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
+            unverifiedChainCount > 0 ? 'border-amber-500/40 bg-amber-950/20' : 'border-slate-800 bg-slate-900/60'
+          }`}
+        >
+          <div>
+            <div className="text-[11px] font-medium text-amber-300">Unverified Chains</div>
+            <div className="text-[10px] text-slate-400">X.509 trust chain verification failures</div>
+          </div>
+          <div className="font-mono text-xl font-bold text-amber-200">{unverifiedChainCount}</div>
         </div>
       </div>
     </>

@@ -46,6 +46,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		rec.target.Exposure = resolveTargetExposure(exposureMap, rec.target.AppID, rec.target.HostID, rec.tagsRaw)
 		s.mergeVulnRowRecord(byID, &order, rec)
 	}
+	_ = rows.Close()
 
 	activeVEX, _ := s.ActiveVEXMap(ctx)
 	out := make([]VulnerabilitySummary, 0, len(order))
@@ -56,6 +57,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		applyVEXToVulnSummary(&g.v, activeVEX)
 		out = append(out, g.v)
 	}
+	s.enrichVulnerabilitiesStaticImports(ctx, tenantID, out)
 	return out, nil
 }
 

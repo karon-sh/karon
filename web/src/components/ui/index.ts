@@ -1,4 +1,5 @@
 export * from './Badges';
+export * from './ReachabilityBadges';
 export * from './CommandPalette';
 export * from './ErrorBoundary';
 export * from './OnboardModal';

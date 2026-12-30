@@ -1,5 +1,5 @@
 import type { ComponentView, VulnerabilitySummary } from '../../../lib';
-import { KEVBadge, LicenseRiskBadge, SeverityBadge } from '../../../components/ui';
+import { KEVBadge, LicenseRiskBadge, SeverityBadge, StaticallyImportedBadge } from '../../../components/ui';
 
 export function AppVulnerabilitiesTab({ vulnerabilities }: { vulnerabilities: VulnerabilitySummary[] }) {
   return (
@@ -10,6 +10,12 @@ export function AppVulnerabilitiesTab({ vulnerabilities }: { vulnerabilities: Vu
             <div className="flex flex-wrap items-center gap-2.5">
               <SeverityBadge severity={v.severity} score={v.cvss_score} />
               {v.is_kev && <KEVBadge />}
+              {v.confirmed_loaded && (
+                <span className="inline-flex items-center rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                  CONFIRMED LOADED
+                </span>
+              )}
+              {v.statically_imported && <StaticallyImportedBadge />}
               <span className="font-mono text-sm font-bold text-white">{v.id}</span>
               {v.aliases && v.aliases.length > 0 && (
                 <span className="font-mono text-xs text-slate-500">({v.aliases.join(', ')})</span>
@@ -24,10 +30,16 @@ export function AppVulnerabilitiesTab({ vulnerabilities }: { vulnerabilities: Vu
                 key={idx}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 font-mono text-xs"
               >
-                <div>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-rose-300">{t.package_name}</span>
                   <span className="text-slate-400">@{t.installed_version}</span>
-                  {t.fixed_version && <span className="ml-2 text-emerald-400">→ fix: {t.fixed_version}</span>}
+                  {t.loaded_in_memory && (
+                    <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-300">
+                      IN MEMORY
+                    </span>
+                  )}
+                  {t.statically_imported && <StaticallyImportedBadge compact />}
+                  {t.fixed_version && <span className="ml-1 text-emerald-400">→ fix: {t.fixed_version}</span>}
                 </div>
                 <div className="text-slate-400">
                   {t.hostname} {t.source_dir ? `· ${t.source_dir}` : ''}
@@ -73,6 +85,7 @@ export function AppComponentsTab({ components }: { components: ComponentView[] }
                         LOADED
                       </span>
                     )}
+                    {c.statically_imported && <StaticallyImportedBadge compact />}
                   </div>
                 </td>
                 <td className="px-4 py-2.5 font-mono text-slate-300">{c.version}</td>

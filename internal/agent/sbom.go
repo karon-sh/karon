@@ -389,7 +389,7 @@ func parseSyftCycloneDX(out []byte, sourceDir string) []model.CycloneDXComponent
 }
 
 func readFileCapped(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openSafeReadOnly(path)
 	if err != nil {
 		return nil, err
 	}
@@ -625,7 +625,7 @@ func extractPackageJSON(pkgPath, sourceDir string) []model.CycloneDXComponent {
 }
 
 func extractRequirementsTxt(reqPath, sourceDir string) []model.CycloneDXComponent {
-	f, err := os.Open(reqPath)
+	f, err := openSafeReadOnly(reqPath)
 	if err != nil {
 		return nil
 	}
@@ -728,7 +728,7 @@ func extractJarDeps(jarPath, sourceDir string) []model.CycloneDXComponent {
 }
 
 func extractGoMod(gomodPath, sourceDir string) []model.CycloneDXComponent {
-	f, err := os.Open(gomodPath)
+	f, err := openSafeReadOnly(gomodPath)
 	if err != nil {
 		return nil
 	}
@@ -815,7 +815,7 @@ func extractLinuxOSPackages(distro string) []model.CycloneDXComponent {
 }
 
 func parseDpkgStatus(path, distro string) []model.CycloneDXComponent {
-	f, err := os.Open(path)
+	f, err := openSafeReadOnly(path)
 	if err != nil {
 		return nil
 	}
@@ -862,7 +862,7 @@ func parseDpkgStatus(path, distro string) []model.CycloneDXComponent {
 }
 
 func parseApkInstalled(path string) []model.CycloneDXComponent {
-	f, err := os.Open(path)
+	f, err := openSafeReadOnly(path)
 	if err != nil {
 		return nil
 	}

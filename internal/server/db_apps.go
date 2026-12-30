@@ -874,5 +874,7 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 		cv.LoadedInMemory = loadedInt != 0
 		comps = append(comps, cv)
 	}
+	_ = rows.Close()
+	s.enrichComponentsStaticImports(ctx, tenantID, comps)
 	return comps, nil
 }

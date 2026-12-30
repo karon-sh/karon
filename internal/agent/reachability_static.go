@@ -243,7 +243,7 @@ func isPathWithinDir(baseDir, targetPath string) bool {
 }
 
 func readStaticSourceCapped(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openSafeReadOnly(path)
 	if err != nil {
 		return nil, err
 	}

@@ -65,6 +65,14 @@ export function LocalModelsPanel({
                   <div>{m.model_name || `${m.runtime || ''} ${m.runtime_version || ''}`.trim() || '—'}</div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
                     {m.model_format && <span className="text-slate-400">{m.model_format}</span>}
+                    {m.serving_now === true && (
+                      <span
+                        title="Model weights verified actively loaded in GPU VRAM at runtime"
+                        className="rounded border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 font-bold uppercase text-emerald-200"
+                      >
+                        SERVING NOW (VRAM)
+                      </span>
+                    )}
                     {m.unsafe_format && (
                       <span className="rounded border border-rose-500/50 bg-rose-500/20 px-1.5 py-0.5 font-bold uppercase text-rose-200">
                         Unsafe Pickle Format

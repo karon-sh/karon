@@ -17,6 +17,7 @@ type Config struct {
 	APIKey                string                 `yaml:"api_key"`
 	SpoolDir              string                 `yaml:"spool_dir,omitempty"` // Optional local disk spool directory for outage resilience (max 10 gzipped snapshots)
 	TLS                   TLSConfig              `yaml:"tls,omitempty"`
+	Landlock              LandlockConfig         `yaml:"landlock,omitempty"`
 	Interval              time.Duration          `yaml:"interval"`
 	App                   model.AppMeta          `yaml:"app"`
 	Scan                  ScanConfig             `yaml:"scan"`
@@ -89,6 +90,7 @@ func DefaultConfig() *Config {
 	return &Config{
 		AgentID:   defaultAgentID,
 		ServerURL: "http://localhost:8080",
+		Landlock:  LandlockConfig{Mode: LandlockModeAuto},
 		Interval:  60 * time.Second,
 		App: model.AppMeta{
 			Name:        hostname,
@@ -126,8 +128,16 @@ func LoadConfig(path string) (*Config, error) {
 
 	applyServerEnv(cfg)
 	applyTLSEnv(cfg)
+	applyLandlockEnv(cfg)
 	applyTargetEnv(cfg)
 	normalizeLoadedConfig(cfg)
+
+	mode, err := NormalizeLandlockMode(cfg.Landlock.Mode)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Landlock.Mode = mode
+	cfg.Landlock.AllowRead = MergeAllowRead(cfg.Landlock.AllowRead)
 
 	return cfg, nil
 }
@@ -195,6 +205,15 @@ func applyTLSEnv(cfg *Config) {
 	}
 	if envBool("KARON_TLS_INSECURE") {
 		cfg.TLS.InsecureSkipVerify = true
+	}
+}
+
+func applyLandlockEnv(cfg *Config) {
+	if v := strings.TrimSpace(os.Getenv("KARON_LANDLOCK")); v != "" {
+		cfg.Landlock.Mode = v
+	}
+	if v := strings.TrimSpace(os.Getenv("KARON_LANDLOCK_ALLOW_READ")); v != "" {
+		cfg.Landlock.AllowRead = MergeAllowRead(cfg.Landlock.AllowRead, ParseAllowReadCSV(v))
 	}
 }
 

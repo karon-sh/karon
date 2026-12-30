@@ -211,7 +211,7 @@ func normalizeFrontendPkgName(raw string) string {
 }
 
 func readHeadCapped(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openSafeReadOnly(path)
 	if err != nil {
 		return nil, err
 	}
