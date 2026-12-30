@@ -1,8 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+
+function cloudflareWebAnalyticsPlugin(): Plugin {
+  const token = (process.env.VITE_CF_WEB_ANALYTICS_TOKEN || '').trim();
+  const validToken = /^[a-fA-F0-9]{16,64}$/.test(token) ? token : '';
+  return {
+    name: 'karon-cloudflare-web-analytics',
+    transformIndexHtml(html) {
+      if (!validToken) return html;
+      const snippet = `    <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${validToken}"}'></script>\n  </head>`;
+      return html.replace('  </head>', snippet);
+    },
+  };
+}
 
 function resolveKaronVersion(): string {
   const fromEnv = (process.env.VITE_KARON_VERSION || '').trim().replace(/^v/, '');
@@ -24,7 +37,7 @@ function resolveKaronVersion(): string {
 
 export default defineConfig({
   base: process.env.VITE_BASE_PATH || '/',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), cloudflareWebAnalyticsPlugin()],
   define: {
     __KARON_VERSION__: JSON.stringify(resolveKaronVersion()),
     __KARON_DEMO_URL__: JSON.stringify((process.env.VITE_DEMO_URL || '').trim().replace(/\/+$/, '')),

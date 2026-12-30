@@ -42,6 +42,7 @@ jobs:
         env:
           VITE_BASE_PATH: /
           VITE_DEMO_URL: https://demo.karon.sh
+          VITE_CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN }}
         run: |
           npm --prefix web ci
           npm --prefix web test
