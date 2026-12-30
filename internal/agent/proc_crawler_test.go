@@ -376,7 +376,7 @@ func TestInspectNodePythonDotnetRubyPHPGo(t *testing.T) {
 			Deps:      []*debug.Module{{Path: depPath, Version: "v1.0.0"}},
 		}
 		c.inspectGoBinary(pi, bi)
-		if pi.Runtime != "go" || pi.RuntimeVersion != "1.23.4" || pi.Framework != wantFW || pi.ServedDir != "/opt/bin" || pi.Entrypoint != "example.com/svc" {
+		if pi.Runtime != "go" || pi.RuntimeVersion != "1.23.4" || pi.Framework != wantFW || filepath.ToSlash(pi.ServedDir) != "/opt/bin" || pi.Entrypoint != "example.com/svc" {
 			t.Fatalf("inspectGoBinary(%s) got %+v", depPath, pi)
 		}
 	}

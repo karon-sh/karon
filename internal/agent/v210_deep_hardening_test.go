@@ -13,6 +13,10 @@ import (
 
 func boolPtr(b bool) *bool { return &b }
 
+func offlineSchannelStub(string) (SchannelProtocolState, bool, error) {
+	return SchannelProtocolState{}, false, os.ErrNotExist
+}
+
 func findFindingsByCheck(findings []model.SecurityFinding, checkID string) []model.SecurityFinding {
 	var out []model.SecurityFinding
 	for _, f := range findings {
@@ -101,7 +105,10 @@ func TestV210DeepHardening_IISCustomErrorsOff(t *testing.T) {
 		procs := []model.ProcessInfo{{
 			PID: 4101, Name: "w3wp.exe", ServedDir: dir, Runtime: "dotnet-framework",
 		}}
-		findings := AuditDeepHardening(host, procs, DeepHardeningOptions{})
+		findings := AuditDeepHardening(host, procs, DeepHardeningOptions{
+			IISConfigPath:        filepath.Join(dir, "nonexistent-applicationHost.config"),
+			ReadSchannelProtocol: offlineSchannelStub,
+		})
 		hits := findFindingsByCheck(findings, "iis-custom-errors-off")
 		if len(hits) != 1 || hits[0].Severity != "MEDIUM" {
 			t.Fatalf("expected 1 MEDIUM finding for uppercase Web.config, got %+v", hits)
@@ -126,7 +133,10 @@ func TestV210DeepHardening_IISCustomErrorsOff(t *testing.T) {
 				}
 				findings := AuditDeepHardening(host, []model.ProcessInfo{{
 					PID: 4102, Name: "w3wp.exe", ServedDir: dir,
-				}}, DeepHardeningOptions{})
+				}}, DeepHardeningOptions{
+					IISConfigPath:        filepath.Join(dir, "nonexistent-applicationHost.config"),
+					ReadSchannelProtocol: offlineSchannelStub,
+				})
 				if hits := findFindingsByCheck(findings, "iis-custom-errors-off"); len(hits) != 0 {
 					t.Fatalf("[%s] unexpected iis-custom-errors-off finding: %+v", tc.name, hits)
 				}
@@ -143,7 +153,10 @@ func TestV210DeepHardening_IISCustomErrorsOff(t *testing.T) {
 		}
 		findings := AuditDeepHardening(host, []model.ProcessInfo{{
 			PID: 4103, Name: "w3wp.exe", ServedDir: dir,
-		}}, DeepHardeningOptions{})
+		}}, DeepHardeningOptions{
+			IISConfigPath:        filepath.Join(dir, "nonexistent-applicationHost.config"),
+			ReadSchannelProtocol: offlineSchannelStub,
+		})
 		if hits := findFindingsByCheck(findings, "iis-custom-errors-off"); len(hits) != 0 {
 			t.Fatalf("oversized (>1 MiB) web.config must be skipped, got %+v", hits)
 		}
@@ -200,7 +213,10 @@ func TestV210DeepHardening_IISElevatedAppPool(t *testing.T) {
 		{PID: 5007, Name: "w3wp.exe", Cmdline: `w3wp.exe -ap "InheritedDefaultPool"`},
 	}
 
-	findings := AuditDeepHardening(host, procs, DeepHardeningOptions{IISConfigPath: cfgPath})
+	findings := AuditDeepHardening(host, procs, DeepHardeningOptions{
+		IISConfigPath:        cfgPath,
+		ReadSchannelProtocol: offlineSchannelStub,
+	})
 	hits := findFindingsByCheck(findings, "iis-elevated-apppool")
 
 	gotByPID := map[int32]model.SecurityFinding{}
@@ -234,7 +250,10 @@ func TestV210DeepHardening_IISElevatedAppPool(t *testing.T) {
 	if err := os.WriteFile(oversizedPath, []byte(bigXML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bigFindings := AuditDeepHardening(host, procs[:1], DeepHardeningOptions{IISConfigPath: oversizedPath})
+	bigFindings := AuditDeepHardening(host, procs[:1], DeepHardeningOptions{
+		IISConfigPath:        oversizedPath,
+		ReadSchannelProtocol: offlineSchannelStub,
+	})
 	if len(findFindingsByCheck(bigFindings, "iis-elevated-apppool")) != 0 {
 		t.Fatalf("oversized (>1 MiB) applicationHost.config must be skipped")
 	}
@@ -336,7 +355,8 @@ func TestV210DeepHardening_IISWeakTLSSchannel(t *testing.T) {
 	t.Run("offline_https_binding_without_DisableLegacyTLS_flags_HIGH", func(t *testing.T) {
 		cfgPath := writeAppHost(t, "0")
 		findings := AuditDeepHardening(host, []model.ProcessInfo{worker}, DeepHardeningOptions{
-			IISConfigPath: cfgPath,
+			IISConfigPath:        cfgPath,
+			ReadSchannelProtocol: offlineSchannelStub,
 		})
 		hits := findFindingsByCheck(findings, "iis-weak-tls-schannel")
 		if len(hits) != 1 || hits[0].Severity != "HIGH" {
