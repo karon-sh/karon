@@ -2,9 +2,10 @@
 
 Drop-in Grafana 10/11 dashboard for `karon-server` Prometheus metrics (`GET /metrics`).
 
+- **Grafana.com Dashboard ID:** `26317` ([https://grafana.com/grafana/dashboards/26317](https://grafana.com/grafana/dashboards/26317))
 - **Dashboard file:** [karon-dashboard.json](./karon-dashboard.json)
 - **Dashboard UID:** `karon-runtime-atlas`
-- **Datasource input:** `${DS_PROMETHEUS}` (ready for Grafana UI import and `grafana.com/grafana/dashboards`)
+- **Datasource input:** `${DS_PROMETHEUS}` (ready for Grafana.com ID import and local JSON upload)
 
 ## 1. Configure Prometheus Scrape
 
@@ -46,6 +47,15 @@ curl -fsS -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
 ```
 
 ## 2. Import Into Grafana
+
+### Option A: Import directly from Grafana.com (ID `26317`)
+
+1. Open Grafana (`Dashboards -> New -> Import`).
+2. Enter Dashboard ID **`26317`** (from [Grafana Labs](https://grafana.com/grafana/dashboards/26317-karon-production-runtime-sbom-cve-atlas/)) and click **Load**.
+3. Select your Prometheus datasource when prompted for **Prometheus** (`${DS_PROMETHEUS}`).
+4. Click **Import**.
+
+### Option B: Upload local JSON (`deploy/grafana/karon-dashboard.json`)
 
 1. Open Grafana (`Dashboards -> New -> Import`).
 2. Click **Upload dashboard JSON file** and select `deploy/grafana/karon-dashboard.json`.
@@ -122,7 +132,7 @@ docker compose -f compose.observability.yml up
 Then:
 1. Open Grafana at `http://localhost:3000`.
 2. Add a Prometheus datasource pointing to `http://prometheus:9090`.
-3. Import `deploy/grafana/karon-dashboard.json` and select that Prometheus datasource.
+3. Import dashboard ID `26317` (or upload `deploy/grafana/karon-dashboard.json`) and select that Prometheus datasource.
 
 ## 4. Exposed Karon Metrics Reference
 

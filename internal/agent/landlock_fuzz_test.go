@@ -3,6 +3,8 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -149,6 +151,9 @@ func FuzzBuildLandlockPlan(f *testing.F) {
 		}
 
 		checkPath := func(kind, p string) {
+			if !isAbsolutePlanPath(p) {
+				t.Fatalf("non-absolute path %q leaked into %s", p, kind)
+			}
 			low := strings.ToLower(p)
 			if forbiddenExact[low] {
 				t.Fatalf("forbidden path %q leaked into %s", p, kind)
@@ -185,12 +190,20 @@ func TestLandlockSecurityRegressionRelativeAndParentDirs(t *testing.T) {
 		t.Fatalf("BuildLandlockPlan: %v", err)
 	}
 	for _, p := range plan.ReadOnlyPaths {
-		if !filepath.IsAbs(p) {
+		if !isAbsolutePlanPath(p) {
 			t.Errorf("SECURITY BUG: relative path %q entered ReadOnlyPaths (can traverse to /etc, /home, /root, or / depending on CWD)", p)
+		}
+		if runtime.GOOS == "linux" && !filepath.IsAbs(p) {
+			t.Errorf("SECURITY BUG: non-POSIX path %q entered Linux ReadOnlyPaths", p)
 		}
 		low := strings.ToLower(p)
 		if low == "/home/alice/.aws" || low == "/home/alice/.kube" || low == "/etc/ssh" {
 			t.Errorf("SECURITY BUG: sensitive parent directory %q entered ReadOnlyPaths (Landlock directory rules recursively expose child credentials/keys)", p)
+		}
+	}
+	for _, wantRejected := range []string{"..", "../..", "etc/shadow", "shadow", "/home/alice/.aws", "/home/alice/.kube", "/etc/ssh"} {
+		if !slices.Contains(plan.RejectedPaths, wantRejected) {
+			t.Errorf("expected %q to be recorded in RejectedPaths (got %v)", wantRejected, plan.RejectedPaths)
 		}
 	}
 }

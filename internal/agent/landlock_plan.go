@@ -6,6 +6,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -259,8 +260,8 @@ func BuildLandlockPlan(cfg *Config, opts LandlockOptions) (LandlockRulePlan, err
 			addReadOnly(resolvedTLS, true)
 		}
 	}
-	if syftPath := strings.TrimSpace(cfg.Scan.SyftPath); strings.HasPrefix(syftPath, "/") {
-		addReadOnly(syftPath, true)
+	if cleanSyft := normalizeGuardPath(cfg.Scan.SyftPath); isAbsolutePlanPath(cleanSyft) {
+		addReadOnly(cleanSyft, true)
 	}
 	for _, m := range cfg.AppMappings {
 		if strings.TrimSpace(m.PathPrefix) != "" {
@@ -290,14 +291,37 @@ func BuildLandlockPlan(cfg *Config, opts LandlockOptions) (LandlockRulePlan, err
 	return plan, nil
 }
 
-// isAbsolutePlanPath verifies cleaned is an absolute POSIX path so relative
-// traversal tokens (e.g. "..", "../..", "./etc/shadow", "shadow") can never
-// enter a Landlock rule plan.
+// isAbsolutePlanPath verifies cleaned is an absolute path so relative traversal
+// tokens (e.g. "..", "../..", "./etc/shadow", "shadow") can never enter a
+// Landlock rule plan. On Linux, only POSIX "/" absolute paths are accepted.
+// On Windows, both POSIX "/" plan paths and native drive-qualified paths
+// (e.g. "C:/ProgramData/karon/spool") are accepted for cross-platform plan
+// construction and PrepareLandlockWriteDirs.
 func isAbsolutePlanPath(cleaned string) bool {
-	if !strings.HasPrefix(cleaned, "/") {
+	return isAbsolutePlanPathForOS(cleaned, runtime.GOOS)
+}
+
+func isAbsolutePlanPathForOS(cleaned, goos string) bool {
+	if strings.HasPrefix(cleaned, "/") {
+		return true
+	}
+	if goos == "windows" {
+		return isWindowsAbsSlashPath(cleaned)
+	}
+	return false
+}
+
+// isWindowsAbsSlashPath reports whether a slash-normalized, path.Clean-ed path
+// is an absolute Windows drive-qualified path beneath a drive root (e.g.
+// "C:/Users/runner/spool"). Bare drive letters ("C:"), drive-relative paths
+// ("C:foo"), and bare drive roots ("C:/") return false.
+func isWindowsAbsSlashPath(cleaned string) bool {
+	if len(cleaned) < 4 {
 		return false
 	}
-	return filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "/")
+	drive := cleaned[0]
+	isLetter := (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')
+	return isLetter && cleaned[1] == ':' && cleaned[2] == '/'
 }
 
 // resolveOptionalInputPath resolves an optional relative config or TLS path
@@ -358,22 +382,10 @@ func extractScanImageDirTarget(scanImage string) string {
 		return ""
 	}
 	if strings.HasPrefix(strings.ToLower(ref), "dir:") {
-		target := strings.TrimSpace(ref[4:])
-		if target == "" {
-			return ""
-		}
-		if !filepath.IsAbs(target) {
-			if abs, err := filepath.Abs(target); err == nil {
-				return abs
-			}
-		}
-		return target
+		return resolveOptionalInputPath(ref[4:])
 	}
 	if st, err := os.Stat(ref); err == nil && st.IsDir() {
-		if abs, err := filepath.Abs(ref); err == nil {
-			return abs
-		}
-		return ref
+		return resolveOptionalInputPath(ref)
 	}
 	return ""
 }

@@ -276,9 +276,50 @@ func TestPrepareLandlockWriteDirs(t *testing.T) {
 		}
 	}
 
-	// Refuses denied sensitive paths.
+	// Refuses denied sensitive paths and relative traversal paths.
 	if err := PrepareLandlockWriteDirs("/etc/shadow", ""); err == nil {
 		t.Fatal("expected error when preparing denied path")
+	}
+	if err := PrepareLandlockWriteDirs("../spool", ""); err == nil {
+		t.Fatal("expected error when preparing relative path")
+	}
+}
+
+func TestIsAbsolutePlanPathCrossPlatform(t *testing.T) {
+	cases := []struct {
+		raw     string
+		linux   bool
+		darwin  bool
+		windows bool
+	}{
+		{"/etc/haproxy", true, true, true},
+		{"/tmp/some-app", true, true, true},
+		{"/", true, true, true},
+		{`C:\Users\runner\AppData\Local\Temp\spool`, false, false, true},
+		{"c:/var/spool/karon", false, false, true},
+		{`C:\`, false, false, false},
+		{"C:/", false, false, false},
+		{"C:", false, false, false},
+		{"C:relative", false, false, false},
+		{"1:/not-a-drive", false, false, false},
+		{"..", false, false, false},
+		{"../etc/shadow", false, false, false},
+		{"./etc/shadow", false, false, false},
+		{"shadow", false, false, false},
+		{"etc/ssl", false, false, false},
+		{"", false, false, false},
+	}
+	for _, tc := range cases {
+		cleaned := normalizeGuardPath(tc.raw)
+		if got := isAbsolutePlanPathForOS(cleaned, "linux"); got != tc.linux {
+			t.Errorf("isAbsolutePlanPathForOS(%q [cleaned=%q], linux) = %v, want %v", tc.raw, cleaned, got, tc.linux)
+		}
+		if got := isAbsolutePlanPathForOS(cleaned, "darwin"); got != tc.darwin {
+			t.Errorf("isAbsolutePlanPathForOS(%q [cleaned=%q], darwin) = %v, want %v", tc.raw, cleaned, got, tc.darwin)
+		}
+		if got := isAbsolutePlanPathForOS(cleaned, "windows"); got != tc.windows {
+			t.Errorf("isAbsolutePlanPathForOS(%q [cleaned=%q], windows) = %v, want %v", tc.raw, cleaned, got, tc.windows)
+		}
 	}
 }
 
