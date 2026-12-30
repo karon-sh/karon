@@ -6,9 +6,11 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Built & QA-Approved on `main` (`v2.3.0` Ready to Tag - All 6 Community Runtime Capabilities + 7 Live-Verified Integrations)
+## Shipped (`v2.3.0` Released - All 6 Community Runtime Capabilities, 9/10 Live-Verified Integrations & 17 Cosign-Signed Assets)
 
-All 6 community-sourced `v2.3.0` Apache-2.0 Open-Core capabilities (`@elvismei627`, `@Killa_RunaX`, `@appseclab`, `@ironfisto`, `@Auqib92`, `@MrDineshPatro`) and 7 live-verified integrations (with AI-voiced proof videos) are complete and QA-approved (`docs/qa/v2.3.0-audit.md`) on `main`, ready to tag `v2.3.0`.
+`v2.3.0` is LIVE & SIGNED (17 Cosign-signed assets on GitHub Release `v2.3.0`, GHCR `2.3.0`, OCI Helm chart `2.3.0`, QA-approved in `docs/qa/v2.3.0-audit.md`), shipping all 6 community-sourced Apache-2.0 Open-Core capabilities (`@elvismei627`, `@Killa_RunaX`, `@appseclab`, `@ironfisto`, `@Auqib92`, `@MrDineshPatro`) and 9/10 live-verified integrations with AI-voiced proof videos (only ServiceNow PDI remains paused externally by ServiceNow for holiday maintenance).
+
+- [x] **Signed `v2.3.0` Release**: Published live with 17 Cosign-signed release assets (cross-platform static binaries, packages, GHCR `2.3.0` images, OCI Helm chart `2.3.0`, and CycloneDX 1.5 SBOM).
 
 - [x] **Entrypoint-to-Symbol Static Reachability (Pure-JS, Python & Go - `@elvismei627` feedback)**: Bounded, read-only entrypoint import-graph traversal (`internal/agent/reachability_static.go`) stamping `karon:statically_imported=true` and `karon:reachability_evidence=entrypoint_import_graph` on imported pure-JS `node_modules`, pure-Python packages, and Go `debug/buildinfo` + AST modules that close file descriptors after startup.
 - [x] **Live VRAM-Loaded AI Model Probing (`--probe-ai-vram` - `@Killa_RunaX` feedback)**: Opt-in, strictly read-only loopback inspection (`internal/agent/ai_vram_probe.go`) of Ollama (`/api/ps`) and vLLM/TGI/LiteLLM (`/v1/models`) protected by a loopback-only SSRF guard and 256 KiB / 1.5s caps, stamping actively serving CycloneDX ML-BOM models with `karon:serving_now=true`.
@@ -16,14 +18,16 @@ All 6 community-sourced `v2.3.0` Apache-2.0 Open-Core capabilities (`@elvismei62
 - [x] **IPv6 IMDS (`fd00:ec2::254`) & ECS Task Metadata (`169.254.170.2`) Socket Detection (`@ironfisto` feedback)**: Passive `/proc/net/tcp6` (little-endian and `s390x` big-endian) and conntrack posture checks (`internal/agent/posture_imds.go`) raising `ipv6-imds-egress` and `ecs-task-metadata-egress` findings for unexpected metadata-service egress.
 - [x] **Negotiated TLS Key-Exchange, Trust-Anchor Chain, East-West Hop & Fallback Verification (`@Auqib92` feedback)**: Read-only TLS 1.3 handshake and CycloneDX 1.6 CBOM enrichment (`internal/agent/tls_cbom_probe.go`, `internal/agent/tls_cbom_emit.go`, `internal/server/cbom_tls_enrich.go`) recording `X25519MLKEM768` hybrid PQC vs. classical key exchange, verifying full `PeerCertificates` chains against trust anchors, testing opt-in legacy fallback paths (`--probe-tls-fallback`), enforcing strict IMDS/public-IP SSRF guards for east-west service hops, and preserving zero DB migrations.
 - [x] **Linux `sshd` Effective-Config Completeness (`@MrDineshPatro` feedback)**: Pure-Go, zero-subprocess (`sshd -T` never invoked) effective-config auditing (`internal/agent/deep_hardening_sshd.go`) covering `sshd -o Key=Value` CLI overrides from `/proc/<pid>/cmdline`, upstream OpenSSH implicit `PasswordAuthentication yes`, `PermitEmptyPasswords`/`KbdInteractiveAuthentication`/`ChallengeResponseAuthentication`, and high-risk conditional `Match` blocks (`Match User root`, `Match Address 0.0.0.0/0`).
-- [x] **7 Live-Verified Integrations + AI-Voiced Proof Videos**:
+- [x] **9/10 Live-Verified Integrations + AI-Voiced Proof Videos** *(only ServiceNow PDI remains paused externally by ServiceNow for holiday maintenance)*:
   - **Slack Interactive SOC & Fix Bot**: Live verified in `karon-ops.slack.com` / `#karon-secops` and wired to `https://demo.karon.sh` (`karon-slack-fix-bot-1080p.mp4`).
   - **Atlassian Jira Cloud v3**: Live verified on `https://karon-ops.atlassian.net` with `/rest/api/3/search/jql`, team-managed `"Task"` fallback, and 0 duplicates across 17 Epics (`internal/server/connectors.go`, `karon-jira-proof-1080p.mp4`).
   - **PagerDuty EU Events API v2**: Live verified on `https://karon.eu.pagerduty.com` with 6 P1 CISA KEV incidents and clean dedup (`karon-pagerduty-proof-1080p.mp4`).
   - **GitHub Code Scanning SARIF 2.1.0**: Dogfooded live via `.github/workflows/karon-sarif.yml` (`GET /api/v1/sarif`, `GET /api/v1/apps/{id}/sarif`, `internal/server/sarif.go`, `karon-github-sarif-proof-1080p.mp4`).
   - **Linear GraphQL Issue Sync**: Live verified on `https://linear.app/karon-ops` via zero-dependency GraphQL `POST /api/v1/integrations/linear/sync` (`internal/server/linear_sync.go`, 17 issues with 0 duplicates, `karon-linear-proof-1080p.mp4`).
   - **Grafana 11 + Prometheus `/metrics`**: Live verified with `prom/prometheus` + `grafana/grafana:11.4.0` scraping 28 live series across all 25 metric families after fixing 16 dual `instant`+`range` targets in [`deploy/grafana/karon-dashboard.json`](../deploy/grafana/karon-dashboard.json) (`karon-grafana-proof-1080p.mp4`).
-  - **OWASP Dependency-Track `4.14.8`**: Live verified with `19/19` CycloneDX 1.6 projects synced and indexed cleanly (`karon:serving_now=true`, `karon:source_dir`, `karon:quantum_status`) after SPDX license and `cryptographic-asset` normalization fixes in `internal/model/types.go` and `internal/server/oss_appsec_sync.go` (`karon-dtrack-proof-1080p.mp4`). *(OWASP DefectDojo `POST /api/v1/integrations/defectdojo/sync` is built and unit-tested; live Docker verification is queued next.)*
+  - **OWASP Dependency-Track `4.14.8`**: Live verified with `19/19` CycloneDX 1.6 projects synced and indexed cleanly (`karon:serving_now=true`, `karon:source_dir`, `karon:quantum_status`) after SPDX license and `cryptographic-asset` normalization fixes in `internal/model/types.go` and `internal/server/oss_appsec_sync.go` (`karon-dtrack-proof-1080p.mp4`).
+  - **OWASP DefectDojo `3.6.300`**: Live verified in Docker via `POST /api/v1/integrations/defectdojo/sync` -> `/api/v2/import-scan/` with `20/20` SARIF 2.1.0 findings imported cleanly (`6` Critical, `11` High, `3` Medium, including `CONFIRMED LOADED` Log4Shell `CVE-2021-44228` with `karon-runtime` tags and served paths; `karon-defectdojo-proof-1080p.mp4`).
+  - **Backstage Live Entity Card Plugin (`@karon-sh/backstage-plugin-karon`)**: Shipped under `deploy/backstage-plugin/` with `EntityKaronRuntimeCard`, read-only Backstage proxy config, `karon.io/app-id` annotation wiring (`node --test` 5/5 passing), and live-verified against `karon-server` surfacing live CISA KEVs, EOL runtimes, OTel attack paths, and `catalog-info.yaml` (`karon-backstage-proof-1080p.mp4`).
 
 ---
 
@@ -74,8 +78,8 @@ All 6 community-sourced `v2.3.0` Apache-2.0 Open-Core capabilities (`@elvismei62
 
 1. **Linux Landlock LSM Read-Only Filesystem Scoping for `karon-agent` (`@_sumeetc` feedback)**
    - Enforce opt-in / default-safe Linux 5.13+ Landlock kernel path rules inside `karon-agent` (`CGO_ENABLED=0` pure-Go syscalls) so the kernel itself blocks reading `~/.ssh`, `~/.aws`, `/etc/shadow`, and `.env` files even if a manifest/SBOM parser were ever compromised, complementing existing mTLS egress pinning and on-host redaction.
-2. **Remaining Live Integration Verifications & Backstage Live Entity Card**
-   - Complete live Docker verification + AI-voiced proof video for OWASP DefectDojo (`POST /api/v1/integrations/defectdojo/sync`), live ServiceNow PDI verification once `developer.servicenow.com` provisioning reopens, and a live Backstage entity card plugin surfacing KEVs, EOL status, and Attack Paths.
+2. **Remaining Live Integration Verification (ServiceNow PDI)**
+   - Complete live ServiceNow Personal Developer Instance (`cmdb_ci_appl` + Incident auto-resolve) verification and AI-voiced proof video once `developer.servicenow.com` reopens free PDI provisioning after holiday maintenance (9/10 Part 1B integrations are live-verified).
 
 ### Karon Cloud (Founder Gate Required)
 

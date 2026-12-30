@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Backstage Service Catalog | Karon Live Entity Card Preview</title>
+  <style>
+    :root {
+      --bs-sidebar: #171717;
+      --bs-header-a: #1f5493;
+      --bs-header-b: #133863;
+      --bs-bg: #f8f9fa;
+      --bs-surface: #ffffff;
+      --bs-border: #e2e8f0;
+      --bs-text: #0f172a;
+      --bs-muted: #64748b;
+      --bs-accent: #1f5493;
+      --bs-teal: #0d9488;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bs-bg);
+      color: var(--bs-text);
+      display: flex;
+      min-height: 100vh;
+    }
+    /* Backstage Left Sidebar */
+    .sidebar {
+      width: 220px;
+      background: var(--bs-sidebar);
+      color: #d4d4d8;
+      display: flex;
+      flex-direction: column;
+      padding: 20px 0;
+      flex-shrink: 0;
+    }
+    .sidebar-brand {
+      padding: 0 20px 20px 20px;
+      border-bottom: 1px solid #27272a;
+      margin-bottom: 14px;
+    }
+    .sidebar-brand-title {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sidebar-brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #36baa2;
+      display: inline-block;
+    }
+    .sidebar-brand-sub {
+      font-size: 11px;
+      color: #a1a1aa;
+      margin-top: 4px;
+    }
+    .nav-item {
+      padding: 10px 20px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #a1a1aa;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .nav-item.active {
+      color: #ffffff;
+      background: rgba(54, 186, 162, 0.14);
+      border-left: 3px solid #36baa2;
+      padding-left: 17px;
+      font-weight: 700;
+    }
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 16px 20px 0 20px;
+      border-top: 1px solid #27272a;
+      font-size: 11px;
+      color: #71717a;
+      line-height: 1.5;
+    }
+    /* Main Workspace */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .entity-header {
+      background: linear-gradient(120deg, var(--bs-header-a), var(--bs-header-b));
+      color: #ffffff;
+      padding: 22px 32px 18px 32px;
+    }
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .breadcrumb {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.78);
+      margin-bottom: 6px;
+    }
+    .entity-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .entity-title {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .entity-kind-badge {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .entity-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin-top: 14px;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.9);
+    }
+    .entity-meta strong {
+      color: rgba(255, 255, 255, 0.65);
+      font-weight: 600;
+      margin-right: 4px;
+      text-transform: uppercase;
+      font-size: 10px;
+      letter-spacing: 0.05em;
+    }
+    .switcher-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 260px;
+    }
+    .switcher-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.8);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .switcher-select {
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(15, 23, 42, 0.45);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .switcher-select option {
+      background: #0f172a;
+      color: #ffffff;
+    }
+    /* Backstage Entity Tabs */
+    .tab-bar {
+      background: var(--bs-surface);
+      border-bottom: 1px solid var(--bs-border);
+      padding: 0 32px;
+      display: flex;
+      gap: 24px;
+    }
+    .tab-btn {
+      appearance: none;
+      background: none;
+      border: none;
+      border-bottom: 3px solid transparent;
+      padding: 13px 2px;
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--bs-muted);
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      color: var(--bs-accent);
+      border-bottom-color: var(--bs-accent);
+    }
+    /* Content Grid */
+    .content {
+      padding: 24px 32px 40px 32px;
+      max-width: 1320px;
+      width: 100%;
+    }
+    .overview-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .sidebar { display: none; }
+      .overview-grid { grid-template-columns: 1fr; }
+      .content, .entity-header, .tab-bar { padding-left: 16px; padding-right: 16px; }
+    }
+    .card {
+      background: var(--bs-surface);
+      border: 1px solid var(--bs-border);
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    .card-title {
+      margin: 0 0 14px 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--bs-text);
+    }
+    .about-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .about-item-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--bs-muted);
+      margin-bottom: 3px;
+    }
+    .about-item-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--bs-text);
+      word-break: break-word;
+    }
+    .annotation-list {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--bs-border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .annotation-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: #f8fafc;
+      padding: 5px 8px;
+      border-radius: 5px;
+      border: 1px solid #e2e8f0;
+    }
+    .annotation-key { color: #475569; }
+    .annotation-val { color: #0f172a; font-weight: 700; }
+    /* Karon Runtime & Security Card */
+    .karon-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .karon-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+    .pill-env { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; text-transform: uppercase; }
+    .pill-critical { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+    .pill-high { background: #fff7ed; color: #c2410c; border-color: #fed7aa; }
+    .pill-medium { background: #fefce8; color: #a16207; border-color: #fde68a; }
+    .pill-clean { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+    .pill-muted { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+    .karon-subtitle {
+      margin-top: 5px;
+      font-size: 12px;
+      color: var(--bs-muted);
+    }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 6px;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: #1e293b; }
+    .btn-secondary {
+      padding: 6px 11px;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .kpi-tile {
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+    }
+    .kpi-tile.danger { background: #fef2f2; border-color: #fecaca; }
+    .kpi-tile.warn { background: #fff7ed; border-color: #fed7aa; }
+    .kpi-tile.amber { background: #fefce8; border-color: #fde68a; }
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--bs-muted);
+    }
+    .kpi-value {
+      margin-top: 6px;
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--bs-text);
+    }
+    .kpi-value.danger { color: #b91c1c; }
+    .kpi-value.warn { color: #b45309; }
+    .kpi-value.ok { color: #047857; }
+    .kpi-foot {
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--bs-muted);
+    }
+    .confirmed-badge {
+      display: inline-block;
+      margin-top: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #fca5a5;
+    }
+    .section-heading {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--bs-muted);
+      margin: 18px 0 8px 0;
+    }
+    .attack-path-box {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #fecaca;
+      background: #fff5f5;
+      margin-bottom: 8px;
+    }
+    .attack-path-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sev-tag {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #ffffff;
+      background: #b91c1c;
+    }
+    .sev-tag.high { background: #c2410c; }
+    .attack-path-hops {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .attack-path-reason {
+      margin-top: 4px;
+      font-size: 12px;
+      color: #475569;
+    }
+    .split-lists {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+    }
+    .list-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+    .dir-row {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: #1e293b;
+      margin-bottom: 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .yaml-panel pre {
+      margin: 0;
+      padding: 16px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 12.5px;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+    .status-banner {
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid #fecaca;
+      background: #fef2f2;
+      color: #991b1b;
+      font-size: 13px;
+      margin-bottom: 16px;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <aside class="sidebar" aria-label="Backstage Navigation">
+    <div class="sidebar-brand">
+      <div class="sidebar-brand-title">
+        <span class="sidebar-brand-dot"></span>
+        <span>BACKSTAGE</span>
+      </div>
+      <div class="sidebar-brand-sub">Local Plugin Preview</div>
+    </div>
+    <div class="nav-item"><span>Home</span></div>
+    <div class="nav-item active"><span>Catalog</span><span>Live</span></div>
+    <div class="nav-item"><span>APIs</span></div>
+    <div class="nav-item"><span>Docs</span></div>
+    <div class="nav-item"><span>Create...</span></div>
+    <div class="sidebar-footer">
+      <div><strong>Plugin:</strong> @karon-sh/backstage-plugin-karon</div>
+      <div id="proxyStatus">Connecting to karon-server...</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="entity-header">
+      <div class="header-top">
+        <div>
+          <div class="breadcrumb" id="breadcrumb">Catalog &gt; Component &gt; loading...</div>
+          <div class="entity-title-row">
+            <h1 class="entity-title" id="entityTitle">Loading entity...</h1>
+            <span class="entity-kind-badge">Service</span>
+          </div>
+          <div class="entity-meta" id="entityMeta"></div>
+        </div>
+
+        <div class="switcher-box">
+          <label class="switcher-label" for="appSelector">Live Karon Discovered Entity</label>
+          <select id="appSelector" class="switcher-select" aria-label="Select Karon Application">
+            <option value="">Loading apps from karon-server...</option>
+          </select>
+        </div>
+      </div>
+    </header>
+
+    <nav class="tab-bar" aria-label="Entity Page Tabs">
+      <button type="button" class="tab-btn active" id="tabOverview">Overview</button>
+      <button type="button" class="tab-btn" id="tabYaml">Catalog YAML</button>
+    </nav>
+
+    <main class="content">
+      <div id="globalError" class="status-banner hidden" role="alert"></div>
+
+      <section id="viewOverview" class="overview-grid">
+        <div class="card" aria-label="About Entity">
+          <h2 class="card-title">About</h2>
+          <div class="about-grid" id="aboutGrid"></div>
+          <div class="annotation-list" id="annotationList"></div>
+        </div>
+
+        <div class="card" id="karonCardRoot" aria-label="Karon Runtime and Security Card">
+          <div style="font-size: 13px; color: #64748b;">Loading live Karon runtime telemetry...</div>
+        </div>
+      </section>
+
+      <section id="viewYaml" class="card yaml-panel hidden" aria-label="Backstage catalog-info.yaml">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px;">
+          <div>
+            <h2 class="card-title" style="margin-bottom: 2px;">Generated catalog-info.yaml</h2>
+            <div style="font-size: 12px; color: #64748b;" id="yamlEndpointLabel">GET /api/v1/apps/{id}/backstage</div>
+          </div>
+          <button type="button" class="btn-secondary" id="copyYamlBtn">Copy YAML</button>
+        </div>
+        <pre id="yamlPre">Loading catalog-info.yaml...</pre>
+      </section>
+    </main>
+  </div>
+
+  <script type="module">
+    const PROXY_BASE = '/api/proxy/karon';
+    const SUPPRESSING_VEX = new Set(['not_affected', 'fixed']);
+    const EOL_RANK = { eol: 3, approaching: 2, supported: 1, active: 1, unknown: 0 };
+
+    const els = {
+      proxyStatus: document.getElementById('proxyStatus'),
+      breadcrumb: document.getElementById('breadcrumb'),
+      entityTitle: document.getElementById('entityTitle'),
+      entityMeta: document.getElementById('entityMeta'),
+      appSelector: document.getElementById('appSelector'),
+      tabOverview: document.getElementById('tabOverview'),
+      tabYaml: document.getElementById('tabYaml'),
+      viewOverview: document.getElementById('viewOverview'),
+      viewYaml: document.getElementById('viewYaml'),
+      globalError: document.getElementById('globalError'),
+      aboutGrid: document.getElementById('aboutGrid'),
+      annotationList: document.getElementById('annotationList'),
+      karonCardRoot: document.getElementById('karonCardRoot'),
+      yamlEndpointLabel: document.getElementById('yamlEndpointLabel'),
+      yamlPre: document.getElementById('yamlPre'),
+      copyYamlBtn: document.getElementById('copyYamlBtn'),
+    };
+
+    let karonBaseUrl = 'http://127.0.0.1:8080';
+    let currentYamlText = '';
+
+    function el(tag, attrs = {}, children = []) {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'className') node.className = v;
+        else if (k === 'text') node.textContent = v;
+        else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+      }
+      for (const child of children) {
+        if (typeof child === 'string') node.appendChild(document.createTextNode(child));
+        else if (child) node.appendChild(child);
+      }
+      return node;
+    }
+
+    function clear(node) {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function showError(msg) {
+      els.globalError.textContent = msg;
+      els.globalError.classList.remove('hidden');
+    }
+
+    function hideError() {
+      els.globalError.textContent = '';
+      els.globalError.classList.add('hidden');
+    }
+
+    function gradeForScore(score) {
+      if (score >= 90) return 'A';
+      if (score >= 80) return 'B';
+      if (score >= 65) return 'C';
+      if (score >= 50) return 'D';
+      return 'F';
+    }
+
+    function isVulnSuppressedForApp(vuln, appId) {
+      if (vuln.is_suppressed) return true;
+      if (vuln.vex_status && SUPPRESSING_VEX.has(String(vuln.vex_status).toLowerCase())) return true;
+      const targets = (vuln.blast_radius || []).filter((t) => t.app_id === appId);
+      if (targets.length > 0 && targets.every((t) => t.vex_status && SUPPRESSING_VEX.has(String(t.vex_status).toLowerCase()))) {
+        return true;
+      }
+      return false;
+    }
+
+    function isVulnConfirmedLoaded(vuln, appId) {
+      if (vuln.confirmed_loaded) return true;
+      return (vuln.blast_radius || []).some(
+        (t) => t.app_id === appId && Boolean(t.loaded_in_memory) && !(t.vex_status && SUPPRESSING_VEX.has(String(t.vex_status).toLowerCase())),
+      );
+    }
+
+    function extractAppAttackPaths(topology, appId) {
+      if (!topology || !Array.isArray(topology.attack_paths)) return [];
+      const nodeMap = new Map((topology.nodes || []).map((n) => [n.id, n]));
+      const out = [];
+      for (const ap of topology.attack_paths) {
+        const nodeIds = Array.isArray(ap.node_ids) ? ap.node_ids : [];
+        if (ap.entry_app_id !== appId && !nodeIds.includes(appId)) continue;
+        const labels = nodeIds.map((id) => nodeMap.get(id)?.label || id);
+        const entryNode = nodeMap.get(ap.entry_app_id || nodeIds[0] || '');
+        const hops = entryNode?.exposure === 'internet-exposed' && labels[0]?.toLowerCase() !== 'internet'
+          ? ['internet', ...labels]
+          : labels;
+        out.push({
+          id: ap.id,
+          severity: String(ap.severity || 'HIGH').toUpperCase(),
+          hopsDisplay: hops.join(' -> '),
+          reason: ap.reason || '',
+        });
+      }
+      return out;
+    }
+
+    function summarizeEntity(detail, topology) {
+      const app = detail.app;
+      const processes = Array.isArray(detail.processes) ? detail.processes : [];
+      const hosts = Array.isArray(detail.hosts) ? detail.hosts : [];
+      const components = Array.isArray(detail.components) ? detail.components : [];
+      const vulns = Array.isArray(detail.vulnerabilities) ? detail.vulnerabilities : [];
+
+      const activeVulns = vulns.filter((v) => !isVulnSuppressedForApp(v, app.id));
+      let kevCount = 0;
+      let critical = 0;
+      let high = 0;
+      let medium = 0;
+      let low = 0;
+      let confirmedLoaded = 0;
+
+      if (vulns.length > 0) {
+        for (const v of activeVulns) {
+          if (v.is_kev) kevCount += 1;
+          if (isVulnConfirmedLoaded(v, app.id)) confirmedLoaded += 1;
+          const sev = String(v.severity || '').toUpperCase();
+          if (sev === 'CRITICAL') critical += 1;
+          else if (sev === 'HIGH') high += 1;
+          else if (sev === 'MEDIUM') medium += 1;
+          else if (sev === 'LOW') low += 1;
+        }
+      } else if (app.vuln_counts) {
+        critical = app.vuln_counts.CRITICAL || 0;
+        high = app.vuln_counts.HIGH || 0;
+        medium = app.vuln_counts.MEDIUM || 0;
+        low = app.vuln_counts.LOW || 0;
+      }
+
+      const rtMap = new Map();
+      const dirs = new Set();
+      for (const p of processes) {
+        const rawDir = (p.served_dir || p.cwd || '').trim();
+        if (rawDir) dirs.add(rawDir.split('?')[0].replace(/\/\/[^/@\s]+@/g, '//[redacted]@'));
+        if (!p.runtime) continue;
+        const label = p.runtime_version ? `${p.runtime} ${p.runtime_version}` : p.runtime;
+        const status = String(p.eol_status || 'unknown').toLowerCase();
+        const existing = rtMap.get(label);
+        if (!existing) {
+          rtMap.set(label, { label, eolStatus: status, instanceCount: 1 });
+        } else {
+          existing.instanceCount += 1;
+          if ((EOL_RANK[status] || 0) > (EOL_RANK[existing.eolStatus] || 0)) {
+            existing.eolStatus = status;
+          }
+        }
+      }
+      const runtimes = Array.from(rtMap.values()).sort((a, b) => {
+        const diff = (EOL_RANK[b.eolStatus] || 0) - (EOL_RANK[a.eolStatus] || 0);
+        return diff !== 0 ? diff : a.label.localeCompare(b.label);
+      });
+      const eolRuntimes = runtimes.filter((r) => r.eolStatus === 'eol');
+      const hasEol = Boolean(app.has_eol) || eolRuntimes.length > 0;
+      const attackPaths = extractAppAttackPaths(topology, app.id);
+
+      const highRiskLic = components.filter((c) => String(c.license_risk || '').toLowerCase() === 'high').length;
+      let score = 100;
+      if (hasEol) score -= 25;
+      if (app.has_shadow) score -= 15;
+      score -= kevCount * 18;
+      score -= critical * 15;
+      score -= high * 5;
+      if (highRiskLic > 0) score -= 15;
+      score = Math.max(10, Math.min(100, score));
+
+      let riskTier = 'clean';
+      if (kevCount > 0 || critical > 0) riskTier = 'critical';
+      else if (hasEol || high > 0 || attackPaths.length > 0) riskTier = 'high';
+      else if (medium > 0) riskTier = 'medium';
+
+      return {
+        app,
+        hostCount: app.host_count || hosts.length,
+        processCount: app.process_count || processes.length,
+        componentCount: app.component_count || components.length,
+        kevCount,
+        critical,
+        high,
+        totalCves: vulns.length > 0 ? activeVulns.length : critical + high + medium + low,
+        confirmedLoaded,
+        hasEol,
+        eolRuntimes,
+        runtimes,
+        servedDirectories: Array.from(dirs).sort(),
+        attackPaths,
+        hygieneScore: score,
+        hygieneGrade: gradeForScore(score),
+        riskTier,
+        deepLink: `${karonBaseUrl}/app?tab=apps&app=${encodeURIComponent(app.id)}`,
+      };
+    }
+
+    function renderEntityHeaderAndAbout(summary) {
+      const app = summary.app;
+      const lifecycle = app.environment === 'dev' || app.environment === 'staging'
+        ? 'experimental'
+        : summary.hasEol ? 'deprecated' : 'production';
+
+      els.breadcrumb.textContent = `Catalog > Component > ${app.name}`;
+      els.entityTitle.textContent = app.name;
+
+      clear(els.entityMeta);
+      const metaEntries = [
+        ['Owner', `group:${app.team || 'unassigned'}`],
+        ['System', app.business_unit || 'core-platform'],
+        ['Lifecycle', lifecycle],
+        ['Criticality', app.criticality || 'standard'],
+      ];
+      for (const [label, val] of metaEntries) {
+        els.entityMeta.appendChild(el('span', {}, [el('strong', { text: `${label}:` }), val]));
+      }
+
+      clear(els.aboutGrid);
+      const aboutItems = [
+        ['Owner', `group:${app.team || 'unassigned'}`],
+        ['System', app.business_unit || 'core-platform'],
+        ['Type', 'service'],
+        ['Lifecycle', lifecycle],
+        ['Environment', app.environment || 'unknown'],
+        ['Platforms', (app.platforms || []).join(', ') || 'detected live'],
+      ];
+      for (const [label, val] of aboutItems) {
+        els.aboutGrid.appendChild(
+          el('div', {}, [
+            el('div', { className: 'about-item-label', text: label }),
+            el('div', { className: 'about-item-val', text: val }),
+          ]),
+        );
+      }
+
+      clear(els.annotationList);
+      els.annotationList.appendChild(el('div', { className: 'about-item-label', text: 'Karon Catalog Annotations' }));
+      const annotations = [
+        ['karon.io/app-id', app.id],
+        ['karon.io/environment', app.environment || ''],
+        ['karon.io/criticality', app.criticality || ''],
+        ['karon.io/has-eol', String(summary.hasEol)],
+      ];
+      for (const [k, v] of annotations) {
+        els.annotationList.appendChild(
+          el('div', { className: 'annotation-row' }, [
+            el('span', { className: 'annotation-key', text: k }),
+            el('span', { className: 'annotation-val', text: v }),
+          ]),
+        );
+      }
+    }
+
+    function pillClassForEol(status) {
+      if (status === 'eol') return 'pill pill-critical';
+      if (status === 'approaching') return 'pill pill-high';
+      if (status === 'supported' || status === 'active') return 'pill pill-clean';
+      return 'pill pill-muted';
+    }
+
+    function renderKaronCard(summary) {
+      clear(els.karonCardRoot);
+      const riskLabel = {
+        critical: 'CRITICAL RISK',
+        high: 'HIGH RISK',
+        medium: 'MEDIUM RISK',
+        clean: 'HEALTHY',
+      }[summary.riskTier];
+
+      // Header
+      const header = el('div', { className: 'karon-header' }, [
+        el('div', {}, [
+          el('div', { className: 'karon-title-row' }, [
+            el('h2', { className: 'card-title', text: 'Karon Runtime & Security', style: 'margin:0;' }),
+            el('span', { className: 'pill pill-env', text: summary.app.environment || 'live' }),
+            el('span', {
+              className: `pill pill-${summary.riskTier}`,
+              text: `Grade ${summary.hygieneGrade} (${summary.hygieneScore}/100) | ${riskLabel}`,
+            }),
+          ]),
+          el('div', {
+            className: 'karon-subtitle',
+            text: `${summary.hostCount} host${summary.hostCount === 1 ? '' : 's'}, ${summary.processCount} live process${summary.processCount === 1 ? '' : 'es'}, ${summary.componentCount} SBOM component${summary.componentCount === 1 ? '' : 's'}`,
+          }),
+        ]),
+        el('a', {
+          className: 'btn-primary',
+          href: summary.deepLink,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          text: 'Open in Karon',
+        }),
+      ]);
+      els.karonCardRoot.appendChild(header);
+
+      // 4 KPI Tiles
+      const cveTileChildren = [
+        el('div', { className: 'kpi-label', text: 'Critical / High CVEs' }),
+        el('div', { className: 'kpi-value', text: `${summary.critical} / ${summary.high}` }),
+      ];
+      if (summary.confirmedLoaded > 0) {
+        cveTileChildren.push(
+          el('span', { className: 'confirmed-badge', text: `Confirmed Loaded: ${summary.confirmedLoaded}` }),
+        );
+      } else {
+        cveTileChildren.push(el('div', { className: 'kpi-foot', text: `${summary.totalCves} total active CVEs` }));
+      }
+
+      const kpis = el('div', { className: 'kpi-grid' }, [
+        el('div', { className: `kpi-tile ${summary.kevCount > 0 ? 'danger' : ''}` }, [
+          el('div', { className: 'kpi-label', text: 'Active CISA KEVs' }),
+          el('div', { className: `kpi-value ${summary.kevCount > 0 ? 'danger' : 'ok'}`, text: String(summary.kevCount) }),
+          el('div', { className: 'kpi-foot', text: summary.kevCount > 0 ? 'Actively exploited in wild' : 'No known exploited CVEs' }),
+        ]),
+        el('div', { className: `kpi-tile ${summary.critical > 0 ? 'warn' : ''}` }, cveTileChildren),
+        el('div', { className: `kpi-tile ${summary.eolRuntimes.length > 0 ? 'amber' : ''}` }, [
+          el('div', { className: 'kpi-label', text: 'EOL Runtimes' }),
+          el('div', {
+            className: `kpi-value ${summary.eolRuntimes.length > 0 ? 'warn' : 'ok'}`,
+            text: String(summary.eolRuntimes.length),
+          }),
+          el('div', {
+            className: 'kpi-foot',
+            text: summary.eolRuntimes.length > 0
+              ? summary.eolRuntimes.map((r) => r.label).slice(0, 2).join(', ')
+              : 'All runtimes supported',
+          }),
+        ]),
+        el('div', { className: `kpi-tile ${summary.attackPaths.length > 0 ? 'danger' : ''}` }, [
+          el('div', { className: 'kpi-label', text: 'Live Attack Paths' }),
+          el('div', {
+            className: `kpi-value ${summary.attackPaths.length > 0 ? 'danger' : 'ok'}`,
+            text: String(summary.attackPaths.length),
+          }),
+          el('div', {
+            className: 'kpi-foot',
+            text: summary.attackPaths.length > 0 ? 'Observed blast-radius chains' : 'No active blast-radius path',
+          }),
+        ]),
+      ]);
+      els.karonCardRoot.appendChild(kpis);
+
+      // Live Attack Paths
+      if (summary.attackPaths.length > 0) {
+        els.karonCardRoot.appendChild(el('div', { className: 'section-heading', text: 'Live Attack Paths' }));
+        for (const ap of summary.attackPaths.slice(0, 3)) {
+          els.karonCardRoot.appendChild(
+            el('div', { className: 'attack-path-box' }, [
+              el('div', { className: 'attack-path-top' }, [
+                el('span', { className: `sev-tag ${ap.severity === 'CRITICAL' ? '' : 'high'}`, text: ap.severity }),
+                el('span', { className: 'attack-path-hops', text: ap.hopsDisplay }),
+              ]),
+              ap.reason ? el('div', { className: 'attack-path-reason', text: ap.reason }) : null,
+            ]),
+          );
+        }
+      }
+
+      // Running Runtimes + Served Directories
+      const rtCol = el('div', {}, [el('div', { className: 'section-heading', text: 'Running Runtimes' })]);
+      if (summary.runtimes.length === 0) {
+        rtCol.appendChild(el('div', { className: 'kpi-foot', text: 'No live runtimes observed.' }));
+      } else {
+        for (const rt of summary.runtimes) {
+          rtCol.appendChild(
+            el('div', { className: 'list-row' }, [
+              el('span', { text: `${rt.label} (${rt.instanceCount}x)` }),
+              el('span', { className: pillClassForEol(rt.eolStatus), text: rt.eolStatus.toUpperCase() }),
+            ]),
+          );
+        }
+      }
+
+      const dirCol = el('div', {}, [el('div', { className: 'section-heading', text: 'Served Directories' })]);
+      if (summary.servedDirectories.length === 0) {
+        dirCol.appendChild(el('div', { className: 'kpi-foot', text: 'No served directories reported.' }));
+      } else {
+        for (const dir of summary.servedDirectories.slice(0, 6)) {
+          dirCol.appendChild(el('code', { className: 'dir-row', text: dir, title: dir }));
+        }
+        if (summary.servedDirectories.length > 6) {
+          dirCol.appendChild(
+            el('div', { className: 'kpi-foot', text: `+${summary.servedDirectories.length - 6} more directories` }),
+          );
+        }
+      }
+
+      els.karonCardRoot.appendChild(el('div', { className: 'split-lists' }, [rtCol, dirCol]));
+    }
+
+    async function loadApp(appId) {
+      hideError();
+      clear(els.karonCardRoot);
+      els.karonCardRoot.appendChild(
+        el('div', { text: `Loading live telemetry for ${appId}...`, style: 'font-size:13px;color:#64748b;' }),
+      );
+      els.yamlPre.textContent = 'Loading catalog-info.yaml...';
+      els.yamlEndpointLabel.textContent = `GET /api/v1/apps/${encodeURIComponent(appId)}/backstage`;
+
+      try {
+        const [detailRes, topoRes, yamlRes] = await Promise.all([
+          fetch(`${PROXY_BASE}/api/v1/apps/${encodeURIComponent(appId)}`),
+          fetch(`${PROXY_BASE}/api/v1/topology`).catch(() => null),
+          fetch(`${PROXY_BASE}/api/v1/apps/${encodeURIComponent(appId)}/backstage`).catch(() => null),
+        ]);
+
+        if (!detailRes.ok) {
+          throw new Error(`GET /api/v1/apps/${appId} returned HTTP ${detailRes.status}`);
+        }
+        const detail = await detailRes.json();
+        const topology = topoRes && topoRes.ok ? await topoRes.json() : null;
+        const summary = summarizeEntity(detail, topology);
+
+        renderEntityHeaderAndAbout(summary);
+        renderKaronCard(summary);
+
+        if (yamlRes && yamlRes.ok) {
+          currentYamlText = await yamlRes.text();
+          els.yamlPre.textContent = currentYamlText;
+        } else {
+          currentYamlText = '';
+          els.yamlPre.textContent = 'Unable to load catalog-info.yaml from karon-server.';
+        }
+      } catch (err) {
+        showError(`Live Karon fetch failed: ${err.message}`);
+        clear(els.karonCardRoot);
+        els.karonCardRoot.appendChild(el('div', { text: err.message, style: 'color:#b91c1c;font-size:13px;' }));
+      }
+    }
+
+    async function bootstrap() {
+      try {
+        const cfgRes = await fetch('/demo-config.json');
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          if (cfg.karonBaseUrl) karonBaseUrl = cfg.karonBaseUrl;
+        }
+      } catch (_) {}
+
+      els.proxyStatus.textContent = `Proxy target: ${karonBaseUrl}`;
+
+      try {
+        const res = await fetch(`${PROXY_BASE}/api/v1/apps`);
+        if (!res.ok) {
+          throw new Error(`GET /api/v1/apps returned HTTP ${res.status}`);
+        }
+        const apps = await res.json();
+        clear(els.appSelector);
+        if (!Array.isArray(apps) || apps.length === 0) {
+          els.appSelector.appendChild(el('option', { value: '', text: 'No live applications found' }));
+          showError('karon-server returned 0 applications. Start karon-server with --seed-demo or enroll an agent.');
+          return;
+        }
+
+        for (const app of apps) {
+          els.appSelector.appendChild(
+            el('option', { value: app.id, text: `${app.name} (${app.environment})` }),
+          );
+        }
+
+        const preferred = apps.find((a) => a.id === 'warehouse-erp-legacy::prod') || apps[0];
+        els.appSelector.value = preferred.id;
+        await loadApp(preferred.id);
+      } catch (err) {
+        showError(`Could not connect to karon-server via proxy (${karonBaseUrl}): ${err.message}`);
+      }
+    }
+
+    els.appSelector.addEventListener('change', (ev) => {
+      const id = ev.target.value;
+      if (id) void loadApp(id);
+    });
+
+    function setTab(tab) {
+      const isOverview = tab === 'overview';
+      els.tabOverview.classList.toggle('active', isOverview);
+      els.tabYaml.classList.toggle('active', !isOverview);
+      els.viewOverview.classList.toggle('hidden', !isOverview);
+      els.viewYaml.classList.toggle('hidden', isOverview);
+    }
+
+    els.tabOverview.addEventListener('click', () => setTab('overview'));
+    els.tabYaml.addEventListener('click', () => setTab('yaml'));
+
+    els.copyYamlBtn.addEventListener('click', async () => {
+      if (!currentYamlText) return;
+      try {
+        await navigator.clipboard.writeText(currentYamlText);
+        els.copyYamlBtn.textContent = 'Copied';
+        setTimeout(() => {
+          els.copyYamlBtn.textContent = 'Copy YAML';
+        }, 1600);
+      } catch (_) {}
+    });
+
+    void bootstrap();
+  </script>
+</body>
+</html>

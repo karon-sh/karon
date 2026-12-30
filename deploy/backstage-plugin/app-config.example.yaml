@@ -1,0 +1,15 @@
+# Backstage app-config.yaml snippet for @karon-sh/backstage-plugin-karon
+# Keeps Karon API credentials server-side inside Backstage's proxy backend.
+
+proxy:
+  endpoints:
+    '/karon':
+      target: ${KARON_SERVER_URL}
+      changeOrigin: true
+      allowedMethods: ['GET']
+      headers:
+        X-API-Key: ${KARON_API_KEY}
+
+# Optional: enables the "Open in Karon" deep link in the entity card header.
+karon:
+  baseUrl: ${KARON_PUBLIC_URL}

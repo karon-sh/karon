@@ -1,0 +1,45 @@
+{
+  "name": "@karon-sh/backstage-plugin-karon",
+  "version": "2.3.0",
+  "description": "Backstage entity card plugin displaying live Karon runtime inventory, CISA KEVs, confirmed-loaded CVEs, EOL runtimes, and live attack paths.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src/",
+    "app-config.example.yaml",
+    "README.md"
+  ],
+  "backstage": {
+    "role": "frontend-plugin"
+  },
+  "scripts": {
+    "test": "node --test test/api.test.mjs",
+    "demo": "node demo/server.mjs"
+  },
+  "peerDependencies": {
+    "@backstage/catalog-model": "^1.4.0",
+    "@backstage/core-plugin-api": "^1.9.0",
+    "@backstage/plugin-catalog-react": "^1.11.0",
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "keywords": [
+    "backstage",
+    "backstage-plugin",
+    "karon",
+    "sbom",
+    "cve",
+    "kev",
+    "runtime-security",
+    "attack-paths"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/karon-sh/karon.git",
+    "directory": "deploy/backstage-plugin"
+  }
+}
