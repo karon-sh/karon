@@ -2,6 +2,26 @@
 
 All notable changes to Karon are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-30
+### Added (Community-Sourced Runtime Depth, AI & PQC Intelligence - Apache-2.0)
+- **Entrypoint-to-Symbol Static Reachability (`internal/agent/reachability_static.go`)**: Pure-JS/Node.js, Pure-Python, and Go (`debug/buildinfo` + AST) static import graph analysis stamping `karon:statically_imported=true` on CycloneDX components while preserving the `<10 MiB` RAM budget and 100% read-only guarantees.
+- **Opt-In Live AI VRAM Model Probing (`--probe-ai-vram`, `internal/agent/ai_vram_probe.go`)**: Queries loopback Ollama `/api/ps` and local vLLM/TGI/LiteLLM `/v1/models` with strict loopback SSRF enforcement (`127.0.0.1`, `[::1]`, `localhost`, redirects disabled) and stamps actively serving ML-BOM models with `karon:serving_now=true`.
+- **Post-Quantum FFI / `liboqs` Runtime CBOM Detection (`internal/agent/cbom_pqc_ffi.go`, `internal/server/cbom_classify.go`)**: Inspects Linux `/proc/<pid>/maps`, ELF `DT_NEEDED`, and FFI lockfiles (`liboqs-python`, `oqs-rs`, `pqcrypto`) to emit `karon:pqc_provider=liboqs` (`ML-KEM,ML-DSA`).
+- **Deep TLS 1.3 PQC, Trust-Chain, Fallback & East-West CBOM Probing (`internal/agent/tls_cbom_probe.go`, `internal/server/cbom_tls_enrich.go`)**: Captures negotiated TLS 1.3 key exchange (`X25519MLKEM768` hybrid PQC vs. classical), full `PeerCertificates` trust-anchor chain verification, opt-in legacy TLS 1.0/1.1 fallback probing (`--probe-tls-fallback`), and east-west internal TLS hop discovery with strict cloud IMDS SSRF blocking and zero database schema migrations.
+- **Pure-Go Linux `sshd` Effective-Config Completeness (`internal/agent/deep_hardening_sshd.go`)**: Zero `sshd -T` subprocesses; evaluates `-o Key=Value` CLI overrides, upstream OpenSSH implicit `PasswordAuthentication yes`, `PermitEmptyPasswords` / `KbdInteractiveAuthentication` / `ChallengeResponseAuthentication`, and high-risk conditional `Match` blocks (`Match User root`, `Match Address 0.0.0.0/0`).
+- **IPv6 IMDS & ECS Task Metadata Egress Detection (`internal/agent/posture_imds.go`)**: Detects egress posture exposure to AWS IPv6 IMDS (`fd00:ec2::254`) and ECS Task Metadata (`169.254.170.2`).
+
+### Added & Live-Verified (OSS AppSec, Observability & Issue Sync)
+- **Linear GraphQL Remediation Sync (`POST /api/v1/integrations/linear/sync`, `internal/server/linear_sync.go`)**: Zero new Go dependencies; idempotent remediation sync live-verified against Linear Team `KAR` (`17` created on Pass 1, `0` duplicates on Pass 2).
+- **GitHub Code Scanning SARIF 2.1.0 Export (`GET /api/v1/sarif`, `GET /api/v1/apps/{id}/sarif`, `deploy/github-actions/karon-sarif-upload.yml`, `.github/workflows/karon-sarif.yml`)**: RBAC-scoped, redacted SARIF 2.1.0 export live-dogfooded on `karon-sh/karon` in `43s`.
+- **Drop-In Grafana 11 Dashboard JSON (`deploy/grafana/karon-dashboard.json`)**: Covers all `25` Prometheus `/metrics` families (`0` invented metrics), live-verified in Docker against Prometheus + Grafana `11.4.0`.
+- **OWASP Dependency-Track & DefectDojo Native Sync (`POST /api/v1/integrations/dependency-track/sync`, `POST /api/v1/integrations/defectdojo/sync`, `internal/server/oss_appsec_sync.go`)**: RBAC-enforced, SSRF-hardened native AppSec sync with OWASP Dependency-Track `4.14.8` live-verified (`19/19` CycloneDX 1.6 projects synced and round-tripped).
+
+### Fixed (Real-World Live Integration Hardening)
+- **Jira Cloud v3 JQL Search & Team-Managed Fallback (`internal/server/connectors.go`)**: Migrated Jira Cloud search to `/rest/api/3/search/jql` (fixing `/rest/api/2/search` HTTP `410 Gone`) with HTTP `404` Data Center fallback and team-managed `"Task"` issue-type fallback; live-verified (`17` Epics created, `0` duplicates).
+- **Strict CycloneDX 1.5/1.6 License & Dependency-Track `4.x` Normalization (`internal/model/types.go:MakeLicenseChoices`)**: Routes compound SPDX expressions to `expression` and non-SPDX names to `license.name`, plus OWASP Dependency-Track `4.x` `cryptographic-asset` classifier normalization.
+- **Grafana 11 Stat Panel Deduplication (`deploy/grafana/karon-dashboard.json`)**: Fixed `16` dual `instant`+`range` Prometheus targets that previously duplicated stat panels in Grafana 11.
+
 ## [2.2.0] - 2026-12-30
 ### 10,000-Host Materialized Rollups, OpenTelemetry Traffic Attack-Path Correlation, Live Slack Bot & Published Architecture
 - **10,000-Host Materialized Rollups & PgBouncer HA (`internal/server/rollups.go`, `deploy/pgbouncer/`)**: Default-on materialized rollups (`--enable-materialized-rollups` / `KARON_ENABLE_MATERIALIZED_ROLLUPS=true`, `fleet_overview_rollups`, `app_summary_rollups`, `topology_rollups`, schema v16, PostgreSQL 16 `FORCE ROW LEVEL SECURITY` parity), O(1) write invalidation (including multi-tenant PostgreSQL RLS invalidation), admin APIs (`GET/POST /api/v1/admin/rollups/{status,refresh}`), PgBouncer transaction-pooling bundle (`deploy/pgbouncer/pgbouncer.ini`, `deploy/pgbouncer/README.md`), and `make bench-scale` verifying `<150 ms` p99 at 10,000 live hosts & 250,000 SBOM components (`GetOverview` `60.6-76.7 us`, `ListApps` `0.93-1.69 ms`, `GetServiceTopology` `0.74-2.45 ms`).
