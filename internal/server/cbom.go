@@ -36,19 +36,22 @@ type CBOMAlgorithmBreakdown struct {
 
 // CBOMCryptoLibrary describes a cryptographic library detected in live application SBOMs.
 type CBOMCryptoLibrary struct {
-	AppID          string `json:"app_id"`
-	AppName        string `json:"app_name"`
-	Environment    string `json:"environment"`
-	Team           string `json:"team"`
-	HostID         string `json:"host_id"`
-	Hostname       string `json:"hostname"`
-	Family         string `json:"family"`
-	Name           string `json:"name"`
-	Version        string `json:"version"`
-	PURL           string `json:"purl,omitempty"`
-	Ecosystem      string `json:"ecosystem,omitempty"`
-	LoadedInMemory bool   `json:"loaded_in_memory"`
-	QuantumStatus  string `json:"quantum_status"`
+	AppID          string   `json:"app_id"`
+	AppName        string   `json:"app_name"`
+	Environment    string   `json:"environment"`
+	Team           string   `json:"team"`
+	HostID         string   `json:"host_id"`
+	Hostname       string   `json:"hostname"`
+	Family         string   `json:"family"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	PURL           string   `json:"purl,omitempty"`
+	Ecosystem      string   `json:"ecosystem,omitempty"`
+	LoadedInMemory bool     `json:"loaded_in_memory"`
+	QuantumStatus  string   `json:"quantum_status"`
+	PQCProvider    string   `json:"pqc_provider,omitempty"`
+	PQCFFI         bool     `json:"pqc_ffi,omitempty"`
+	PQCAlgorithms  []string `json:"pqc_algorithms,omitempty"`
 }
 
 // CBOMPriorityMigration ranks urgent weak-crypto and PQC migration work items.
@@ -118,7 +121,7 @@ func (s *Store) getCBOMReportWithData(ctx context.Context, acc AccessContext, pr
 	algoCounts := map[string]*CBOMAlgorithmBreakdown{}
 	var migrations []cbomScoredMigration
 	readinessPoints := scoreCBOMCertificates(report, certs, appByID, expByApp, algoCounts, &migrations)
-	readinessPoints += scoreCBOMCryptoLibraries(report, appByID, expByApp, &migrations)
+	readinessPoints += scoreCBOMCryptoLibraries(report, appByID, expByApp, algoCounts, &migrations)
 
 	finalizeCBOMReport(report, readinessPoints, algoCounts, migrations)
 	return report, nil
@@ -200,11 +203,36 @@ func (s *Store) loadCBOMCryptoLibraries(ctx context.Context, tenantID string, ap
 	if len(hostNameByID) == 0 {
 		s.fillHostNamesByID(ctx, tenantID, hostNameByID)
 	}
-	matchedNames := s.findMatchedCryptoLibraryNames(ctx, tenantID)
-	if len(matchedNames) == 0 {
-		return []CBOMCryptoLibrary{}
-	}
+	libs := []CBOMCryptoLibrary{}
+	seenLib := map[string]int{}
 
+	matchedNames := s.findMatchedCryptoLibraryNames(ctx, tenantID)
+	if len(matchedNames) > 0 {
+		s.appendMatchedCryptoLibraries(ctx, tenantID, matchedNames, appByID, hostNameByID, &libs, seenLib)
+	}
+	s.mergeSnapshotPQCProperties(ctx, tenantID, appByID, hostNameByID, &libs, seenLib)
+
+	sort.Slice(libs, func(i, j int) bool {
+		if libs[i].AppName != libs[j].AppName {
+			return libs[i].AppName < libs[j].AppName
+		}
+		if libs[i].Name != libs[j].Name {
+			return libs[i].Name < libs[j].Name
+		}
+		return libs[i].Version < libs[j].Version
+	})
+	return libs
+}
+
+func (s *Store) appendMatchedCryptoLibraries(
+	ctx context.Context,
+	tenantID string,
+	matchedNames []string,
+	appByID map[string]AppSummary,
+	hostNameByID map[string]string,
+	libs *[]CBOMCryptoLibrary,
+	seenLib map[string]int,
+) {
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(matchedNames)), ",")
 	qArgs := make([]any, 0, len(matchedNames)+1)
 	qArgs = append(qArgs, tenantID)
@@ -217,12 +245,10 @@ func (s *Store) loadCBOMCryptoLibraries(ctx context.Context, tenantID string, ap
 		WHERE tenant_id = ? AND type != 'cryptographic-asset' AND name IN (`+placeholders+`)
 	`, qArgs...)
 	if qerr != nil {
-		return []CBOMCryptoLibrary{}
+		return
 	}
 	defer rows.Close()
 
-	libs := []CBOMCryptoLibrary{}
-	seenLib := map[string]bool{}
 	for rows.Next() {
 		var lib CBOMCryptoLibrary
 		var loadedInt int
@@ -238,27 +264,18 @@ func (s *Store) loadCBOMCryptoLibraries(ctx context.Context, tenantID string, ap
 			continue
 		}
 		key := lib.AppID + "|" + lib.HostID + "|" + strings.ToLower(lib.Name) + "|" + lib.Version
-		if seenLib[key] {
+		if _, exists := seenLib[key]; exists {
 			continue
 		}
-		seenLib[key] = true
 		lib.AppName, lib.Environment, lib.Team = app.Name, app.Environment, app.Team
 		lib.Hostname = hostNameByID[lib.HostID]
 		lib.Family = family
 		lib.LoadedInMemory = loadedInt != 0
 		lib.QuantumStatus = classifyServerCryptoLibQuantumStatus(family, lib.Version)
-		libs = append(libs, lib)
+		enrichPQCCryptoLibraryMeta(&lib)
+		seenLib[key] = len(*libs)
+		*libs = append(*libs, lib)
 	}
-	sort.Slice(libs, func(i, j int) bool {
-		if libs[i].AppName != libs[j].AppName {
-			return libs[i].AppName < libs[j].AppName
-		}
-		if libs[i].Name != libs[j].Name {
-			return libs[i].Name < libs[j].Name
-		}
-		return libs[i].Version < libs[j].Version
-	})
-	return libs
 }
 
 func (s *Store) fillHostNamesByID(ctx context.Context, tenantID string, hostNameByID map[string]string) {
@@ -441,12 +458,13 @@ func formatCBOMCertTarget(c TLSCertView) string {
 	return c.SubjectCN
 }
 
-func scoreCBOMCryptoLibraries(report *CBOMReport, appByID map[string]AppSummary, expByApp map[string]string, migrations *[]cbomScoredMigration) int {
+func scoreCBOMCryptoLibraries(report *CBOMReport, appByID map[string]AppSummary, expByApp map[string]string, algoCounts map[string]*CBOMAlgorithmBreakdown, migrations *[]cbomScoredMigration) int {
 	readinessPoints := 0
 	report.Summary.CryptoLibrariesCount = len(report.CryptoLibraries)
 	for _, lib := range report.CryptoLibraries {
 		report.Summary.TotalCryptoAssets++
 		readinessPoints += addCBOMAssetScore(&report.Summary, lib.QuantumStatus, false)
+		recordCBOMPQCAlgo(algoCounts, lib)
 		if lib.QuantumStatus != "weak_classic" {
 			continue
 		}
@@ -596,7 +614,7 @@ func buildAppCBOMComponents(certs []TLSCertView, comps []ComponentView) []model.
 		if !ok {
 			continue
 		}
-		add(buildCBOMComponentFromCryptoLib(CBOMCryptoLibrary{
+		lib := CBOMCryptoLibrary{
 			AppID:          comp.AppID,
 			AppName:        comp.AppName,
 			Environment:    comp.Environment,
@@ -609,7 +627,9 @@ func buildAppCBOMComponents(certs []TLSCertView, comps []ComponentView) []model.
 			Ecosystem:      comp.Ecosystem,
 			LoadedInMemory: comp.LoadedInMemory,
 			QuantumStatus:  classifyServerCryptoLibQuantumStatus(fam, comp.Version),
-		}))
+		}
+		enrichPQCCryptoLibraryMeta(&lib)
+		add(buildCBOMComponentFromCryptoLib(lib))
 	}
 	return out
 }
@@ -801,6 +821,15 @@ func buildCBOMComponentFromCryptoLib(lib CBOMCryptoLibrary) model.CycloneDXCompo
 	if lib.LoadedInMemory {
 		props = append(props, model.CycloneDXProperty{Name: "karon:loaded_in_memory", Value: "true"})
 	}
+	if lib.PQCProvider != "" {
+		props = append(props, model.CycloneDXProperty{Name: "karon:pqc_provider", Value: lib.PQCProvider})
+	}
+	if lib.PQCFFI {
+		props = append(props, model.CycloneDXProperty{Name: "karon:pqc_ffi", Value: "true"})
+	}
+	if len(lib.PQCAlgorithms) > 0 {
+		props = append(props, model.CycloneDXProperty{Name: "karon:pqc_algorithms", Value: strings.Join(lib.PQCAlgorithms, ",")})
+	}
 	return model.CycloneDXComponent{
 		BOMRef:  ref,
 		Type:    "cryptographic-asset",
@@ -812,316 +841,4 @@ func buildCBOMComponentFromCryptoLib(lib CBOMCryptoLibrary) model.CycloneDXCompo
 		},
 		Properties: props,
 	}
-}
-
-func classifyServerQuantumStatus(pubAlgo string, keyBits int, sigAlgo string, weakSig bool, tlsVer string) string {
-	upperPub := strings.ToUpper(strings.TrimSpace(pubAlgo))
-	upperSig := strings.ToUpper(strings.TrimSpace(sigAlgo))
-	if weakSig || isServerWeakSigAlgo(upperSig) || isServerWeakTLSVersion(tlsVer) {
-		return "weak_classic"
-	}
-	if upperPub == "DSA" || (upperPub == "RSA" && keyBits > 0 && keyBits < 2048) {
-		return "weak_classic"
-	}
-	if isServerPQCAlgorithm(upperPub) || isServerPQCAlgorithm(upperSig) {
-		return "quantum_safe"
-	}
-	return "quantum_vulnerable"
-}
-
-func inferAlgoFromSignature(sigAlgo string) string {
-	u := strings.ToUpper(sigAlgo)
-	switch {
-	case strings.Contains(u, "ML-DSA"):
-		return "ML-DSA"
-	case strings.Contains(u, "ED25519"):
-		return "Ed25519"
-	case strings.Contains(u, "ECDSA"):
-		return "ECDSA"
-	case strings.Contains(u, "RSA"):
-		return "RSA"
-	case strings.Contains(u, "DSA"):
-		return "DSA"
-	default:
-		return "UNKNOWN"
-	}
-}
-
-func isServerWeakSigAlgo(upperSig string) bool {
-	return strings.Contains(upperSig, "MD2") ||
-		strings.Contains(upperSig, "MD5") ||
-		strings.Contains(upperSig, "SHA1") ||
-		strings.Contains(upperSig, "SHA-1")
-}
-
-func isServerWeakTLSVersion(tlsVer string) bool {
-	u := strings.ToUpper(strings.TrimSpace(tlsVer))
-	if u == "" {
-		return false
-	}
-	return u == "TLS 1.0" || u == "TLS 1.1" ||
-		u == "TLSV1" || u == "TLSV1.0" || u == "TLSV1.1" ||
-		u == "SSL 3.0" || u == "SSLV3" || u == "SSL 2.0" || u == "SSLV2" ||
-		strings.Contains(u, "TLS 1.0") || strings.Contains(u, "TLS 1.1") ||
-		strings.Contains(u, "TLSV1.0") || strings.Contains(u, "TLSV1.1") ||
-		strings.Contains(u, "SSL 3") || strings.Contains(u, "SSLV3") ||
-		strings.Contains(u, "SSL 2") || strings.Contains(u, "SSLV2")
-}
-
-func isServerPQCAlgorithm(upper string) bool {
-	for _, tok := range []string{"ML-KEM", "ML-DSA", "SLH-DSA", "KYBER", "DILITHIUM", "SPHINCS", "FALCON"} {
-		if strings.Contains(upper, tok) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchServerCryptoLibrary(name, purl string) (string, bool) {
-	lowName := strings.ToLower(strings.TrimSpace(name))
-	lowPURL := strings.ToLower(strings.TrimSpace(purl))
-	if lowName == "" {
-		return "", false
-	}
-	for _, lib := range []string{
-		"openssl", "boringssl", "libressl", "bouncycastle", "bcprov",
-		"gnutls", "libsodium", "libcrypto", "libssl", "crypto-js", "cryptojs",
-		"wolfssl", "mbedtls", "node-forge", "pycryptodome", "pycryptodomex",
-	} {
-		if strings.Contains(lowName, lib) || strings.Contains(lowPURL, lib) {
-			switch lib {
-			case "bcprov":
-				return "bouncycastle", true
-			case "cryptojs":
-				return "crypto-js", true
-			case "pycryptodomex":
-				return "pycryptodome", true
-			default:
-				return lib, true
-			}
-		}
-	}
-	if lowName == "cryptography" ||
-		strings.HasPrefix(lowName, "python3-cryptography") ||
-		strings.HasPrefix(lowName, "python-cryptography") ||
-		strings.Contains(lowPURL, "/cryptography@") {
-		return "cryptography", true
-	}
-	if lowName == "nss" || lowName == "libnss" || lowName == "libnss3" || lowName == "mozilla-nss" ||
-		strings.HasPrefix(lowName, "nss-") || strings.HasPrefix(lowName, "libnss3-") ||
-		strings.Contains(lowPURL, "/nss@") || strings.Contains(lowPURL, "/libnss3@") {
-		return "nss", true
-	}
-	if lowName == "ring" || lowName == "rustls" || strings.Contains(lowPURL, "pkg:cargo/ring@") || strings.Contains(lowPURL, "pkg:cargo/rustls@") {
-		return lowName, true
-	}
-	return "", false
-}
-
-func classifyServerCryptoLibQuantumStatus(family, ver string) string {
-	v := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ver)), "v")
-	switch family {
-	case "openssl", "libssl", "libcrypto":
-		if strings.HasPrefix(v, "1.0.") || strings.HasPrefix(v, "0.") {
-			return "weak_classic"
-		}
-		if compareNumericVersions(v, "3.5") >= 0 && v != "" {
-			return "quantum_safe"
-		}
-	case "libressl":
-		if strings.HasPrefix(v, "2.") {
-			return "weak_classic"
-		}
-	case "bouncycastle":
-		if strings.HasPrefix(v, "1.5") || strings.HasPrefix(v, "1.4") {
-			return "weak_classic"
-		}
-		if compareNumericVersions(v, "1.78") >= 0 && v != "" {
-			return "quantum_safe"
-		}
-	case "crypto-js":
-		if strings.HasPrefix(v, "3.") || strings.HasPrefix(v, "2.") {
-			return "weak_classic"
-		}
-	}
-	return "quantum_vulnerable"
-}
-
-func serverCBOMPrimitiveForAlgo(algo string) string {
-	u := strings.ToUpper(strings.TrimSpace(algo))
-	switch {
-	case strings.Contains(u, "ML-KEM") || strings.Contains(u, "KYBER"):
-		return "kem"
-	case u == "RSA":
-		return "pke"
-	case u == "ECDSA" || u == "ED25519" || u == "DSA" || isServerPQCAlgorithm(u):
-		return "signature"
-	default:
-		return "other"
-	}
-}
-
-func serverCBOMFunctionsForAlgo(algo string) []string {
-	switch serverCBOMPrimitiveForAlgo(algo) {
-	case "kem":
-		return []string{"keygen", "encapsulate", "decapsulate"}
-	case "pke":
-		return []string{"keygen", "sign", "verify", "encrypt", "decrypt"}
-	case "signature":
-		return []string{"keygen", "sign", "verify"}
-	default:
-		return nil
-	}
-}
-
-func serverCBOMClassicalLevel(algo string, bits int) int {
-	u := strings.ToUpper(strings.TrimSpace(algo))
-	switch u {
-	case "RSA":
-		switch {
-		case bits >= 4096:
-			return 152
-		case bits >= 3072:
-			return 128
-		case bits >= 2048:
-			return 112
-		case bits >= 1024:
-			return 80
-		}
-	case "ECDSA":
-		switch {
-		case bits >= 521:
-			return 256
-		case bits >= 384:
-			return 192
-		case bits >= 256:
-			return 128
-		}
-	case "ED25519":
-		return 128
-	case "DSA":
-		if bits >= 2048 {
-			return 112
-		}
-		return 80
-	}
-	if isServerPQCAlgorithm(u) {
-		return 128
-	}
-	return 0
-}
-
-func serverCBOMNISTQuantumLevel(algo string, bits int) int {
-	u := strings.ToUpper(strings.TrimSpace(algo))
-	if !isServerPQCAlgorithm(u) {
-		return 0
-	}
-	switch {
-	case strings.Contains(u, "87") || strings.Contains(u, "1024") || bits >= 1024:
-		return 5
-	case strings.Contains(u, "65") || strings.Contains(u, "768") || bits >= 768:
-		return 3
-	default:
-		return 1
-	}
-}
-
-func serverNormalizeTLSVersion(tlsVer string) string {
-	s := strings.TrimSpace(tlsVer)
-	upper := strings.ToUpper(s)
-	switch {
-	case strings.Contains(upper, "1.3"):
-		return "1.3"
-	case strings.Contains(upper, "1.2"):
-		return "1.2"
-	case strings.Contains(upper, "1.1"):
-		return "1.1"
-	case strings.Contains(upper, "1.0") || upper == "TLSV1":
-		return "1.0"
-	case strings.Contains(upper, "3.0") || upper == "SSLV3":
-		return "3.0"
-	case strings.Contains(upper, "2.0") || upper == "SSLV2":
-		return "2.0"
-	default:
-		return s
-	}
-}
-
-func sanitizeCBOMToken(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "none"
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
-			ch == '.' || ch == '-' || ch == '_' || ch == '@' {
-			b.WriteByte(ch)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	return b.String()
-}
-
-// compareNumericVersions compares two dot-separated version strings (e.g. "17.0.9" vs "17", "3.10.2" vs "3.11").
-// Returns -1 if a < b, 0 if equal, +1 if a > b.
-func compareNumericVersions(a, b string) int {
-	pa := parseVersionSegments(a)
-	pb := parseVersionSegments(b)
-	n := len(pa)
-	if len(pb) > n {
-		n = len(pb)
-	}
-	for i := 0; i < n; i++ {
-		va, vb := 0, 0
-		if i < len(pa) {
-			va = pa[i]
-		}
-		if i < len(pb) {
-			vb = pb[i]
-		}
-		if va < vb {
-			return -1
-		}
-		if va > vb {
-			return 1
-		}
-	}
-	return 0
-}
-
-func parseVersionSegments(raw string) []int {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(strings.ToLower(s), "v")
-	if s == "" {
-		return nil
-	}
-	// Strip metadata/prerelease suffix after '-' or '+' or whitespace
-	if idx := strings.IndexAny(s, "-+ "); idx >= 0 {
-		s = s[:idx]
-	}
-	parts := strings.Split(s, ".")
-	out := make([]int, 0, len(parts))
-	for _, p := range parts {
-		digits := p
-		for i := 0; i < len(digits); i++ {
-			if digits[i] < '0' || digits[i] > '9' {
-				digits = digits[:i]
-				break
-			}
-		}
-		if digits == "" {
-			out = append(out, 0)
-			continue
-		}
-		n, err := strconv.Atoi(digits)
-		if err != nil {
-			n = 0
-		}
-		out = append(out, n)
-	}
-	return out
 }

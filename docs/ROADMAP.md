@@ -6,8 +6,22 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Shipped (`v2.2.0` — 10k-Host Enterprise Scale Rollups & OpenTelemetry Traffic Correlation)
+## Built on `main` (`v2.3.0` - Community Runtime Depth, AI/PQC Intelligence & OSS AppSec Integrations)
 
+- [x] **Entrypoint-to-Symbol Static Reachability (Pure-JS, Python & Go)**: Bounded, read-only entrypoint import-graph traversal (`internal/agent/reachability_static.go`) stamping `karon:statically_imported=true` and `karon:reachability_evidence=entrypoint_import_graph` on imported pure-JS `node_modules`, pure-Python packages, and Go `debug/buildinfo` + AST modules that close file descriptors after startup.
+- [x] **Live VRAM-Loaded AI Model Probing (`--probe-ai-vram`)**: Opt-in, strictly read-only loopback inspection (`internal/agent/ai_vram_probe.go`) of Ollama (`/api/ps`) and vLLM/TGI/LiteLLM (`/v1/models`) protected by a loopback-only SSRF guard and 256 KiB / 1.5s caps, stamping actively serving CycloneDX ML-BOM models with `karon:serving_now=true`.
+- [x] **Post-Quantum FFI / `liboqs` Runtime CBOM Detection**: Read-only `/proc/<pid>/maps`, ELF `DT_NEEDED`, and lockfile FFI wrapper detection (`internal/agent/cbom_pqc_ffi.go`, `internal/server/cbom.go`, `internal/server/cbom_classify.go`) covering `liboqs.so`, `oqsprovider.so`, `liboqs-python`, `oqs-rs`, and `pqcrypto` to emit CycloneDX 1.6 `cryptographic-asset` entries (`karon:pqc_provider=liboqs`, `ML-KEM,ML-DSA`).
+- [x] **IPv6 IMDS (`fd00:ec2::254`) & ECS Task Metadata (`169.254.170.2`) Socket Detection**: Passive `/proc/net/tcp6` (little-endian and `s390x` big-endian) and conntrack posture checks (`internal/agent/posture_imds.go`) raising `ipv6-imds-egress` and `ecs-task-metadata-egress` findings for unexpected metadata-service egress.
+- [x] **OSS AppSec & Observability Pack (Code/Assets Built, Awaiting Live Proof Videos)**:
+  - **GitHub Code Scanning SARIF 2.1.0**: Fleet (`GET /api/v1/sarif`) and per-app (`GET /api/v1/apps/{id}/sarif`) RBAC-scoped, secret-sanitized SARIF 2.1.0 export (`internal/server/sarif.go`) plus reusable workflow [`deploy/github-actions/karon-sarif-upload.yml`](../deploy/github-actions/karon-sarif-upload.yml).
+  - **OWASP Dependency-Track & DefectDojo Native Sync**: Native CycloneDX 1.5/1.6 BOM push (`POST /api/v1/integrations/dependency-track/sync`, preserving `karon:loaded_in_memory` and `karon:serving_now`) and DefectDojo SARIF import (`POST /api/v1/integrations/defectdojo/sync`) in `internal/server/oss_appsec_sync.go` with dry-run previews and SSRF guards.
+  - **Drop-In Grafana 10/11 Dashboard & Jira Cloud v3 Compatibility**: Upgraded [`deploy/grafana/karon-dashboard.json`](../deploy/grafana/karon-dashboard.json) + [`deploy/grafana/README.md`](../deploy/grafana/README.md) for all 25 `/metrics` gauges/counters, plus Jira Cloud `/rest/api/3/search/jql` and team-managed `"Task"` issue-type fallback (`internal/server/connectors.go`).
+
+---
+
+## Shipped (`v2.2.0` Released - 10k-Host Enterprise Scale Rollups, OTel Correlation & 17 Cosign-Signed Assets)
+
+- [x] **Signed `v2.2.0` Release**: Published live with 17 Cosign-signed release assets (cross-platform static binaries, packages, GHCR images, OCI Helm chart, and CycloneDX 1.5 SBOM).
 - [x] **10,000-Host Live PostgreSQL 16 Stress & Materialized Rollups**: Materialized tenant-scoped summary rollups (`fleet_overview_rollups`, `app_summary_rollups`, `topology_rollups`, enabled by default via `--enable-materialized-rollups` / `KARON_ENABLE_MATERIALIZED_ROLLUPS=true`), admin controls (`GET/POST /api/v1/admin/rollups/{status,refresh}`), composite tenant-scoped indexes, PgBouncer transaction-pooling bundle (`deploy/pgbouncer/pgbouncer.ini` + `deploy/pgbouncer/README.md`, compatible with PostgreSQL 16 RLS `SET LOCAL app.current_tenant`), and `make bench-scale` (`KARON_RUN_10K_SCALE_TEST=1`) verifying 10,000-host / 250,000-SBOM-component latency far below the `< 150 ms` p99 SLA (`GetOverview` `p99 = 71.9 µs`, `ListApps` `p99 = 1.29 ms`, `GetServiceTopology` `p99 = 901.6 µs`).
 - [x] **OpenTelemetry Service & Request-Rate Correlation**: Optional lightweight OTel telemetry ingestion (`POST /api/v1/otel/metrics` accepting standard OTLP/HTTP JSON `resourceMetrics` or concise Karon JSON batches, plus RBAC-scoped `GET /api/v1/otel/services` with `--otel-metrics-ttl=1h`) correlating live RPS, error rate, and p95 latency onto `TopologyNode` / `AttackPath` so internet-exposed high-traffic services automatically rank ahead of idle endpoints, surfaced with live Topology UI traffic badges and verified via `./scripts/test-otel-correlation.sh`.
 
@@ -46,9 +60,18 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Prioritized Backlog (Karon Cloud — Founder Gate Required)
+## Prioritized Backlog (Open Core & Karon Cloud)
 
-1. **Karon Cloud Private SaaS Control Plane (`karon-sh/karon-cloud` — Founder Gate Required)**
+### Apache-2.0 Open Core (`v2.3.x` Remaining)
+
+1. **Negotiated TLS Key-Exchange, Trust-Anchor Chain, East-West Hop & Fallback Verification**
+   - Record negotiated TLS 1.3 key-exchange groups (`X25519MLKEM768` vs. classical `X25519`/`P-256`), verify full `PeerCertificates` chains against system/configured trust anchors, test opt-in legacy TLS 1.0/1.1 and non-PQC fallback paths, and cover observed east-west service hops within `<10 MiB` RAM & zero-CGO bounds.
+2. **Linux `sshd` Effective-Config Completeness Beyond `Include` First-Match-Wins**
+   - Evaluate `sshd -o Key=Value` CLI overrides from `/proc/<pid>/cmdline`, OpenSSH implicit defaults, `KbdInteractiveAuthentication` / `PermitEmptyPasswords`, and high-risk conditional `Match` blocks in pure Go without spawning `sshd -T`.
+
+### Karon Cloud (Founder Gate Required)
+
+1. **Karon Cloud Private SaaS Control Plane (`karon-sh/karon-cloud` - Founder Gate Required)**
    - Thin commercial SaaS control plane importing `github.com/karon-sh/karon/internal/server` with PostgreSQL 16 RLS tenant isolation, KMS-backed per-tenant PKI, org onboarding, and Stripe metering (zero OSS forks).
-2. **Managed Autonomous Remediation & Continuous Triage Workers (`karon-sh/karon-cloud` — Founder Gate Required)**
+2. **Managed Autonomous Remediation & Continuous Triage Workers (`karon-sh/karon-cloud` - Founder Gate Required)**
    - Multi-repo PR orchestration with automated CI/test verification loops, org-wide bot budgets & approval policies, and scheduled continuous OpenVEX/compliance drafting backed by tamper-evident WORM evidence vaults (see [`docs/specs/ai-remediation-bots.md`](./specs/ai-remediation-bots.md)).

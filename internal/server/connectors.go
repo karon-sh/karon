@@ -358,81 +358,152 @@ func (s *Store) PushJiraIssuesWithClient(ctx context.Context, cfg JiraConfig, ap
 		client = newSafeOutboundHTTPClient(15 * time.Second)
 	}
 
-	findExistingKey := func(label string) string {
-		q := url.Values{}
-		q.Set("jql", fmt.Sprintf(`project = "%s" AND labels = "%s" AND statusCategory != Done`, escapeJQLString(preview.ProjectKey), escapeJQLString(label)))
-		q.Set("maxResults", "1")
-		q.Set("fields", "key")
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/rest/api/2/search?"+q.Encode(), nil)
-		if err != nil {
-			return ""
-		}
-		req.SetBasicAuth(cfg.Email, cfg.APIToken)
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return ""
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return ""
-		}
-		var out struct {
-			Issues []struct {
-				Key string `json:"key"`
-			} `json:"issues"`
-		}
-		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) == nil && len(out.Issues) > 0 {
-			return strings.TrimSpace(out.Issues[0].Key)
-		}
-		return ""
-	}
-
 	for i := range preview.Issues {
-		iss := &preview.Issues[i]
-		existingKey := findExistingKey(iss.DedupLabel)
-		raw, _ := json.Marshal(iss.JiraPayload)
-
-		method := http.MethodPost
-		endpoint := base + "/rest/api/2/issue"
-		if existingKey != "" {
-			method = http.MethodPut
-			endpoint = base + "/rest/api/2/issue/" + url.PathEscape(existingKey)
-		}
-		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(raw))
+		created, err := jiraPushSingleIssue(ctx, client, cfg, base, preview.ProjectKey, &preview.Issues[i])
 		if err != nil {
-			return preview, err
-		}
-		req.SetBasicAuth(cfg.Email, cfg.APIToken)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			preview.SyncNote = "Jira push error: " + err.Error()
-			return preview, err
-		}
-		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-		resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			err := fmt.Errorf("Jira %s %s returned HTTP %d", method, endpoint, resp.StatusCode)
 			preview.SyncNote = err.Error()
 			return preview, err
 		}
-		if existingKey != "" {
-			iss.RemoteIssueKey = existingKey
-			preview.UpdatedCount++
-		} else {
-			var created struct {
-				Key string `json:"key"`
-			}
-			_ = json.Unmarshal(bodyBytes, &created)
-			iss.RemoteIssueKey = created.Key
+		if created {
 			preview.CreatedCount++
+		} else {
+			preview.UpdatedCount++
 		}
 	}
 	preview.SyncNote = fmt.Sprintf("Synced %d Jira remediation epic(s) to %s (%d created, %d updated)",
 		preview.CreatedCount+preview.UpdatedCount, preview.ProjectKey, preview.CreatedCount, preview.UpdatedCount)
 	return preview, nil
+}
+
+func jiraPushSingleIssue(ctx context.Context, client *http.Client, cfg JiraConfig, base, projectKey string, iss *JiraIssuePreview) (bool, error) {
+	existingKey := jiraSearchExistingKey(ctx, client, cfg, base, projectKey, iss.DedupLabel)
+	method := http.MethodPost
+	endpoint := base + "/rest/api/2/issue"
+	if existingKey != "" {
+		method = http.MethodPut
+		endpoint = base + "/rest/api/2/issue/" + url.PathEscape(existingKey)
+	}
+
+	status, bodyBytes, err := jiraSendIssueRequest(ctx, client, cfg, method, endpoint, iss.JiraPayload)
+	if err != nil {
+		return false, fmt.Errorf("Jira push error: %w", err)
+	}
+
+	// Team-managed Jira Cloud Free boards often reject "Epic" on POST /rest/api/2/issue with HTTP 400.
+	// When IssueType was not explicitly pinned via KARON_JIRA_ISSUE_TYPE, retry once with "Task".
+	if existingKey == "" && strings.TrimSpace(cfg.IssueType) == "" && isJiraInvalidIssueTypeError(status, bodyBytes) {
+		fallbackPayload := jiraClonePayloadWithIssueType(iss.JiraPayload, "Task")
+		status, bodyBytes, err = jiraSendIssueRequest(ctx, client, cfg, method, endpoint, fallbackPayload)
+		if err != nil {
+			return false, fmt.Errorf("Jira push error: %w", err)
+		}
+		if status < 300 {
+			iss.JiraPayload = fallbackPayload
+		}
+	}
+
+	if status >= 300 {
+		return false, fmt.Errorf("Jira %s %s returned HTTP %d", method, endpoint, status)
+	}
+	if existingKey != "" {
+		iss.RemoteIssueKey = existingKey
+		return false, nil
+	}
+	var created struct {
+		Key string `json:"key"`
+	}
+	_ = json.Unmarshal(bodyBytes, &created)
+	iss.RemoteIssueKey = created.Key
+	return true, nil
+}
+
+func jiraSearchExistingKey(ctx context.Context, client *http.Client, cfg JiraConfig, base, projectKey, label string) string {
+	q := url.Values{}
+	q.Set("jql", fmt.Sprintf(`project = "%s" AND labels = "%s" AND statusCategory != Done`, escapeJQLString(projectKey), escapeJQLString(label)))
+	q.Set("maxResults", "1")
+	q.Set("fields", "key")
+	encoded := q.Encode()
+
+	// Jira Cloud deprecated /rest/api/2/search (410 Gone) in favor of /rest/api/3/search/jql.
+	key, status := jiraQuerySearchEndpoint(ctx, client, cfg, base+"/rest/api/3/search/jql?"+encoded)
+	if key != "" || status != http.StatusNotFound {
+		return key
+	}
+	// Legacy Jira Data Center / Server fallback ONLY on HTTP 404 from v3/search/jql.
+	key, _ = jiraQuerySearchEndpoint(ctx, client, cfg, base+"/rest/api/2/search?"+encoded)
+	return key
+}
+
+func jiraQuerySearchEndpoint(ctx context.Context, client *http.Client, cfg JiraConfig, endpoint string) (string, int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", 0
+	}
+	req.SetBasicAuth(cfg.Email, cfg.APIToken)
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return "", resp.StatusCode
+	}
+	var out struct {
+		Issues []struct {
+			Key string `json:"key"`
+		} `json:"issues"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) == nil && len(out.Issues) > 0 {
+		return strings.TrimSpace(out.Issues[0].Key), resp.StatusCode
+	}
+	return "", resp.StatusCode
+}
+
+func jiraSendIssueRequest(ctx context.Context, client *http.Client, cfg JiraConfig, method, endpoint string, payload map[string]any) (int, []byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.SetBasicAuth(cfg.Email, cfg.APIToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	resp.Body.Close()
+	return resp.StatusCode, bodyBytes, nil
+}
+
+func isJiraInvalidIssueTypeError(status int, body []byte) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	low := strings.ToLower(string(body))
+	return strings.Contains(low, "issuetype") || strings.Contains(low, "issue type")
+}
+
+func jiraClonePayloadWithIssueType(payload map[string]any, issueType string) map[string]any {
+	cloned := make(map[string]any, len(payload))
+	for k, v := range payload {
+		cloned[k] = v
+	}
+	if fields, ok := payload["fields"].(map[string]any); ok {
+		clonedFields := make(map[string]any, len(fields))
+		for k, v := range fields {
+			clonedFields[k] = v
+		}
+		clonedFields["issuetype"] = map[string]string{"name": issueType}
+		cloned["fields"] = clonedFields
+	}
+	return cloned
 }
 
 // BuildPagerDutyPreview generates deterministic PagerDuty Events API v2 payloads for all unsuppressed CISA KEVs.

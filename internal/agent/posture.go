@@ -44,6 +44,7 @@ var processPostureRules = []postureRule{
 	checkUnsafeMLPickle,
 	checkMCPServerExposed,
 	checkAIAgentRoot,
+	checkIMDSAndMetadataEgress,
 }
 
 // AuditProcessPosture performs strictly read-only runtime hardening & security misconfiguration

@@ -95,8 +95,8 @@ func canonicalizeIPSet(localIPs map[string]bool) map[string]bool {
 	canonLocal := make(map[string]bool, len(localIPs))
 	for ip := range localIPs {
 		clean := strings.TrimSpace(ip)
-		if parsed := net.ParseIP(clean); parsed != nil {
-			canonLocal[parsed.String()] = true
+		if addr, ok := ParseCanonicalIP(clean); ok {
+			canonLocal[addr.String()] = true
 		} else if clean != "" {
 			canonLocal[clean] = true
 		}
@@ -117,22 +117,22 @@ func parseConntrackLine(rawLine string, canonLocal map[string]bool) (model.Outbo
 	if origSrc == "" || origDst == "" || origDPort == 0 {
 		return model.OutboundConnection{}, "", false
 	}
-	if srcIP := net.ParseIP(origSrc); srcIP != nil {
-		origSrc = srcIP.String()
+	if srcAddr, ok := ParseCanonicalIP(origSrc); ok {
+		origSrc = srcAddr.String()
 	}
 	// Only record outbound traffic originating from this host when localIPs are known.
 	if len(canonLocal) > 0 && !canonLocal[origSrc] {
 		return model.OutboundConnection{}, "", false
 	}
 	// Skip loopback and high ephemeral destination ports (keep DB2 50000 & gRPC 50051).
-	parsedDst := net.ParseIP(origDst)
-	if parsedDst == nil || parsedDst.IsLoopback() || parsedDst.IsUnspecified() {
+	dstAddr, ok := ParseCanonicalIP(origDst)
+	if !ok || dstAddr.IsLoopback() || dstAddr.IsUnspecified() {
 		return model.OutboundConnection{}, "", false
 	}
 	if origDPort >= 32768 && origDPort != 50000 && origDPort != 50051 {
 		return model.OutboundConnection{}, "", false
 	}
-	canonDst := parsedDst.String()
+	canonDst := dstAddr.String()
 	key := net.JoinHostPort(canonDst, strconv.FormatUint(uint64(origDPort), 10))
 	if state == "" {
 		state = "CONNTRACK"

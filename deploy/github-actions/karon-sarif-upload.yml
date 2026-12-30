@@ -1,0 +1,102 @@
+# Karon Runtime SARIF -> GitHub Code Scanning
+#
+# Copy this file to `.github/workflows/karon-sarif-upload.yml` in your repository.
+# Surfaces CONFIRMED LOADED CVEs and live runtime hardening findings from Karon
+# directly in GitHub's Security -> Code Scanning tab (free on all public repos).
+#
+# Required repository configuration:
+#   - Secret or Variable `KARON_SERVER_URL`: Base URL of your karon-server (e.g. https://karon.example.com)
+#   - Secret `KARON_READ_API_KEY`: Optional Bearer token matching karon-server --read-api-key
+#   - Variable `KARON_APP_ID`: Optional Karon application ID for per-app SARIF
+#     - When set:   GET /api/v1/apps/<KARON_APP_ID>/sarif
+#     - When unset: GET /api/v1/sarif (fleet-wide SARIF report)
+
+name: Karon Runtime Security (SARIF)
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Run daily at 06:00 UTC to keep runtime CVE and hardening alerts fresh
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "Optional Karon application ID (leave blank for fleet-wide /api/v1/sarif)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: karon-sarif-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upload-karon-sarif:
+    name: Export and upload Karon SARIF 2.1.0
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch SARIF 2.1.0 report from karon-server
+        id: fetch
+        env:
+          KARON_SERVER_URL: ${{ secrets.KARON_SERVER_URL || vars.KARON_SERVER_URL }}
+          KARON_READ_API_KEY: ${{ secrets.KARON_READ_API_KEY }}
+          KARON_APP_ID: ${{ inputs.app_id || vars.KARON_APP_ID }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${KARON_SERVER_URL}" ]; then
+            echo "::error::KARON_SERVER_URL secret or variable is not set."
+            exit 1
+          fi
+
+          BASE_URL="${KARON_SERVER_URL%/}"
+
+          if [ -n "${KARON_APP_ID}" ]; then
+            if [[ ! "${KARON_APP_ID}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+              echo "::error::Invalid KARON_APP_ID format."
+              exit 1
+            fi
+            SARIF_URL="${BASE_URL}/api/v1/apps/${KARON_APP_ID}/sarif"
+            CATEGORY="karon-runtime-${KARON_APP_ID}"
+          else
+            SARIF_URL="${BASE_URL}/api/v1/sarif"
+            CATEGORY="karon-runtime"
+          fi
+
+          CURL_ARGS=(
+            --fail-with-body
+            --silent
+            --show-error
+            --location
+            --max-time 60
+            --header "Accept: application/sarif+json, application/json"
+            --output karon-runtime.sarif
+          )
+
+          if [ -n "${KARON_READ_API_KEY}" ]; then
+            CURL_ARGS+=(--header "Authorization: Bearer ${KARON_READ_API_KEY}")
+          fi
+
+          echo "Fetching SARIF report from ${SARIF_URL}"
+          curl "${CURL_ARGS[@]}" "${SARIF_URL}"
+
+          # Sanity-check SARIF 2.1.0 JSON structure before uploading to GitHub Code Scanning
+          jq -e '.version == "2.1.0" and (.runs | type == "array")' karon-runtime.sarif >/dev/null
+
+          RESULTS_COUNT="$(jq '[.runs[]?.results[]?] | length' karon-runtime.sarif)"
+          echo "Validated SARIF 2.1.0 payload containing ${RESULTS_COUNT} runtime findings."
+          echo "category=${CATEGORY}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: karon-runtime.sarif
+          category: ${{ steps.fetch.outputs.category }}

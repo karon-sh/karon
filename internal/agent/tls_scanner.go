@@ -557,6 +557,9 @@ func ExtractCBOMComponents(certs []model.TLSCertInfo, comps []model.CycloneDXCom
 	for _, comp := range comps {
 		collectCryptoLibCBOM(col, comp)
 	}
+	for _, pqcComp := range ExtractPQCFFISBOMComponents(comps) {
+		col.add(pqcComp)
+	}
 	return col.out
 }
 

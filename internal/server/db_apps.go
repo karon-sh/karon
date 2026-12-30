@@ -373,18 +373,23 @@ func (s *Store) GetAppSBOMWithSpec(ctx context.Context, appID, specVersion strin
 		if c.PURL != "" {
 			seenRef[c.PURL] = true
 		}
+		props := []model.CycloneDXProperty{
+			{Name: "karon:ecosystem", Value: c.Ecosystem},
+			{Name: "karon:source_dir", Value: c.SourceDir},
+			{Name: "karon:hostname", Value: c.Hostname},
+			{Name: "karon:serving_now", Value: "true"},
+		}
+		if c.LoadedInMemory {
+			props = append(props, model.CycloneDXProperty{Name: "karon:loaded_in_memory", Value: "true"})
+		}
 		bom.Components = append(bom.Components, model.CycloneDXComponent{
-			BOMRef:   c.PURL,
-			Type:     c.Type,
-			Name:     c.Name,
-			Version:  c.Version,
-			PURL:     c.PURL,
-			Licenses: model.MakeLicenseChoices(c.License),
-			Properties: []model.CycloneDXProperty{
-				{Name: "karon:ecosystem", Value: c.Ecosystem},
-				{Name: "karon:source_dir", Value: c.SourceDir},
-				{Name: "karon:hostname", Value: c.Hostname},
-			},
+			BOMRef:     c.PURL,
+			Type:       c.Type,
+			Name:       c.Name,
+			Version:    c.Version,
+			PURL:       c.PURL,
+			Licenses:   model.MakeLicenseChoices(c.License),
+			Properties: props,
 		})
 	}
 	if spec == "1.6" {

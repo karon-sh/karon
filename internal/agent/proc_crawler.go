@@ -1231,7 +1231,7 @@ func indexTCPOutbound(conns []gnet.ConnectionStat, out map[int32]pidPortBinding,
 		if seenOut[conn.Pid] == nil {
 			seenOut[conn.Pid] = make(map[string]bool)
 		}
-		key := fmt.Sprintf("%s:%d", rip, conn.Raddr.Port)
+		key := net.JoinHostPort(rip, fmt.Sprintf("%d", conn.Raddr.Port))
 		if seenOut[conn.Pid][key] {
 			continue
 		}
@@ -1261,6 +1261,12 @@ func filterOutboundConn(conn gnet.ConnectionStat, seenPort map[int32]map[uint32]
 		return "", false
 	}
 	rip := strings.TrimSpace(conn.Raddr.IP)
+	if addr, ok := ParseCanonicalIP(rip); ok {
+		if addr.IsUnspecified() {
+			return "", false
+		}
+		return addr.String(), true
+	}
 	if rip == "" || rip == "0.0.0.0" || rip == "::" {
 		return "", false
 	}

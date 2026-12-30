@@ -60,6 +60,7 @@ type ScanConfig struct {
 	ScanServedDirs  bool     `yaml:"scan_served_dirs"`
 	ScanTLSCerts    bool     `yaml:"scan_tls_certs"`
 	NetConntrack    bool     `yaml:"net_conntrack,omitempty"` // Opt-in read-only Linux /proc/net/nf_conntrack short-lived TCP flow capture
+	ProbeAIVRAM     bool     `yaml:"probe_ai_vram,omitempty"` // Opt-in read-only loopback probe of Ollama (/api/ps) and vLLM/TGI/LiteLLM (/v1/models)
 	UseSyft         bool     `yaml:"use_syft"`
 	SyftPath        string   `yaml:"syft_path"`
 	IncludeAllProcs bool     `yaml:"include_all_procs"` // false = only detected runtimes/services
@@ -151,6 +152,9 @@ func applyServerEnv(cfg *Config) {
 	}
 	if envBool("KARON_NET_CONNTRACK") {
 		cfg.Scan.NetConntrack = true
+	}
+	if envBool("KARON_PROBE_AI_VRAM") {
+		cfg.Scan.ProbeAIVRAM = true
 	}
 }
 

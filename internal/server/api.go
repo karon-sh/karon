@@ -103,9 +103,11 @@ type ServerOptions struct {
 	WebhookURL           string               // Optional Slack / MS Teams webhook URL for alerts & executive digests
 	ServiceNow           ServiceNowConfig     // Optional live ServiceNow REST credentials (zero creds required for preview)
 	DX                   DXConfig             // Optional live DX (getdx.com) Web API credentials for catalog upsert
-	Teams                TeamsConfig          // Optional Microsoft Teams Adaptive Card webhook configuration
-	Jira                 JiraConfig           // Optional Jira remediation epic/issue sync configuration
-	PagerDuty            PagerDutyConfig      // Optional PagerDuty Events API v2 KEV escalation configuration
+	Teams                TeamsConfig           // Optional Microsoft Teams Adaptive Card webhook configuration
+	Jira                 JiraConfig            // Optional Jira remediation epic/issue sync configuration
+	PagerDuty            PagerDutyConfig       // Optional PagerDuty Events API v2 KEV escalation configuration
+	DependencyTrack      DependencyTrackConfig // Optional OWASP Dependency-Track CycloneDX BOM upload configuration
+	DefectDojo           DefectDojoConfig      // Optional OWASP DefectDojo SARIF import configuration
 	AuditLogPath         string               // Optional append-only SHA-256 hash-chained JSONL SIEM audit log file path
 	RequireAgentMTLS     bool                 // Require a verified mTLS client certificate on agent ingest & CI gate endpoints
 	TLSEnabled           bool                 // True when karon-server is serving HTTPS
@@ -154,6 +156,8 @@ type Server struct {
 	teams             TeamsConfig
 	jira              JiraConfig
 	pagerDuty         PagerDutyConfig
+	dependencyTrack   DependencyTrackConfig
+	defectDojo        DefectDojoConfig
 	tenantResolver    TenantResolver
 	ingestAuth        IngestAuthenticator
 	readAuth          ReadAuthenticator
@@ -279,6 +283,8 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		teams:            opts.Teams,
 		jira:             opts.Jira,
 		pagerDuty:        opts.PagerDuty,
+		dependencyTrack:  opts.DependencyTrack,
+		defectDojo:       opts.DefectDojo,
 		tenantResolver:   opts.TenantResolver,
 		ingestAuth:       opts.IngestAuthenticator,
 		readAuth:         opts.ReadAuthenticator,
@@ -403,6 +409,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.withReadAuth(s.handleGetApp))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.withReadAuth(s.handleGetAppSBOM))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom-diff", s.withReadAuth(s.handleGetAppSBOMDiff))
+	s.mux.HandleFunc("GET /api/v1/sarif", s.withReadAuth(s.handleGetSARIF))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}/sarif", s.withReadAuth(s.handleGetAppSARIF))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/remediation", s.withReadAuth(s.handleGetAppRemediation))
 	s.mux.HandleFunc("GET /api/v1/remediation/impact", s.withReadAuth(s.handleRemediationImpact))
 	s.mux.HandleFunc("POST /api/v1/remediation/pr", s.withReadAuth(s.handleCreateRemediationPR))
@@ -450,6 +458,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/integrations/jira/sync", s.withReadAuth(s.handleJiraSync))
 	s.mux.HandleFunc("GET /api/v1/integrations/pagerduty/preview", s.withReadAuth(s.handlePagerDutyPreview))
 	s.mux.HandleFunc("POST /api/v1/integrations/pagerduty/trigger", s.withReadAuth(s.handlePagerDutyTrigger))
+	s.mux.HandleFunc("POST /api/v1/integrations/dependency-track/sync", s.withReadAuth(s.handleDependencyTrackSync))
+	s.mux.HandleFunc("POST /api/v1/integrations/defectdojo/sync", s.withReadAuth(s.handleDefectDojoSync))
 
 	// 1-Click Agent Enrollment & Automated mTLS Rotation
 	s.mux.HandleFunc("POST /api/v1/enrollment/tokens", s.withReadAuth(s.handleCreateEnrollmentToken))

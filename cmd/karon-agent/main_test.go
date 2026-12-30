@@ -62,6 +62,7 @@ func TestParseCLIFlagsDefaultsAndEnvFallback(t *testing.T) {
 		"--once",
 		"--dry-run",
 		"--net-conntrack",
+		"--probe-ai-vram",
 	}, getenv, &stderr)
 	if err != nil {
 		t.Fatalf("parseCLIFlags error: %v", err)
@@ -69,7 +70,7 @@ func TestParseCLIFlagsDefaultsAndEnvFallback(t *testing.T) {
 	if opts.ServerURL != "https://karon.example:8443/" || opts.AppName != "payments-api" || opts.EnvName != "prod" || opts.TeamName != "core-fin" {
 		t.Fatalf("unexpected core flags: %+v", opts)
 	}
-	if opts.Interval != 2*time.Minute || !opts.Once || !opts.DryRun || !opts.NetConntrack {
+	if opts.Interval != 2*time.Minute || !opts.Once || !opts.DryRun || !opts.NetConntrack || !opts.ProbeAIVRAM {
 		t.Fatalf("unexpected bool/duration flags: %+v", opts)
 	}
 	if opts.ZOSMFUser != "zosuser" || opts.ZOSMFPassword != "zospass" || opts.VCenterUser != "vcuser" || opts.VCenterPassword != "vcpass" {
@@ -132,6 +133,7 @@ func TestApplyCLIOverridesAndTargetMetadataPropagation(t *testing.T) {
 		AzurePaaSSub:    "azure-paas-sub",
 		CloudPaaSOnly:   true,
 		NetConntrack:    true,
+		ProbeAIVRAM:     true,
 	}
 
 	applyCLIOverrides(cfg, opts)
@@ -139,8 +141,8 @@ func TestApplyCLIOverridesAndTargetMetadataPropagation(t *testing.T) {
 	if cfg.ServerURL != "https://cli.karon.internal" {
 		t.Fatalf("ServerURL = %q, want trimmed URL", cfg.ServerURL)
 	}
-	if cfg.Interval != 45*time.Second || !cfg.Scan.NetConntrack {
-		t.Fatalf("Interval/NetConntrack not applied: %v / %v", cfg.Interval, cfg.Scan.NetConntrack)
+	if cfg.Interval != 45*time.Second || !cfg.Scan.NetConntrack || !cfg.Scan.ProbeAIVRAM {
+		t.Fatalf("Interval/NetConntrack/ProbeAIVRAM not applied: %v / %v / %v", cfg.Interval, cfg.Scan.NetConntrack, cfg.Scan.ProbeAIVRAM)
 	}
 	wantMeta := model.AppMeta{Name: "cli-app", Environment: "prod", Team: "cli-team"}
 	checkMeta := func(label string, got model.AppMeta) {

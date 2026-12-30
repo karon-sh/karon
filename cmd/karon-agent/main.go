@@ -57,6 +57,7 @@ type cliOptions struct {
 	ScanImage       string
 	PolicyFailOn    string
 	NetConntrack    bool
+	ProbeAIVRAM     bool
 	EnrollToken     string
 	EnrollDir       string
 	Once            bool
@@ -113,6 +114,7 @@ func parseCLIFlags(args []string, getenv func(string) string, stderr io.Writer) 
 	fs.StringVar(&opts.ScanImage, "scan-image", getenv("KARON_SCAN_IMAGE"), "Pre-deploy CI mode: scan a container image or dir:<path> and evaluate against Karon Runtime Policies")
 	fs.StringVar(&opts.PolicyFailOn, "policy-fail-on", "high", "Severity threshold for --scan-image CI gate (critical, high, medium, low)")
 	fs.BoolVar(&opts.NetConntrack, "net-conntrack", false, "Opt-in read-only Linux conntrack (/proc/net/nf_conntrack) capture for short-lived outbound TCP flows")
+	fs.BoolVar(&opts.ProbeAIVRAM, "probe-ai-vram", false, "Opt-in read-only loopback probe of live Ollama (/api/ps) and vLLM/TGI/LiteLLM (/v1/models) VRAM-loaded models")
 	fs.StringVar(&opts.EnrollToken, "enroll-token", getenv("KARON_ENROLL_TOKEN"), "Optional short-lived bootstrap token for 1-click host-scoped mTLS certificate enrollment")
 	fs.StringVar(&opts.EnrollDir, "enroll-dir", getenv("KARON_ENROLL_DIR"), "Directory to persist enrolled mTLS client cert/key & CA for zero-restart rotation")
 	fs.BoolVar(&opts.Once, "once", false, "Run a single discovery & submission cycle and exit")
@@ -247,6 +249,9 @@ func applyCLIOverrides(cfg *agent.Config, opts *cliOptions) {
 	}
 	if opts.NetConntrack {
 		cfg.Scan.NetConntrack = true
+	}
+	if opts.ProbeAIVRAM {
+		cfg.Scan.ProbeAIVRAM = true
 	}
 }
 
@@ -440,6 +445,9 @@ func runWithHTTPClient(args []string, getenv func(string) string, stdout, stderr
 				tlsCerts := agent.CollectTLSCerts(procs, cfg.Scan.ScanTLSCerts)
 				sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
 				agent.AppendCBOMComponents(&sbom, tlsCerts)
+				if cfg.Scan.ProbeAIVRAM {
+					agent.ProbeAIVRAM(ctx, procs, &sbom, agent.AIVRAMProbeOptions{})
+				}
 				findings := agent.AuditHostPosture(hostInfo, procs, tlsCerts)
 
 				snap := &model.Snapshot{

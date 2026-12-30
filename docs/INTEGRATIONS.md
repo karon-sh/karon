@@ -21,7 +21,11 @@ Karon is designed to sit cleanly inside your existing engineering, security, ITS
 | **Multi-Enclave Federation & 1-Click mTLS** | Signed gzipped spoke-to-hub rollups (`POST /api/v1/federation/rollup`) & bootstrap mTLS enrollment + zero-restart rotation (`POST /api/v1/enrollment/*`) | `KARON_HUB_URL`, `KARON_HUB_SIGNING_SECRET`, `KARON_ENROLL_CA_CERT` | HMAC-SHA256 / PKI mTLS |
 | **DX (`getdx.com`)** | `GET /api/v1/scorecards` (`dx_catalog_preview`) + scheduled HA-locked `POST /api/v1/integrations/dx/sync` (`--dx-sync-interval`) | `KARON_READ_API_KEY`, `KARON_DX_API_TOKEN` | Catalog & Scorecards Sync |
 | **Spotify Backstage** | `GET /api/v1/apps/{id}/backstage` (`catalog-info.yaml`) | Optional `KARON_READ_API_KEY` | Standard YAML Entity |
-| **Prometheus & Grafana** | `GET /metrics` (20+ runtime, EOL, KEV, attack-path, license & TLS gauges) | Optional `KARON_READ_API_KEY` | Pull Scrape |
+| **GitHub Code Scanning (SARIF 2.1.0)** | `GET /api/v1/sarif` (fleet) & `GET /api/v1/apps/{id}/sarif` (per-app) + [`deploy/github-actions/karon-sarif-upload.yml`](../deploy/github-actions/karon-sarif-upload.yml) | Optional `KARON_READ_API_KEY` or OIDC RBAC | Read-Only SARIF 2.1.0 |
+| **OWASP Dependency-Track** | `POST /api/v1/integrations/dependency-track/sync` pushing CycloneDX 1.5/1.6 BOMs (`karon:loaded_in_memory`, `karon:serving_now`) to `PUT /api/v1/bom` | `KARON_DTRACK_URL`, `KARON_DTRACK_API_KEY`, optional `KARON_DTRACK_AUTO_CREATE`, `KARON_DTRACK_ALLOW_PRIVATE_NET` | Dry-Run Preview & BOM Push |
+| **OWASP DefectDojo** | `POST /api/v1/integrations/defectdojo/sync` uploading sanitized SARIF 2.1.0 scans to `POST /api/v2/import-scan/` (`scan_type=SARIF`) | `KARON_DEFECTDOJO_URL`, `KARON_DEFECTDOJO_API_KEY`, `KARON_DEFECTDOJO_ENGAGEMENT_ID`, optional `KARON_DEFECTDOJO_ALLOW_PRIVATE_NET` | Dry-Run Preview & SARIF Import |
+| **Prometheus `/metrics`** | `GET /metrics` (25 runtime, EOL, KEV, attack-path, license, TLS & agent gauges/counters) | Optional `KARON_READ_API_KEY` | Pull Scrape |
+| **Grafana Dashboard (`deploy/grafana/karon-dashboard.json`)** | Drop-in Grafana 10/11 dashboard (`UID: karon-runtime-atlas`, `${DS_PROMETHEUS}`) + [`deploy/grafana/README.md`](../deploy/grafana/README.md) | Uses Prometheus scrape of `GET /metrics` | Dashboard JSON & GitOps |
 | **OpenTelemetry Traffic Correlation (`v2.2.0`)** | Inbound OTLP/HTTP JSON (`resourceMetrics`) or Karon JSON batch (`POST /api/v1/otel/metrics`) + RBAC-scoped `GET /api/v1/otel/services` enriching Attack Path ranking & Topology traffic badges | `KARON_API_KEY` (ingest) / `KARON_READ_API_KEY` or OIDC RBAC (read) | Inbound Metrics & Read API |
 | **Splunk / Datadog / Elastic / Sentinel** | `--audit-log=/var/log/karon/audit.jsonl` OR `GET /api/v1/audit?format=jsonl` | `admin` / `security_auditor` RBAC or `KARON_READ_API_KEY` | SHA-256 Hash-Chained JSONL |
 | **GitHub Actions / GitLab CI** | `karon-agent --scan-image=<ref> --policy-fail-on=high` | `KARON_API_KEY` or mTLS client cert | Exit Code `0` / `2` |
@@ -266,7 +270,13 @@ Key exported gauges:
 - `karon_high_risk_licenses_total`, `karon_posture_findings_total`, `karon_policy_violations_total`
 - `karon_agents_online_total`, `karon_agents_stale_total`, `karon_agents_mtls_expiring_total`, `karon_agents_version_drift_total`
 
-> **Ready-to-import Grafana Dashboard**: Import [`deploy/grafana/karon-dashboard.json`](../deploy/grafana/karon-dashboard.json) directly into Grafana (Dashboards → Import) for instant executive & SRE panels.
+> **Ready-to-import Grafana 10/11 Dashboard**: Import [`deploy/grafana/karon-dashboard.json`](../deploy/grafana/karon-dashboard.json) (`UID: karon-runtime-atlas`, datasource `${DS_PROMETHEUS}`) directly into Grafana (`Dashboards -> New -> Import`) for instant executive, security, and agent-health panels. See [`deploy/grafana/README.md`](../deploy/grafana/README.md) for GitOps provisioning (`sed` datasource substitution), a zero-dependency local Docker Compose stack (`karon-server` + Prometheus + Grafana), and the full 25-metric reference table:
+>
+> ```bash
+> # Provision via GitOps / ConfigMap (replace ${DS_PROMETHEUS} with your datasource UID):
+> sed 's/\${DS_PROMETHEUS}/prometheus/g' deploy/grafana/karon-dashboard.json \
+>   > /etc/grafana/provisioning/dashboards/karon-dashboard.json
+> ```
 
 ---
 
@@ -414,3 +424,87 @@ export KARON_OIDC_ISSUER="https://your-org.okta.com/oauth2/default"
 ```
 
 Register callback URL `https://<your-karon-host>/auth/oidc/callback` (or `/auth/google/callback` for Google Workspace). Combine with `--rbac-file` for per-team RBAC isolation.
+
+---
+
+## 13. GitHub Code Scanning (SARIF 2.1.0)
+
+Surface Karon's `CONFIRMED LOADED` CVEs, CISA KEVs, and passive runtime hardening findings directly inside GitHub's native **Security -> Code Scanning** tab (free on all public repositories).
+
+### Endpoints
+
+- `GET /api/v1/sarif` - Fleet-wide RBAC-scoped, secret-sanitized SARIF 2.1.0 log.
+- `GET /api/v1/apps/{id}/sarif` - Per-application SARIF 2.1.0 log with deterministic `partialFingerprints`, `karon_loaded_in_memory`, `cisa_kev`, `epss_score`, and upgrade guidance.
+
+### Option A: Fetch SARIF via `curl`
+
+```bash
+# Fleet-wide SARIF 2.1.0 export
+curl -fsS -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  -H "Accept: application/sarif+json" \
+  "https://karon.internal:8080/api/v1/sarif" -o karon-runtime.sarif
+
+# Single application SARIF 2.1.0 export
+curl -fsS -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  -H "Accept: application/sarif+json" \
+  "https://karon.internal:8080/api/v1/apps/checkout-api::prod/sarif" -o karon-checkout.sarif
+```
+
+### Option B: Drop-In GitHub Actions Workflow
+
+Copy [`deploy/github-actions/karon-sarif-upload.yml`](../deploy/github-actions/karon-sarif-upload.yml) into `.github/workflows/karon-sarif-upload.yml` in your repository and configure:
+- Secret or Variable `KARON_SERVER_URL` (e.g., `https://karon.example.com`)
+- Secret `KARON_READ_API_KEY` (optional Bearer token matching `karon-server --read-api-key`)
+- Variable `KARON_APP_ID` (optional; when unset, fetches fleet-wide `/api/v1/sarif`)
+
+The workflow validates `.version == "2.1.0"` and uploads `karon-runtime.sarif` via `github/codeql-action/upload-sarif@v3`.
+
+---
+
+## 14. OWASP Dependency-Track (CycloneDX 1.5/1.6 Runtime BOM Sync)
+
+Push Karon's runtime-verified CycloneDX 1.6 (or 1.5) SBOMs, preserving `karon:loaded_in_memory` and `karon:serving_now` component properties, into self-hosted OWASP Dependency-Track (`PUT /api/v1/bom`).
+
+### Configuration & Dry-Run / Live Sync
+
+```bash
+# Optional live credentials (omit to run a zero-credential dry-run preview)
+export KARON_DTRACK_URL="https://dtrack.internal.example.com"
+export KARON_DTRACK_API_KEY="${DTRACK_API_KEY}"
+export KARON_DTRACK_AUTO_CREATE="true"        # default: true
+export KARON_DTRACK_ALLOW_PRIVATE_NET="true"  # opt-in for RFC1918/loopback self-hosted instances
+
+# Sync all RBAC-accessible apps (or scope to one app_id and spec_version "1.5" / "1.6")
+curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/dependency-track/sync" \
+  -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"app_id": "checkout-api::prod", "spec_version": "1.6"}' | \
+  jq '{live_connected, bom_count, synced_count, sync_note}'
+```
+
+When `KARON_DTRACK_URL` and `KARON_DTRACK_API_KEY` are unset, the endpoint returns a full dry-run preview payload without making outbound requests. Private/loopback targets are blocked by Karon's SSRF guard unless `KARON_DTRACK_ALLOW_PRIVATE_NET=true` is explicitly enabled.
+
+---
+
+## 15. OWASP DefectDojo (SARIF 2.1.0 Import Sync)
+
+Import Karon's RBAC-scoped, secret-sanitized SARIF 2.1.0 findings (runtime CVEs, CISA KEVs, and passive posture findings) directly into an OWASP DefectDojo engagement (`POST /api/v2/import-scan/` with `scan_type=SARIF`).
+
+### Configuration & Dry-Run / Live Sync
+
+```bash
+# Optional live credentials (omit to run a zero-credential dry-run preview)
+export KARON_DEFECTDOJO_URL="https://defectdojo.internal.example.com"
+export KARON_DEFECTDOJO_API_KEY="${DEFECTDOJO_API_TOKEN}"
+export KARON_DEFECTDOJO_ENGAGEMENT_ID="42"
+export KARON_DEFECTDOJO_ALLOW_PRIVATE_NET="true"  # opt-in for RFC1918/loopback self-hosted instances
+
+# Import fleet-wide or per-app SARIF into DefectDojo
+curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/defectdojo/sync" \
+  -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"app_id": "checkout-api::prod", "engagement_id": 42}' | \
+  jq '{live_connected, scan_type, engagement_id, sarif_result_count, synced, test_id, sync_note}'
+```
+
+When `KARON_DEFECTDOJO_URL` and `KARON_DEFECTDOJO_API_KEY` are unset, Karon returns a dry-run count and preview metadata with zero outbound network calls. Outbound URLs enforce SSRF protection unless `KARON_DEFECTDOJO_ALLOW_PRIVATE_NET=true` is explicitly set.

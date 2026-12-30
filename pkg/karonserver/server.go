@@ -105,6 +105,16 @@ type (
 	TopologyNode                 = server.TopologyNode
 	TopologyEdge                 = server.TopologyEdge
 	AttackPath                   = server.AttackPath
+	SARIFLog                     = server.SARIFLog
+	SARIFRun                     = server.SARIFRun
+	SARIFResult                  = server.SARIFResult
+	DependencyTrackConfig        = server.DependencyTrackConfig
+	DependencyTrackSyncRequest   = server.DependencyTrackSyncRequest
+	DependencyTrackBOMItem       = server.DependencyTrackBOMItem
+	DependencyTrackSyncResponse  = server.DependencyTrackSyncResponse
+	DefectDojoConfig             = server.DefectDojoConfig
+	DefectDojoSyncRequest        = server.DefectDojoSyncRequest
+	DefectDojoSyncResponse       = server.DefectDojoSyncResponse
 )
 
 func OpenStore(dbPathOrDSN string) (*Store, error) {

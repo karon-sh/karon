@@ -131,7 +131,11 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 	if loaded := CollectLoadedArtifactsForPIDs(procs); len(loaded) > 0 {
 		MarkLoadedSBOMComponents(bom.Components, loaded)
 	}
+	if staticImports := CollectStaticImportsForProcesses(procs); len(staticImports) > 0 {
+		MarkStaticallyImportedSBOMComponents(bom.Components, staticImports)
+	}
 	AppendCBOMComponents(&bom, nil)
+	AppendPQCFFICBOMComponents(&bom, procs)
 
 	return bom, model.ScannerInfo{
 		SyftAvailable: s.syftAvailable,

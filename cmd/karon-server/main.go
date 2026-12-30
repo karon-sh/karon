@@ -410,58 +410,7 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 	})
 
 	otlpExporter := server.NewOTLPExporter(cfg.otlpEndpoint, cfg.otlpHeaders)
-
-	serviceNowCfg := server.ServiceNowConfig{
-		InstanceURL: getenv("KARON_SERVICENOW_INSTANCE"),
-		Username:    getenv("KARON_SERVICENOW_USER"),
-		Password:    getenv("KARON_SERVICENOW_PASSWORD"),
-	}
-	dxCfg := server.DXConfig{
-		BaseURL:  getenv("KARON_DX_API_URL"),
-		APIToken: getenv("KARON_DX_API_TOKEN"),
-	}
-	teamsCfg := server.TeamsConfig{
-		WebhookURL:     getenv("KARON_TEAMS_WEBHOOK_URL"),
-		ConsoleBaseURL: getenv("KARON_CONSOLE_URL"),
-	}
-	jiraCfg := server.JiraConfig{
-		BaseURL:    getenv("KARON_JIRA_URL"),
-		Email:      getenv("KARON_JIRA_EMAIL"),
-		APIToken:   getenv("KARON_JIRA_TOKEN"),
-		ProjectKey: getenv("KARON_JIRA_PROJECT"),
-		IssueType:  getenv("KARON_JIRA_ISSUE_TYPE"),
-	}
-	pagerDutyCfg := server.PagerDutyConfig{
-		RoutingKey: getenv("KARON_PAGERDUTY_ROUTING_KEY"),
-		EventsURL:  getenv("KARON_PAGERDUTY_EVENTS_URL"),
-	}
-	gitCfg := server.GitConfig{
-		GitHubToken:  getenv("KARON_GITHUB_TOKEN"),
-		GitHubAPIURL: getenv("KARON_GITHUB_API_URL"),
-		GitLabToken:  getenv("KARON_GITLAB_TOKEN"),
-		GitLabAPIURL: getenv("KARON_GITLAB_API_URL"),
-	}
-	botLLMCfg := server.BotLLMConfig{
-		BaseURL:         getenv("KARON_LLM_BASE_URL"),
-		Model:           getenv("KARON_LLM_MODEL"),
-		APIKey:          getenv("KARON_LLM_API_KEY"),
-		Timeout:         envDurationFrom(getenv, "KARON_LLM_TIMEOUT", 15*time.Second),
-		AllowPrivateNet: envBoolFrom(getenv, "KARON_LLM_ALLOW_PRIVATE_NET"),
-	}
-	prBotCfg := server.PRBotConfig{
-		AllowedRepos: server.ParseAllowedRepos(getenv("KARON_PR_BOT_ALLOWED_REPOS")),
-		MaxOpenPRs:   envIntFrom(getenv, "KARON_PR_BOT_MAX_OPEN_PRS", 3),
-		Cooldown:     envDurationFrom(getenv, "KARON_PR_BOT_COOLDOWN", 24*time.Hour),
-		AutoTrigger:  envBoolFrom(getenv, "KARON_PR_BOT_AUTO_TRIGGER"),
-	}
-	socBotCfg := server.SOCBotConfig{
-		SlackSigningSecret: getenv("KARON_SLACK_SIGNING_SECRET"),
-		SlackBotToken:      getenv("KARON_SLACK_BOT_TOKEN"),
-		SlackWebhookURL:    firstEnvFrom(getenv, "KARON_SLACK_WEBHOOK_URL", "KARON_WEBHOOK_URL"),
-		TeamsHMACSecret:    getenv("KARON_TEAMS_HMAC_SECRET"),
-		ChannelScopes:      server.ParseSOCChannelScopes(getenv("KARON_SOC_BOT_CHANNEL_SCOPES")),
-		ConsoleBaseURL:     getenv("KARON_CONSOLE_URL"),
-	}
+	integ := buildIntegrationConfigs(getenv)
 	if cfg.enablePostgresRLS {
 		if err := store.EnsurePostgresRLS(context.Background()); err != nil {
 			return nil, fmt.Errorf("--enable-postgres-rls: %w", err)
@@ -492,11 +441,13 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 		TLSEnabled:       tlsSettings.Enabled(),
 		MTLSEnabled:      tlsSettings.MTLSEnabled(),
 		OTLPEnabled:      otlpExporter != nil,
-		ServiceNow:       serviceNowCfg,
-		DX:               dxCfg,
-		Teams:            teamsCfg,
-		Jira:             jiraCfg,
-		PagerDuty:        pagerDutyCfg,
+		ServiceNow:       integ.serviceNow,
+		DX:               integ.dx,
+		Teams:            integ.teams,
+		Jira:             integ.jira,
+		PagerDuty:        integ.pagerDuty,
+		DependencyTrack:  integ.dependencyTrack,
+		DefectDojo:       integ.defectDojo,
 		Advisor:          advisor,
 		Auth:             authMgr,
 		Notifier:         notifier,
@@ -506,10 +457,10 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 		OfflineMode:       cfg.offline,
 		IntelSigningKey:   cfg.intelSigningKey,
 		IntelVerifyPubKey:    cfg.intelVerifyPubKey,
-		Git:                  gitCfg,
-		BotLLM:               botLLMCfg,
-		PRBot:                prBotCfg,
-		SOCBot:               socBotCfg,
+		Git:                  integ.git,
+		BotLLM:               integ.botLLM,
+		PRBot:                integ.prBot,
+		SOCBot:               integ.socBot,
 		VEXDraftMinDays:            cfg.vexDraftMinDays,
 		VEXDraftMinSnapshots:       cfg.vexDraftMinSnaps,
 		DisableMaterializedRollups: !cfg.enableMaterializedRollups,
@@ -535,8 +486,8 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 		otlpExporter:  otlpExporter,
 		tlsSettings:   tlsSettings,
 		tlsCfg:        tlsCfg,
-		serviceNowCfg: serviceNowCfg,
-		dxCfg:         dxCfg,
+		serviceNowCfg: integ.serviceNow,
+		dxCfg:         integ.dx,
 		srv:           srv,
 		httpServer:    httpServer,
 		eolAPIURL:     getenv("KARON_EOL_API_URL"),
