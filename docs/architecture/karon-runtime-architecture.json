@@ -2,14 +2,14 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Karon Runtime Architecture — Discovery, Ingestion, Enrichment & Trust Boundaries",
+    "title": "Karon v2.2.0 Runtime Architecture — Discovery, OTel, Remediation & Trust Boundaries",
     "locale": "en",
     "output": "karon-runtime-architecture.html",
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/karon-sh/karon",
       "provider": "github",
-      "revision": "32cd65fc2f16a4a908789827fdbd0f3b7c47d7ac"
+      "revision": "613c5f916bf24e6e65482c7efed3f558dfd20d54"
     },
     "legend": {
       "entries": {
@@ -28,13 +28,14 @@
       "type": "external",
       "icon": "terminal",
       "label": "Target Workloads",
-      "sublabel": "Host /proc, K8s pods, AI & PaaS",
+      "sublabel": "Host /proc, K8s, IIS/Linux, AI & PaaS",
       "row": 0,
       "col": 0,
-      "detail": "Live processes, listening ports, K8s pod metadata, TLS certificates, and agentless z/OSMF, vCenter, and cloud PaaS targets observed without mutating workloads.",
+      "detail": "Live processes, listening ports, K8s pods, TLS certs, AI/MCP servers, Windows IIS & Linux sshd/systemd configs, and agentless z/OSMF, vCenter, and cloud PaaS targets observed read-only.",
       "sources": [
         { "path": "internal/agent/proc_crawler.go", "line": 77, "end_line": 105 },
-        { "path": "cmd/karon-agent/main.go", "line": 289, "end_line": 350 }
+        { "path": "internal/agent/ai_runtime.go", "line": 39, "end_line": 63 },
+        { "path": "internal/agent/deep_hardening.go", "line": 74, "end_line": 95 }
       ]
     },
     {
@@ -43,15 +44,15 @@
       "icon": "server",
       "tone": "orange",
       "label": "karon-agent",
-      "sublabel": "Read-only SBOM, redact & spool",
+      "sublabel": "<10 MiB Go: SBOM, CBOM, ML-BOM, redact",
       "tag": "read-only",
       "row": 1,
       "col": 0,
-      "detail": "Single static zero-CGO daemon running ProcessCrawler.Crawl, SBOMCollector, RedactCmdline, TLS/posture audits, and gzipped Client.Submit with optional disk spool.",
+      "detail": "Single static zero-CGO Go daemon (<10 MiB RAM) running ProcessCrawler, SBOMCollector, CBOM/TLS PQC scanner, AI ML-BOM extractor, IIS/sshd/systemd deep hardening, RedactCmdline, and mTLS gzipped Submit with disk spool.",
       "sources": [
-        { "path": "cmd/karon-agent/main.go", "line": 275, "end_line": 320 },
-        { "path": "internal/agent/redact.go", "line": 46, "end_line": 55 },
-        { "path": "internal/agent/client.go", "line": 47, "end_line": 60 }
+        { "path": "internal/agent/sbom.go", "line": 113, "end_line": 143 },
+        { "path": "internal/agent/tls_scanner.go", "line": 43, "end_line": 70 },
+        { "path": "internal/agent/redact.go", "line": 48, "end_line": 65 }
       ]
     },
     {
@@ -59,13 +60,13 @@
       "type": "frontend",
       "icon": "frontend",
       "label": "Web Console",
-      "sublabel": "React 19 landscape & attack paths",
+      "sublabel": "React 19: OTel Paths, CBOM, AI & VEX",
       "row": 2,
       "col": 0,
-      "detail": "Browser SPA lazy-loading landscape overview, apps, SBOM diff, vulnerabilities, topology, compliance, policies, and posture views over same-origin /api/v1/* JSON.",
+      "detail": "React 19 SPA lazy-loading landscape overview, OTel live-RPS attack paths, CBOM post-quantum readiness, AI Radar, VEX Draft Queue, and Time-Travel Diff over same-origin /api/v1/* JSON.",
       "sources": [
-        { "path": "web/src/App.tsx", "line": 51, "end_line": 77 },
-        { "path": "web/src/api.ts", "line": 64, "end_line": 74 }
+        { "path": "web/src/App.tsx", "line": 23, "end_line": 55 },
+        { "path": "web/src/lib/api.ts", "line": 105, "end_line": 120 }
       ]
     },
     {
@@ -73,14 +74,14 @@
       "type": "security",
       "icon": "lock",
       "label": "mTLS, OIDC & RBAC",
-      "sublabel": "X.509, SSO, SCIM & tenant guard",
+      "sublabel": "X.509, SSO, SCIM, RBAC & Postgres RLS",
       "row": 0,
       "col": 1,
-      "detail": "Enforces TLS 1.2+/1.3 and optional X.509 client certificates via BuildServerTLSConfig, OIDC/Google SSO sessions, instant SCIM revocation, CSRF checks, and RBAC AccessContext.",
+      "detail": "Enforces TLS 1.2+/1.3 and optional X.509 mTLS via BuildServerTLSConfig, OIDC Discovery SSO, instant SCIM revocation, RBAC scope filtering, and PostgreSQL 16 Row-Level Security tenant isolation.",
       "sources": [
         { "path": "internal/server/tls.go", "line": 34, "end_line": 68 },
-        { "path": "internal/server/api.go", "line": 435, "end_line": 485 },
-        { "path": "internal/server/auth.go", "line": 29, "end_line": 68 }
+        { "path": "internal/server/rbac_scope.go", "line": 44, "end_line": 80 },
+        { "path": "internal/server/tenant.go", "line": 235, "end_line": 262 }
       ]
     },
     {
@@ -88,15 +89,15 @@
       "type": "backend",
       "icon": "gateway",
       "tag": "core",
-      "label": "karon-server API",
-      "sublabel": "Ingest, REST, MCP & SPA host",
+      "label": "karon-server API & 14 MCP Tools",
+      "sublabel": "Snapshot & OTLP ingest, REST, MCP, SPA",
       "row": 1,
       "col": 1,
-      "detail": "Central HTTP server handling bounded snapshot ingestion, rate-limited query endpoints, Prometheus /metrics, read-only MCP JSON-RPC, webhook dispatch, and static SPA assets.",
+      "detail": "Central Go HTTP server handling bounded gzipped snapshot ingestion, OTLP/HTTP RPS metrics ingestion, rate-limited RBAC REST queries, 14 read-only MCP JSON-RPC tools, and SPA asset hosting.",
       "sources": [
-        { "path": "internal/server/api.go", "line": 265, "end_line": 338 },
-        { "path": "internal/server/api.go", "line": 670, "end_line": 735 },
-        { "path": "internal/server/mcp.go", "line": 141, "end_line": 160 }
+        { "path": "internal/server/api.go", "line": 398, "end_line": 485 },
+        { "path": "internal/server/mcp.go", "line": 55, "end_line": 175 },
+        { "path": "internal/server/otlp.go", "line": 25, "end_line": 70 }
       ]
     },
     {
@@ -107,9 +108,26 @@
       "sublabel": "SHA-256 hash-chained JSONL",
       "row": 2,
       "col": 1,
-      "detail": "AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion.",
+      "detail": "AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records with chain verification to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion.",
       "sources": [
-        { "path": "internal/server/audit.go", "line": 20, "end_line": 69 }
+        { "path": "internal/server/audit.go", "line": 48, "end_line": 110 },
+        { "path": "internal/server/audit.go", "line": 187, "end_line": 215 }
+      ]
+    },
+    {
+      "id": "bots",
+      "type": "backend",
+      "icon": "bot",
+      "tag": "guardrailed",
+      "label": "Remediation & SOC Bots",
+      "sublabel": "PR Bot, Slack/Teams HMAC, VEX 409, LLM",
+      "row": 1,
+      "col": 2,
+      "detail": "Guardrailed automation engines: human-merge-only GitHub/GitLab PR Bot, Slack/Teams HMAC + response_url SOC Bot, fail-closed 409 VEX Assistant, and opt-in SSRF-hardened BYO-LLM / local Ollama client.",
+      "sources": [
+        { "path": "internal/server/pr_bot.go", "line": 127, "end_line": 160 },
+        { "path": "internal/server/soc_bot.go", "line": 162, "end_line": 215 },
+        { "path": "internal/server/vex_assistant.go", "line": 772, "end_line": 835 }
       ]
     },
     {
@@ -117,59 +135,59 @@
       "type": "database",
       "icon": "database",
       "tag": "storage",
-      "label": "Inventory Store",
-      "sublabel": "PostgreSQL HA (RLS) or SQLite",
-      "row": 1,
+      "label": "Inventory Store & Rollups",
+      "sublabel": "Postgres HA/PgBouncer, SQLite, <1ms p99",
+      "row": 2,
       "col": 2,
-      "detail": "Dual-dialect persistence via OpenStore (pure-Go SQLite WAL or PostgreSQL pgx with EnsurePostgresRLS and ApplyPostgresTenantSession) storing apps, hosts, SBOMs, edges, certs, VEX, and CVEs.",
+      "detail": "Dual-dialect store (PostgreSQL 16 HA with PgBouncer & RLS or zero-CGO SQLite WAL) persisting snapshots, vex_drafts, otel_service_metrics, and <1ms p99 materialized rollups for 10k-host fleets.",
       "sources": [
-        { "path": "internal/server/db.go", "line": 35, "end_line": 77 },
-        { "path": "internal/server/db.go", "line": 311, "end_line": 336 },
-        { "path": "cmd/karon-server/main.go", "line": 272, "end_line": 277 }
+        { "path": "internal/server/db.go", "line": 37, "end_line": 75 },
+        { "path": "internal/server/db_ha.go", "line": 1, "end_line": 68 },
+        { "path": "internal/server/db_dialect.go", "line": 552, "end_line": 607 }
       ]
     },
     {
       "id": "enricher",
       "type": "backend",
       "icon": "sync",
-      "label": "CVE & EOL Engine",
-      "sublabel": "OSV, Grype, KEV, EPSS & EOL",
-      "row": 2,
+      "label": "CVE, KEV, EOL & Offline Intel",
+      "sublabel": "OSV, Grype, KEV, EOL & Ed25519 bundles",
+      "row": 3,
       "col": 2,
-      "detail": "CVEEnricher deduplicates distinct component PURLs across the store and runs debounced async OSV.dev batch queries, optional Anchore Grype scans, CISA KEV refresh, EPSS scoring, and EOL sync.",
+      "detail": "CVEEnricher deduplicates distinct PURLs for debounced OSV.dev, optional Grype, CISA KEV, EPSS, and EOL syncs, plus Ed25519-signed air-gapped intelligence bundle import and export.",
       "sources": [
-        { "path": "internal/server/cve.go", "line": 29, "end_line": 55 },
-        { "path": "internal/server/cve.go", "line": 229, "end_line": 275 },
-        { "path": "cmd/karon-server/main.go", "line": 326, "end_line": 355 }
+        { "path": "internal/server/cve.go", "line": 164, "end_line": 275 },
+        { "path": "internal/server/eol.go", "line": 638, "end_line": 675 },
+        { "path": "internal/server/intel_bundle.go", "line": 343, "end_line": 385 }
       ]
     },
     {
-      "id": "idp",
+      "id": "idp_otel",
       "type": "external",
       "icon": "key",
-      "label": "OIDC & SCIM IdP",
-      "sublabel": "Google, Entra, Okta, Keycloak",
+      "label": "OIDC/SCIM IdP & OTel",
+      "sublabel": "SSO, SCIM revocation & OTLP collectors",
       "row": 0,
       "col": 3,
-      "detail": "Provider-agnostic OIDC Discovery endpoints for operator SSO login and optional SCIM 2.0 user/group sync with instant access revocation.",
+      "detail": "Provider-agnostic OIDC Discovery & SCIM 2.0 identity providers (Google, Entra, Okta, Keycloak) alongside OpenTelemetry Collectors pushing OTLP/HTTP live-RPS service metrics.",
       "sources": [
-        { "path": "internal/server/auth.go", "line": 160, "end_line": 195 },
-        { "path": "internal/server/api.go", "line": 440, "end_line": 452 }
+        { "path": "internal/server/auth.go", "line": 141, "end_line": 175 },
+        { "path": "internal/server/otlp.go", "line": 25, "end_line": 70 }
       ]
     },
     {
-      "id": "integrations",
+      "id": "hitl",
       "type": "external",
       "icon": "webhook",
-      "label": "Ecosystem & AI Tools",
-      "sublabel": "Slack, ServiceNow, Renovate, MCP",
+      "label": "Slack, Teams, Git & MCP",
+      "sublabel": "Signed bots, human-merge PRs & IDE MCP",
       "row": 1,
       "col": 3,
-      "detail": "Outbound drift/KEV webhooks via AlertNotifier plus inbound/outbound connectors for Slack, Teams, ServiceNow, Jira, PagerDuty, DX, Mend Renovate, and MCP coding agents.",
+      "detail": "Human-in-the-loop operational surfaces: two-way signed Slack/Teams alerts and interactive fixes, human-merge-only GitHub/GitLab remediation PRs, and Claude Code / Copilot MCP clients.",
       "sources": [
-        { "path": "internal/server/webhook.go", "line": 24, "end_line": 48 },
-        { "path": "internal/server/api.go", "line": 815, "end_line": 828 },
-        { "path": "internal/server/mcp.go", "line": 141, "end_line": 160 }
+        { "path": "internal/server/soc_bot.go", "line": 993, "end_line": 1035 },
+        { "path": "internal/server/llm.go", "line": 36, "end_line": 75 },
+        { "path": "internal/server/mcp.go", "line": 207, "end_line": 240 }
       ]
     },
     {
@@ -177,14 +195,14 @@
       "type": "cloud",
       "icon": "cloud",
       "label": "Intel Feeds & Grype",
-      "sublabel": "OSV.dev, CISA KEV, EPSS, EOL",
-      "row": 2,
+      "sublabel": "OSV, CISA KEV, EPSS, EOL + air-gap",
+      "row": 3,
       "col": 3,
-      "detail": "Open vulnerability and lifecycle sources queried on demand or on schedule with graceful offline fallback when air-gapped.",
+      "detail": "Open vulnerability and lifecycle feeds (OSV.dev, CISA KEV, EPSS, endoflife.date, optional local Grype) with graceful air-gap fallback via signed Ed25519 offline intel bundles.",
       "sources": [
-        { "path": "internal/server/cve.go", "line": 46, "end_line": 55 },
-        { "path": "internal/server/cve.go", "line": 248, "end_line": 275 },
-        { "path": "cmd/karon-server/main.go", "line": 329, "end_line": 343 }
+        { "path": "internal/server/cve.go", "line": 255, "end_line": 295 },
+        { "path": "internal/server/eol.go", "line": 777, "end_line": 810 },
+        { "path": "internal/server/intel_bundle.go", "line": 218, "end_line": 260 }
       ]
     }
   ],
@@ -192,20 +210,20 @@
     {
       "id": "agent_sandbox",
       "kind": "security-group",
-      "label": "Read-Only Agent Isolation",
+      "label": "Read-Only Agent Isolation (<10 MiB)",
       "wraps": ["agent"]
     },
     {
       "id": "server_trust",
       "kind": "security-group",
       "label": "karon-server Trust Boundary",
-      "wraps": ["tls_auth", "api", "audit", "store", "enricher"]
+      "wraps": ["tls_auth", "api", "audit", "bots", "store", "enricher"]
     },
     {
       "id": "external_deps",
       "kind": "region",
-      "label": "External Dependencies",
-      "wraps": ["idp", "integrations", "feeds"]
+      "label": "External & Human-in-the-Loop Surfaces",
+      "wraps": ["idp_otel", "hitl", "feeds"]
     }
   ],
   "connections": [
@@ -215,10 +233,10 @@
       "to": "agent",
       "label": "Read-only inspect",
       "variant": "emphasis",
-      "detail": "ProcessCrawler.Crawl and SBOMCollector observe running processes, ports, TLS certs, and served directories without mutating target workloads.",
+      "detail": "ProcessCrawler.Crawl, SBOMCollector, CollectTLSCerts, classifyAIRuntime, and AuditDeepHardening observe hosts and workloads without ever mutating target state.",
       "citations": [
-        { "path": "cmd/karon-agent/main.go", "line": 292, "end_line": 300 },
-        { "path": "internal/agent/proc_crawler.go", "line": 77, "end_line": 90 }
+        { "path": "cmd/karon-agent/main.go", "line": 432, "end_line": 445 },
+        { "path": "internal/agent/posture.go", "line": 49, "end_line": 68 }
       ]
     },
     {
@@ -227,10 +245,22 @@
       "to": "api",
       "label": "Gzipped snapshot (mTLS)",
       "variant": "emphasis",
-      "detail": "Client.Submit compresses the redacted CycloneDX 1.5 and runtime snapshot with gzip and POSTs to /api/v1/snapshots with Bearer auth and optional mTLS.",
+      "detail": "Client.Submit compresses the on-host redacted CycloneDX 1.5/1.6 SBOM, CBOM, ML-BOM, and posture snapshot with gzip and POSTs to /api/v1/snapshots with mTLS and bounded disk spool.",
       "citations": [
-        { "path": "cmd/karon-agent/main.go", "line": 267, "end_line": 271 },
-        { "path": "internal/agent/client.go", "line": 153, "end_line": 164 }
+        { "path": "cmd/karon-agent/main.go", "line": 288, "end_line": 304 },
+        { "path": "internal/agent/client.go", "line": 136, "end_line": 167 }
+      ]
+    },
+    {
+      "id": "query_console",
+      "from": "console",
+      "to": "api",
+      "label": "Fetch landscape & VEX",
+      "variant": "emphasis",
+      "detail": "Web Console queries RBAC-scoped overview rollups, OTel attack paths, CBOM, AI Radar, VEX Draft Queue, and Time-Travel Diff via same-origin /api/v1/* endpoints.",
+      "citations": [
+        { "path": "web/src/lib/api.ts", "line": 105, "end_line": 120 },
+        { "path": "internal/server/api.go", "line": 435, "end_line": 441 }
       ]
     },
     {
@@ -239,10 +269,10 @@
       "to": "tls_auth",
       "label": "Verify mTLS / OIDC / RBAC",
       "variant": "security",
-      "detail": "Every ingest and read route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF checks, and RBAC AccessContext scoping.",
+      "detail": "Every ingest, OTLP, MCP, and console route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF Origin checks, RBAC scoping, and Postgres RLS tenant context.",
       "citations": [
-        { "path": "internal/server/api.go", "line": 436, "end_line": 484 },
-        { "path": "internal/server/api.go", "line": 680, "end_line": 723 }
+        { "path": "internal/server/handlers_ingest.go", "line": 64, "end_line": 97 },
+        { "path": "internal/server/api.go", "line": 530, "end_line": 570 }
       ]
     },
     {
@@ -251,68 +281,33 @@
       "to": "api",
       "label": "401 / 403 deny",
       "variant": "security",
-      "detail": "Missing mTLS certificates, invalid Bearer tokens, CSRF failures, or SCIM-revoked accounts are rejected before handlers touch storage.",
+      "detail": "Missing mTLS client certificates, invalid Bearer keys, CSRF failures, or SCIM-revoked accounts are rejected fail-closed before touching storage.",
       "citations": [
-        { "path": "internal/server/api.go", "line": 294, "end_line": 305 },
-        { "path": "internal/server/api.go", "line": 699, "end_line": 722 }
+        { "path": "internal/server/handlers_ingest.go", "line": 78, "end_line": 95 },
+        { "path": "internal/server/api.go", "line": 554, "end_line": 568 }
       ]
     },
     {
-      "id": "persist_snapshot",
-      "from": "api",
-      "to": "store",
-      "label": "IngestSnapshot tx",
-      "variant": "emphasis",
-      "detail": "handleIngestSnapshot validates payload bounds and commits apps, hosts, processes, SBOM components, TLS certs, edges, and findings inside one transaction.",
+      "id": "oidc_exchange",
+      "from": "tls_auth",
+      "to": "idp_otel",
+      "label": "OIDC discovery & SCIM",
+      "variant": "security",
+      "detail": "AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration and syncs SCIM 2.0 revocations.",
       "citations": [
-        { "path": "internal/server/api.go", "line": 780, "end_line": 786 },
-        { "path": "internal/server/db.go", "line": 311, "end_line": 336 }
+        { "path": "internal/server/auth.go", "line": 141, "end_line": 170 }
       ]
     },
     {
-      "id": "read_purls",
-      "from": "store",
-      "to": "enricher",
-      "label": "Distinct PURLs",
-      "variant": "emphasis",
-      "detail": "After commit, TriggerAsyncSync runs syncAllWithComponents and reads ListUniqueQueryableComponents so enrichment is deduplicated across the fleet.",
-      "citations": [
-        { "path": "internal/server/api.go", "line": 830, "end_line": 831 },
-        { "path": "internal/server/cve.go", "line": 232, "end_line": 245 }
-      ]
-    },
-    {
-      "id": "query_feeds",
-      "from": "enricher",
-      "to": "feeds",
-      "label": "Batch OSV / KEV / EOL",
-      "detail": "Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV catalog, EPSS scores, and optional endoflife.date refresh with offline fallback.",
-      "citations": [
-        { "path": "internal/server/cve.go", "line": 249, "end_line": 275 },
-        { "path": "cmd/karon-server/main.go", "line": 330, "end_line": 343 }
-      ]
-    },
-    {
-      "id": "write_cves",
-      "from": "enricher",
-      "to": "store",
-      "label": "Save CVE & KEV links",
-      "variant": "emphasis",
-      "detail": "Stores matched vulnerability records and KEV flags back into the inventory database for overview, attack-path, and compliance queries.",
-      "citations": [
-        { "path": "internal/server/cve.go", "line": 251, "end_line": 265 }
-      ]
-    },
-    {
-      "id": "query_console",
-      "from": "console",
+      "id": "ingest_otel",
+      "from": "idp_otel",
       "to": "api",
-      "label": "Fetch landscape JSON",
-      "variant": "emphasis",
-      "detail": "Web Console fetches RBAC-scoped overview, apps, SBOM diffs, attack paths, and vulnerabilities via getJSON against same-origin /api/v1/* endpoints.",
+      "label": "OTLP/HTTP RPS metrics",
+      "variant": "dashed",
+      "detail": "OpenTelemetry Collectors stream live HTTP/gRPC service request rates to POST /api/v1/otel/metrics after bearer/mTLS authentication for attack-path traffic correlation.",
       "citations": [
-        { "path": "web/src/api.ts", "line": 64, "end_line": 71 },
-        { "path": "internal/server/api.go", "line": 841, "end_line": 848 }
+        { "path": "internal/server/otlp.go", "line": 25, "end_line": 70 },
+        { "path": "internal/server/api.go", "line": 398, "end_line": 420 }
       ]
     },
     {
@@ -321,61 +316,143 @@
       "to": "audit",
       "label": "Append audit event",
       "variant": "security",
-      "detail": "Records auth denials, snapshot ingestions, VEX changes, and MCP calls into the SHA-256 hash-chained AuditLogger.",
+      "detail": "Records auth denials, snapshot ingestions, VEX approvals, PR bot runs, intel bundle imports, and MCP calls into the SHA-256 hash-chained AuditLogger.",
       "citations": [
-        { "path": "internal/server/api.go", "line": 802, "end_line": 810 },
-        { "path": "internal/server/audit.go", "line": 48, "end_line": 68 }
+        { "path": "internal/server/handlers_ingest.go", "line": 165, "end_line": 168 },
+        { "path": "internal/server/audit.go", "line": 95, "end_line": 115 }
       ]
     },
     {
-      "id": "oidc_exchange",
-      "from": "tls_auth",
-      "to": "idp",
-      "label": "OIDC discovery & login",
-      "variant": "security",
-      "detail": "AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration with URL validation.",
-      "citations": [
-        { "path": "internal/server/auth.go", "line": 160, "end_line": 194 }
-      ]
-    },
-    {
-      "id": "dispatch_integrations",
+      "id": "persist_snapshot",
       "from": "api",
-      "to": "integrations",
-      "label": "Alerts, MCP & syncs",
-      "variant": "dashed",
-      "detail": "Dispatches async drift/TLS/KEV alerts via AlertNotifier.NotifyOperationalAlerts and serves read-only MCP tools and Renovate presets.",
+      "to": "store",
+      "label": "Ingest tx & <1ms rollups",
+      "variant": "emphasis",
+      "detail": "handleIngestSnapshot and handleIngestOTelMetrics commit snapshots and OTel RPS metrics atomically, invalidating O(1) dirty flags for <1ms p99 materialized fleet rollups.",
       "citations": [
-        { "path": "internal/server/api.go", "line": 816, "end_line": 828 },
-        { "path": "internal/server/mcp.go", "line": 141, "end_line": 160 }
+        { "path": "internal/server/db_ingest.go", "line": 31, "end_line": 65 },
+        { "path": "internal/server/db_ha.go", "line": 1, "end_line": 68 }
+      ]
+    },
+    {
+      "id": "dispatch_bots",
+      "from": "api",
+      "to": "bots",
+      "label": "PR, SOC & VEX routes",
+      "variant": "emphasis",
+      "detail": "Routes remediation PR generation, Slack/Teams webhook events and slash commands, and VEX draft workflows through RBAC-scoped guardrailed handlers.",
+      "citations": [
+        { "path": "internal/server/api.go", "line": 408, "end_line": 415 },
+        { "path": "internal/server/api.go", "line": 435, "end_line": 439 }
+      ]
+    },
+    {
+      "id": "vex_guard",
+      "from": "bots",
+      "to": "store",
+      "label": "VEX drafts & 409 guard",
+      "variant": "security",
+      "detail": "VEX Assistant isolates proposals in vex_drafts and enforces a fail-closed HTTP 409 Conflict guard blocking approval whenever a CVE is confirmed loaded in live process memory.",
+      "citations": [
+        { "path": "internal/server/vex_assistant.go", "line": 154, "end_line": 175 },
+        { "path": "internal/server/vex_assistant.go", "line": 815, "end_line": 835 }
+      ]
+    },
+    {
+      "id": "hitl_actions",
+      "from": "bots",
+      "to": "hitl",
+      "label": "Signed replies & draft PR",
+      "variant": "dashed",
+      "detail": "Dispatches validated Slack hooks.slack.com response_url replies, Teams adaptive cards, human-merge-only GitHub/GitLab PRs, and opt-in SSRF-guarded BYO-LLM summaries.",
+      "citations": [
+        { "path": "internal/server/soc_bot.go", "line": 993, "end_line": 1035 },
+        { "path": "internal/server/pr_bot.go", "line": 127, "end_line": 150 }
+      ]
+    },
+    {
+      "id": "hitl_inbound",
+      "from": "hitl",
+      "to": "bots",
+      "label": "HMAC callbacks & slash",
+      "variant": "security",
+      "detail": "Verifies Slack X-Slack-Signature timestamps and Teams HMAC Authorization headers on every inbound command or interactive fix callback before executing actions.",
+      "citations": [
+        { "path": "internal/server/soc_bot.go", "line": 162, "end_line": 215 },
+        { "path": "internal/server/soc_bot.go", "line": 1179, "end_line": 1210 }
+      ]
+    },
+    {
+      "id": "mcp_tools",
+      "from": "hitl",
+      "to": "api",
+      "label": "14 read-only MCP tools",
+      "variant": "dashed",
+      "detail": "Claude Code, Copilot, and enterprise IDEs invoke 14 read-only RBAC-scoped MCP JSON-RPC tools (overview, loaded CVEs, attack paths, CBOM, AI Radar, top fixes) over POST /api/v1/mcp.",
+      "citations": [
+        { "path": "internal/server/mcp.go", "line": 55, "end_line": 175 },
+        { "path": "internal/server/mcp.go", "line": 207, "end_line": 240 }
+      ]
+    },
+    {
+      "id": "read_purls",
+      "from": "store",
+      "to": "enricher",
+      "label": "Distinct PURLs",
+      "variant": "emphasis",
+      "detail": "After snapshot commit, TriggerAsyncSync runs syncAllWithComponents over deduplicated fleet PURLs via ListUniqueQueryableComponents.",
+      "citations": [
+        { "path": "internal/server/handlers_ingest.go", "line": 54, "end_line": 55 },
+        { "path": "internal/server/cve.go", "line": 255, "end_line": 297 }
+      ]
+    },
+    {
+      "id": "write_cves",
+      "from": "enricher",
+      "to": "store",
+      "label": "Save CVE, KEV & EOL",
+      "variant": "emphasis",
+      "detail": "Writes matched CVEs, CISA KEV flags, EPSS scores, EOL evaluations, and imported Ed25519 offline intel bundles back to the store and invalidates rollups.",
+      "citations": [
+        { "path": "internal/server/cve.go", "line": 265, "end_line": 290 },
+        { "path": "internal/server/intel_bundle.go", "line": 346, "end_line": 385 }
+      ]
+    },
+    {
+      "id": "query_feeds",
+      "from": "enricher",
+      "to": "feeds",
+      "label": "OSV / KEV / EOL / Ed25519",
+      "detail": "Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV, EPSS, and endoflife.date, or imports Ed25519-signed bundles in air-gapped networks.",
+      "citations": [
+        { "path": "internal/server/cve.go", "line": 255, "end_line": 280 },
+        { "path": "internal/server/intel_bundle.go", "line": 218, "end_line": 260 }
       ]
     }
   ],
   "cards": [
     {
       "dot": "amber",
-      "title": "Read-only host safety & spool",
+      "title": "Read-only host safety (<10 MiB)",
       "items": [
-        "karon-agent never mutates workloads or signals processes; RedactCmdline scrubs tokens, URLs, and passwords on-host before export.",
-        "SBOMCollector uses Anchore Syft when installed and falls back to native Go/npm/Maven/Python/OS extractors with a 16 MB manifest read cap.",
-        "Transient network, 5xx, or 429 submit errors spool up to 10 gzipped snapshots locally; permanent 4xx errors are never spooled."
+        "karon-agent is a zero-CGO static Go binary (<10 MiB RAM) that never mutates workloads; RedactCmdline scrubs tokens and URLs on-host before export.",
+        "Collects CycloneDX 1.5/1.6 SBOMs, CBOM PQC readiness, AI ML-BOMs, and Windows IIS + Linux sshd/systemd deep hardening with 10-snapshot bounded disk spool."
       ]
     },
     {
       "dot": "rose",
-      "title": "Trust boundaries & server guards",
+      "title": "Trust boundaries & fail-closed guards",
       "items": [
-        "Ingest enforces ingestSem concurrency caps, 64 MiB decompressed limits, Bearer API keys, optional X.509 mTLS, and tenant quota checks.",
-        "Read APIs and Web Console enforce OIDC SSO or ReadAPIKey (read-only security_auditor), instant SCIM revocation, CSRF Origin checks, and Postgres 16 RLS.",
-        "Security events and snapshot ingestions write to an immutable SHA-256 hash-chained JSONL audit log for Splunk, Datadog, or Elastic."
+        "mTLS, OIDC/SCIM, RBAC, and Postgres 16 RLS isolate tenants; VEX Assistant enforces a fail-closed HTTP 409 guard when a CVE is confirmed loaded in memory.",
+        "PR Bot opens human-merge-only PRs, SOC Bot verifies Slack/Teams HMAC + hooks.slack.com response_url, and opt-in BYO-LLM blocks IMDS/SSRF egress."
       ]
     },
     {
       "dot": "cyan",
-      "title": "Offline resilience & secondary paths",
+      "title": "10k-host scale & air-gap resilience",
       "items": [
-        "OSV.dev, Anchore Grype, CISA KEV, EPSS, and endoflife.date are optional; air-gapped deployments continue operating from cached DB state and embedded EOL data.",
-        "Secondary surfaces (not drawn as extra edges): --mcp-stdio for air-gapped IDEs, Prometheus /metrics, OTLP export, 1-click mTLS CA enrollment, and multi-enclave federation."
+        "Materialized rollups deliver <1ms p99 fleet overview queries across 10k+ hosts on PostgreSQL 16 HA + PgBouncer or single-node SQLite WAL.",
+        "Air-gapped enclaves run offline from cached DB state, embedded EOL catalogs, and Ed25519-signed offline intel bundles (plus --mcp-stdio for local IDEs)."
       ]
     }
   ]

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Crosshair, Download, ExternalLink, Filter, ShieldAlert, X } from 'lucide-react';
+import { Activity, Crosshair, Download, ExternalLink, Filter, ShieldAlert, X } from 'lucide-react';
 import type { ServiceTopologyResponse, TopologyNode } from '../../../lib';
 import {
   buildTopologyLayout,
@@ -11,6 +11,7 @@ import {
   type BlastHighlight,
 } from './topologyLayout';
 import { TopologySvgCanvas } from './TopologySvgCanvas';
+import { TrafficBadges } from './TrafficBadges';
 
 function BlastFocusBanner({
   blastHighlight,
@@ -35,6 +36,12 @@ function BlastFocusBanner({
         <Crosshair className="h-4 w-4 text-cyan-400" />
         <span className="font-semibold text-white">Blast-Radius Focus:</span>
         <span className="rounded bg-slate-900 px-2 py-0.5 font-mono font-bold text-cyan-200">{focused.label}</span>
+        <TrafficBadges
+          rps={focused.request_rate_rps}
+          errorRatePct={focused.error_rate_pct}
+          p95LatencyMs={focused.p95_latency_ms}
+          trafficTier={focused.traffic_tier}
+        />
         <span className="font-mono text-slate-300">
           {upstreamNodes.size} upstream dependent{upstreamNodes.size === 1 ? '' : 's'} · {downstreamNodes.size}{' '}
           downstream target{downstreamNodes.size === 1 ? '' : 's'}
@@ -75,13 +82,24 @@ export function DependencyGraph({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [protoFilter, setProtoFilter] = useState<string>('all');
   const [attackOnly, setAttackOnly] = useState<boolean>(false);
+  const [highTrafficOnly, setHighTrafficOnly] = useState<boolean>(false);
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
 
   const allEdges = topo.edges || [];
   const allNodes = topo.nodes || [];
+  const allAttackPaths = topo.attack_paths || [];
+
+  const nodeById = useMemo(() => {
+    const m = new Map<string, TopologyNode>();
+    for (const n of allNodes) m.set(n.id, n);
+    return m;
+  }, [allNodes]);
 
   const protocolCounts = useMemo(() => computeProtocolCounts(allEdges), [allEdges]);
-  const edges = useMemo(() => filterTopologyEdges(allEdges, protoFilter, attackOnly), [allEdges, protoFilter, attackOnly]);
+  const edges = useMemo(
+    () => filterTopologyEdges(allEdges, protoFilter, attackOnly, highTrafficOnly, nodeById),
+    [allEdges, protoFilter, attackOnly, highTrafficOnly, nodeById]
+  );
 
   const connectedIds = useMemo(() => {
     const ids = new Set<string>();
@@ -93,11 +111,25 @@ export function DependencyGraph({
   }, [edges]);
 
   const activeNodes = useMemo(() => allNodes.filter((n) => connectedIds.has(n.id)), [allNodes, connectedIds]);
-  const nodeById = useMemo(() => {
-    const m = new Map<string, TopologyNode>();
-    for (const n of allNodes) m.set(n.id, n);
-    return m;
-  }, [allNodes]);
+
+  const visibleOtelNodes = useMemo(
+    () =>
+      activeNodes
+        .filter((n) => {
+          const hasTelemetry =
+            (n.request_rate_rps !== undefined && n.request_rate_rps !== null) || Boolean(n.traffic_tier);
+          if (!hasTelemetry) return false;
+          if (highTrafficOnly && (n.request_rate_rps ?? 0) <= 0) return false;
+          return true;
+        })
+        .sort((a, b) => (b.request_rate_rps ?? 0) - (a.request_rate_rps ?? 0)),
+    [activeNodes, highTrafficOnly]
+  );
+
+  const visibleAttackPaths = useMemo(
+    () => (highTrafficOnly ? allAttackPaths.filter((ap) => (ap.entry_rps ?? 0) > 0) : allAttackPaths),
+    [allAttackPaths, highTrafficOnly]
+  );
 
   const blastHighlight = useMemo(
     () => computeBlastHighlight(focusedNodeId, connectedIds, edges, nodeById),
@@ -151,6 +183,17 @@ export function DependencyGraph({
           >
             <ShieldAlert className="h-3 w-3" /> Attack Paths Only
           </button>
+          <button
+            onClick={() => setHighTrafficOnly((v) => !v)}
+            aria-pressed={highTrafficOnly}
+            className={`ml-1 inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-[11px] transition ${
+              highTrafficOnly
+                ? 'border-emerald-500 bg-emerald-600/25 font-semibold text-emerald-200'
+                : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-emerald-500/50'
+            }`}
+          >
+            <Activity className="h-3 w-3" /> High-Traffic Only
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -180,7 +223,8 @@ export function DependencyGraph({
       {activeNodes.length === 0 ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
           No edges match the active filter ({protoFilter}
-          {attackOnly ? ', attack paths only' : ''}).
+          {attackOnly ? ', attack paths only' : ''}
+          {highTrafficOnly ? ', high-traffic only' : ''}).
         </div>
       ) : (
         <TopologySvgCanvas
@@ -195,39 +239,101 @@ export function DependencyGraph({
         />
       )}
 
-      {(topo.attack_paths || []).length > 0 && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-950/15 p-5">
-          <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-300">
-            <ShieldAlert className="h-4 w-4 text-rose-400" />
-            Live Blast-Radius Attack Paths ({topo.attack_paths.length})
+      {visibleOtelNodes.length > 0 && (
+        <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/15 p-4">
+          <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+            <Activity className="h-4 w-4 text-emerald-400" />
+            Live OTel Traffic-Correlated Nodes ({visibleOtelNodes.length})
           </div>
-          <div className="space-y-2">
-            {topo.attack_paths.slice(0, 10).map((ap) => (
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+            {visibleOtelNodes.map((node) => (
               <div
-                key={ap.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/25 bg-slate-950/75 px-3.5 py-2.5 text-xs"
+                key={node.id}
+                className={`rounded-lg border px-3.5 py-2.5 text-xs transition ${
+                  focusedNodeId === node.id
+                    ? 'border-cyan-400 bg-slate-900/90'
+                    : 'border-slate-800 bg-slate-950/75 hover:border-emerald-500/40'
+                }`}
               >
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                        ap.severity === 'CRITICAL' ? 'bg-rose-600/30 text-rose-200' : 'bg-amber-600/25 text-amber-200'
-                      }`}
-                    >
-                      {ap.severity}
-                    </span>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    onClick={() => setFocusedNodeId((cur) => (cur === node.id ? null : node.id))}
+                    className="truncate font-mono font-semibold text-white hover:text-cyan-300"
+                  >
+                    {node.label}
+                  </button>
+                  {node.kind === 'app' && (
                     <button
-                      onClick={() => onSelectApp(ap.entry_app_id)}
-                      className="font-mono font-semibold text-white hover:text-indigo-300 hover:underline"
+                      onClick={() => onSelectApp(node.id)}
+                      className="shrink-0 text-[10px] font-semibold text-indigo-300 hover:text-indigo-200 hover:underline"
                     >
-                      {ap.summary}
+                      Inspect
                     </button>
+                  )}
+                </div>
+                {node.otel_service_name && node.otel_service_name !== node.label && (
+                  <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                    otel: {node.otel_service_name}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">{ap.reason}</div>
+                )}
+                <div className="mt-2">
+                  <TrafficBadges
+                    rps={node.request_rate_rps}
+                    errorRatePct={node.error_rate_pct}
+                    p95LatencyMs={node.p95_latency_ms}
+                    trafficTier={node.traffic_tier}
+                  />
                 </div>
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {allAttackPaths.length > 0 && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/15 p-5">
+          <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-300">
+            <ShieldAlert className="h-4 w-4 text-rose-400" />
+            Live Blast-Radius Attack Paths ({visibleAttackPaths.length})
+          </div>
+          {visibleAttackPaths.length === 0 ? (
+            <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3.5 py-3 text-xs text-slate-400">
+              No active/high-traffic attack paths match the current filter.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {visibleAttackPaths.slice(0, 10).map((ap) => (
+                <div
+                  key={ap.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/25 bg-slate-950/75 px-3.5 py-2.5 text-xs"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                          ap.severity === 'CRITICAL' ? 'bg-rose-600/30 text-rose-200' : 'bg-amber-600/25 text-amber-200'
+                        }`}
+                      >
+                        {ap.severity}
+                      </span>
+                      <button
+                        onClick={() => onSelectApp(ap.entry_app_id)}
+                        className="font-mono font-semibold text-white hover:text-indigo-300 hover:underline"
+                      >
+                        {ap.summary}
+                      </button>
+                      <TrafficBadges
+                        rps={ap.entry_rps}
+                        errorRatePct={ap.entry_error_rate_pct}
+                        trafficTier={ap.entry_traffic_tier}
+                      />
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-400">{ap.reason}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

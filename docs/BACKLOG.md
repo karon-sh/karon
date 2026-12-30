@@ -6,8 +6,8 @@ tags:
   - roadmap
   - gtm
 status: active
-release: v2.1.0
-updated: 2026-12-29
+release: v2.2.0
+updated: 2026-12-30
 ---
 
 # Karon — Dual Backlog (Obsidian Edition)
@@ -15,7 +15,7 @@ updated: 2026-12-29
 > [!info] Live Production & Launch Surface
 > - **Homepage, 11 Engineering Guides & Installers**: <https://karon.sh> (`install.sh`, `install.ps1`, `legacy-probe.sh`)
 > - **Live Interactive Console**: <https://demo.karon.sh/>
-> - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v2.0.0` live / `v2.1.0` ready on `main`, Cosign-signed binaries/packages/images/OCI Helm chart + CycloneDX 1.5 SBOM) · Homebrew Tap: <https://github.com/karon-sh/homebrew-tap> · Public Multi-Cloud Lab: <https://github.com/karon-sh/karon-cloud-lab>
+> - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v2.0.0` live / `v2.1.0` + `v2.2.0` Open-Core ready on `main`, Cosign-signed binaries/packages/images/OCI Helm chart + CycloneDX 1.5 SBOM) · Homebrew Tap: <https://github.com/karon-sh/homebrew-tap> · Public Multi-Cloud Lab: <https://github.com/karon-sh/karon-cloud-lab>
 > - **Public GHCR Packages**: `ghcr.io/karon-sh/karon-server:2.0.0`, `ghcr.io/karon-sh/karon-agent:2.0.0`, `oci://ghcr.io/karon-sh/charts/karon`
 > - **Social & Brand Channels**: YouTube <https://www.youtube.com/@karon-sh> (Public demo: <https://youtu.be/n-Yz0zpFmKU> · Live 3-Cloud+Mainframe Proof [Public, AI-Voiced]: <https://youtu.be/ekjd72LrMoQ>) · LinkedIn <https://www.linkedin.com/company/karon-sh/> · X <https://x.com/get_karon_sh> (`23 Following`) · Email: `hello@karon.sh` / `security@karon.sh`
 
@@ -31,7 +31,8 @@ updated: 2026-12-29
 ### 1. Live Multi-Cloud Proof, Slack Live Verification & Public Launch `#cloud` `#gtm` `#founder`
 
 - [ ] **Run Live `v2.0.0` / `v2.1.0` 3-Cloud Proof (`karon-cloud-lab`)** — tear up AWS + GCP/GKE + Azure (`make up-aws`, `make up-gcp ENABLE_GKE=true`, `make deploy-gke`, `make up-azure`, `make verify-aws`, `make trigger-drift`), visually confirm Kafka/ES EOL, Ollama/vLLM ML-BOM, `CONFIRMED LOADED` Log4Shell, Top-3 Fixes, Deep Hardening (`linux-sshd-weak-config` / `linux-systemd-hardening` / IIS), and SBOM Drift Diff live, then tear down back to `$0.00/hr` 📅 2026-12-18 ⏫ #founder #cloud
-- [ ] **Create New Slack Workspace & Smoke-Test Live Karon SOC/Fix Bot** — follow [`docs/SLACK_SETUP.md`](./SLACK_SETUP.md) (3-minute guide) to sign up at `https://slack.com/create`, install `deploy/slack/karon-slack-app-manifest.yaml`, tunnel local `karon-server`, trigger a live `CONFIRMED LOADED` KEV alert (`POST /api/v1/bots/slack/test-alert`), and test `/karon cve`, `/karon top-fixes`, and **Preview Fix PR / Open Fix PR / Draft OpenVEX** buttons live in Slack ⏫ #founder #integrations
+- [x] **Create New Slack Workspace & Smoke-Test Live Karon SOC/Fix Bot** — verified live in `karon-ops.slack.com` / `#karon-secops` using [`docs/SLACK_SETUP.md`](./SLACK_SETUP.md) & `deploy/slack/karon-slack-app-manifest.yaml` across proactive `CONFIRMED LOADED` CISA KEV alerts (`POST /api/v1/bots/slack/test-alert`), `/karon cve`, **Preview Fix PR**, and **Draft Incident** ✅ 2026-12-30 #founder #integrations
+- [ ] **Record & Publish AI-Voiced Karon Slack Bot Live Demo Video** — record a focused walkthrough in the branded `karon-ops.slack.com` workspace with the `Karon` Slack App showing live proactive `CONFIRMED LOADED` CISA KEV alerts in `#karon-secops`, `/karon cve`, `/karon top-fixes`, `/karon attack-paths`, interactive **Preview Fix PR / Open Fix PR / Draft OpenVEX / Draft Incident** buttons, and fail-closed channel RBAC isolation in `#karon-checkout`; ship with ElevenLabs founder voiceover normalized to `-14 LUFS` (+ `ffmpeg volumedetect` non-silent check), custom `1280×720` thumbnail, synced English `.srt` captions, and timestamped chapters for YouTube (`@karon-sh`), LinkedIn, and X ⏫ #founder #youtube #gtm #integrations
 - [ ] **Add `HOMEBREW_TAP_TOKEN` Repo Secret** on `karon-sh/karon` (*Settings → Secrets → Actions*, PAT with `contents:write` on `karon-sh/homebrew-tap`) so `v2.1.0` and future tag releases auto-sync `Formula/karon-agent.rb` hands-free 🔼 #founder #github #release
 - [ ] **Publish Public Launch Posts (once live cloud proof is verified)**:
   - [x] LinkedIn launch post published on **Karon** Company Page (<https://www.linkedin.com/feed/update/urn:li:share:7539021155924348928>) + Day 2 AI-voiced 3-Cloud/Mainframe proof update (<https://www.linkedin.com/feed/update/urn:li:share:7539402729757216769>) 🔼 #founder #gtm
@@ -62,7 +63,7 @@ updated: 2026-12-29
 ## Part 2 — Agent / Engineering Backlog — What's Next (AI Queue) `#agent`
 
 > [!todo] Ready to Hand Off
-> All `v2.0.1` demo/guide engineering items and all 8 `v2.1.0` capabilities are complete (see Part 3). Remaining open engineering items are the live 3-cloud verification run (awaiting Founder trigger) and `v2.2.0` scale/OTel/Karon Cloud foundations.
+> All `v2.0.1` demo/guide engineering items, all 8 `v2.1.0` capabilities, and both Apache-2.0 Open-Core `v2.2.0` capabilities (10k-host scale rollups & OTel traffic correlation) are complete. Next up in Apache-2.0 Open Core are the 4 community-sourced `v2.3.0` items below, alongside the live 3-cloud verification run (awaiting Founder trigger) and the Founder-gated `karon-sh/karon-cloud` SaaS items.
 
 ### Milestone `v2.0.1` / `v2.1.0` — Live Multi-Cloud Field Verification (Pending Founder Cloud Trigger) `#v2-0-1` `#agent`
 
@@ -70,10 +71,17 @@ updated: 2026-12-29
 
 ### Milestone `v2.2.0` — Enterprise Fleet Scale, OTel Correlation & Karon Cloud Launch `#v2-2` `#cloud` `#agent`
 
-- [ ] **10,000-Host Live PostgreSQL 16 Stress & Materialized Rollups** — optimize `GetOverview`, `ListApps`, and `GetServiceTopology` with optional indexed summary views / PgBouncer guidance and verify `< 150 ms` p99 at 10,000 live hosts & 250,000 SBOM components in nightly CI ⏫ #agent #v2-2 #perf
-- [ ] **OpenTelemetry Service & Request-Rate Correlation (Optional)** — ingest lightweight OTel service names & RPS/error metrics alongside TCP/conntrack topology so Attack Paths rank internet-exposed high-traffic services ahead of idle endpoints 🔼 #agent #v2-2 #topology
+- [x] **10,000-Host Live PostgreSQL 16 Stress & Materialized Rollups** — shipped default-on materialized rollups (`--enable-materialized-rollups` / `KARON_ENABLE_MATERIALIZED_ROLLUPS=true`, `fleet_overview_rollups`, `app_summary_rollups`, `topology_rollups`, admin APIs `GET/POST /api/v1/admin/rollups/{status,refresh}`), composite tenant-scoped indexes, PgBouncer transaction-pooling bundle (`deploy/pgbouncer/pgbouncer.ini` + `deploy/pgbouncer/README.md`, compatible with PostgreSQL 16 RLS `SET LOCAL app.current_tenant`), and `make bench-scale` (`KARON_RUN_10K_SCALE_TEST=1`) verifying `< 150 ms` p99 at 10,000 live hosts & 250,000 SBOM components (`GetOverview` `p99 = 71.9 µs`, `ListApps` `p99 = 1.29 ms`, `GetServiceTopology` `p99 = 901.6 µs`) ✅ 2026-12-30 #agent #v2-2 #perf
+- [x] **OpenTelemetry Service & Request-Rate Correlation (Optional)** — shipped `POST /api/v1/otel/metrics` (accepting standard OTLP/HTTP JSON `resourceMetrics` or concise Karon JSON batch), RBAC-scoped `GET /api/v1/otel/services` (`--otel-metrics-ttl=1h`), live `TopologyNode` / `AttackPath` traffic enrichment ranking internet-exposed high-traffic services ahead of idle endpoints, Topology UI traffic badges, and `./scripts/test-otel-correlation.sh` verification ✅ 2026-12-30 #agent #v2-2 #topology
 - [ ] **Karon Cloud Private SaaS Control Plane (`karon-sh/karon-cloud` — Founder Gate Required)** — once 3–5 external design partners sign up via Discussions, bootstrap the thin commercial SaaS wrapper importing `github.com/karon-sh/karon/internal/server` with PostgreSQL 16 RLS tenant isolation, org signup, and Stripe metering (zero OSS forks) 🔽 #agent #v2-2 #cloud
 - [ ] **Managed Autonomous Remediation & Continuous Triage Workers (Karon Cloud — Founder Gate Required)** — multi-repo PR orchestration with automated CI/test verification loops, org-wide bot budgets & approval policies, and scheduled continuous OpenVEX/compliance drafting backed by WORM evidence vaults in `karon-sh/karon-cloud`; final OSS vs. Cloud feature gating requires explicit Founder sign-off before implementation (see [PRD](./specs/ai-remediation-bots.md)) 🔽 #agent #v2-2 #cloud #ai
+
+### Milestone `v2.3.0` — Community-Sourced Runtime Depth, AI & PQC Intelligence (Apache-2.0 Open Core) `#v2-3` `#community` `#agent`
+
+- [ ] **Entrypoint-to-Symbol Reachability for Pure-JS/Python & Go (`@elvismei627` feedback)** — extend passive `/proc/<pid>/maps` + `/proc/<pid>/fd` artifact-level loaded proof (`internal/agent/reachability.go`) with read-only static import-graph reachability from the live process entrypoint (catching pure-JS `node_modules` and pure-Python packages closed immediately after `require()`/`import`, plus Go symbol-level call-graph reachability) while strictly preserving `<10 MiB` RAM (`GOMAXPROCS(1)`), zero-CGO, and 100% read-only agent guarantees ⏫ #agent #v2-3 #community #reachability
+- [ ] **Live VRAM-Loaded Model Probing for Ollama & vLLM (`@Killa_RunaX` feedback)** — add opt-in, strictly read-only loopback inspection (`GET http://127.0.0.1:11434/api/ps` on Ollama, `GET /v1/models` on local vLLM/TGI/LiteLLM in `internal/agent/ai_runtime.go`, with strict loopback-only SSRF guard and bounded response caps) to distinguish models actively loaded in GPU/CPU RAM and serving traffic from dormant weights pulled on disk, enriching CycloneDX 1.5 ML-BOM components with `karon:serving_now=true` ⏫ #agent #v2-3 #community #ai
+- [ ] **Post-Quantum FFI / `liboqs` Runtime CBOM Detection (`@appseclab` feedback)** — extend CycloneDX 1.6 CBOM (`internal/server/cbom.go` + `internal/agent/reachability.go`) to detect `liboqs.so` / `oqs-provider` via `/proc/<pid>/maps` + read-only ELF `DT_NEEDED` inspection and FFI wrappers (`liboqs-python`, `oqs-rs`, `pqcrypto`) in lockfiles so ML-KEM / ML-DSA usage across Rust/Python FFI boundaries is accurately scored for PQC readiness 🔼 #agent #v2-3 #community #cbom
+- [ ] **IPv6 IMDS (`fd00:ec2::254`) & ECS Task Metadata (`169.254.170.2`) Socket Detection (`@ironfisto` feedback)** — extend passive `/proc/net/tcp6` + conntrack runtime posture checks (`internal/agent/net_conntrack.go` + `internal/agent/posture.go`) to flag unexpected metadata-service egress to IPv6 AWS IMDS (`fd00:ec2::254`) and ECS Task Metadata (`169.254.170.2`) from non-cloud-SDK or sandboxed AI/workload processes 🔼 #agent #v2-3 #community #security
 
 ---
 

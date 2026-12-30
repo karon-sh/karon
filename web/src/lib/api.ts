@@ -32,6 +32,7 @@ import type {
   JiraPreviewResponse,
   LicenseSummaryResponse,
   MCPResponse,
+  OTelServicesResponse,
   OverviewResponse,
   PagerDutyPreviewResponse,
   PolicyEvaluationReport,
@@ -45,6 +46,7 @@ import type {
   RemediationImpactResponse,
   RemediationPRRequest,
   RemediationPRResponse,
+  RollupStatusResponse,
   RuntimeMatrixRow,
   SBOMDiffResponse,
   ScorecardsResponse,
@@ -342,6 +344,12 @@ export const api = {
   getPolicySchema: () => getJSON<PolicySchemaResponse>('/api/v1/policies/schema'),
 
   getTopology: () => getJSON<ServiceTopologyResponse>('/api/v1/topology'),
+
+  getOTelServices: () => getJSON<OTelServicesResponse>('/api/v1/otel/services'),
+
+  getRollupStatus: () => getJSON<RollupStatusResponse>('/api/v1/admin/rollups/status'),
+
+  refreshRollups: () => sendJSON<RollupStatusResponse>('/api/v1/admin/rollups/refresh', 'POST'),
 
   getPosture: (params?: { severity?: string; app_id?: string }) => {
     const sp = new URLSearchParams();

@@ -3,7 +3,7 @@ LDFLAGS := -s -w -X github.com/karon-sh/karon/internal/version.Version=$(VERSION
 GO_COVER_MIN ?= 75
 WEB_COVER_MIN ?= 60
 
-.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-pbt cover cover-go cover-web test-e2e test-guides fuzz bench dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
+.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-pbt cover cover-go cover-web test-e2e test-guides fuzz bench bench-scale dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -70,6 +70,10 @@ fuzz:
 
 bench:
 	go test -bench=. -benchmem -benchtime=2s -run=^$$ ./internal/server/...
+
+bench-scale:
+	KARON_RUN_10K_SCALE_TEST=1 go test -v -run TestEnterpriseScale10kHostsLatencyBudget ./internal/server/...
+	go test -bench=BenchmarkEnterprise10kHostsRollups -benchtime=5x -run=^$$ ./internal/server/...
 
 dev-lab: build
 	./scripts/e2e-local.sh --keep-running --seed

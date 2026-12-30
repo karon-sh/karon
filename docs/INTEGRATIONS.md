@@ -22,6 +22,7 @@ Karon is designed to sit cleanly inside your existing engineering, security, ITS
 | **DX (`getdx.com`)** | `GET /api/v1/scorecards` (`dx_catalog_preview`) + scheduled HA-locked `POST /api/v1/integrations/dx/sync` (`--dx-sync-interval`) | `KARON_READ_API_KEY`, `KARON_DX_API_TOKEN` | Catalog & Scorecards Sync |
 | **Spotify Backstage** | `GET /api/v1/apps/{id}/backstage` (`catalog-info.yaml`) | Optional `KARON_READ_API_KEY` | Standard YAML Entity |
 | **Prometheus & Grafana** | `GET /metrics` (20+ runtime, EOL, KEV, attack-path, license & TLS gauges) | Optional `KARON_READ_API_KEY` | Pull Scrape |
+| **OpenTelemetry Traffic Correlation (`v2.2.0`)** | Inbound OTLP/HTTP JSON (`resourceMetrics`) or Karon JSON batch (`POST /api/v1/otel/metrics`) + RBAC-scoped `GET /api/v1/otel/services` enriching Attack Path ranking & Topology traffic badges | `KARON_API_KEY` (ingest) / `KARON_READ_API_KEY` or OIDC RBAC (read) | Inbound Metrics & Read API |
 | **Splunk / Datadog / Elastic / Sentinel** | `--audit-log=/var/log/karon/audit.jsonl` OR `GET /api/v1/audit?format=jsonl` | `admin` / `security_auditor` RBAC or `KARON_READ_API_KEY` | SHA-256 Hash-Chained JSONL |
 | **GitHub Actions / GitLab CI** | `karon-agent --scan-image=<ref> --policy-fail-on=high` | `KARON_API_KEY` or mTLS client cert | Exit Code `0` / `2` |
 
@@ -306,7 +307,7 @@ Exits `0` on `PASS` and `2` on `FAIL` with a JSON violation report to stdout.
 
 ---
 
-## 10. OpenTelemetry (OTLP/HTTP Metrics — Datadog, Dynatrace, New Relic, Grafana Cloud)
+## 10. OpenTelemetry (OTLP/HTTP Metrics Export — Datadog, Dynatrace, New Relic, Grafana Cloud)
 
 Stream live Karon KPIs (`karon.apps.total`, `karon.vulnerabilities.critical`, `karon.vulnerabilities.kev`, `karon.eol.processes`, `karon.attack_paths.total`, `karon.agents.online`, `karon.agents.mtls_expiring`) directly to any OTLP/HTTP Collector without installing extra SDKs:
 
@@ -319,7 +320,84 @@ Stream live Karon KPIs (`karon.apps.total`, `karon.vulnerabilities.critical`, `k
 
 ---
 
-## 11. Enterprise OIDC SSO (Google Workspace, Microsoft Entra ID, Okta, Keycloak)
+## 11. OpenTelemetry Service & Request-Rate Correlation (`v2.2.0`)
+
+Pair Karon's passive TCP/conntrack service topology with live OpenTelemetry request-rate, error-rate, and latency signals so **internet-exposed, high-traffic workloads automatically rank ahead of idle endpoints** in Attack Paths and Topology views.
+
+### Endpoints & Configuration
+
+| Endpoint / Flag | Auth & Scope | Purpose |
+| :--- | :--- | :--- |
+| `POST /api/v1/otel/metrics` | `Authorization: Bearer ${KARON_API_KEY}` (plus mTLS if `--mtls-require-agent` is enabled) OR authenticated `admin` RBAC role | Ingests either standard **OTLP/HTTP JSON (`resourceMetrics`)** or a concise **Karon JSON batch (`services`)** (supports optional `Content-Encoding: gzip`, 4 MiB body cap, up to 2,000 services/batch; recorded to SIEM audit log as `otel.metrics_ingested`) |
+| `GET /api/v1/otel/services` | `KARON_READ_API_KEY` or OIDC SSO session (strictly RBAC team-scoped) | Lists active OTel-correlated services, RPS, error rate, p95 latency, `traffic_tier`, and correlation counts within the staleness TTL |
+| `--otel-metrics-ttl=1h` / `KARON_OTEL_METRICS_TTL` | Default `1h` | Staleness window after which unrefreshed OTel service telemetry ages out of `GET /api/v1/otel/services` and topology enrichment |
+
+### Option A — OpenTelemetry Collector `otlphttp` Exporter (YAML)
+
+Point your existing OpenTelemetry Collector (e.g. `spanmetrics` connector or HTTP/gRPC server metrics pipeline) directly at `POST /api/v1/otel/metrics` using JSON encoding:
+
+```yaml
+exporters:
+  otlphttp/karon:
+    metrics_endpoint: "https://karon.internal:8080/api/v1/otel/metrics"
+    encoding: json
+    compression: gzip
+    headers:
+      Authorization: "Bearer ${env:KARON_API_KEY}"
+
+service:
+  pipelines:
+    metrics/karon:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/karon]
+```
+
+Karon automatically correlates incoming `resourceMetrics` to live applications using standard OpenTelemetry resource attributes (`service.name`, `k8s.deployment.name`, `karon.app_id`, and `deployment.environment` / `deployment.environment.name`) and extracts RPS, error percentage, and p95 latency from standard gauge, counter/sum, and histogram metrics.
+
+### Option B — Concise Karon JSON Batch (`curl`)
+
+For lightweight scripts, Prometheus remote-push adapters, or air-gapped smoke tests, POST a concise JSON batch directly:
+
+```bash
+curl -fsS -X POST "https://karon.internal:8080/api/v1/otel/metrics" \
+  -H "Authorization: Bearer ${KARON_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "services": [
+      {
+        "service_name": "checkout-gateway",
+        "environment": "prod",
+        "rps": 482.5,
+        "error_rate_pct": 1.4,
+        "p95_latency_ms": 64.2,
+        "source": "otel-collector"
+      },
+      {
+        "service_name": "legacy-reporting-portal",
+        "environment": "prod",
+        "rps": 0.0,
+        "error_rate_pct": 0.0,
+        "p95_latency_ms": 12.0,
+        "source": "otel-collector"
+      }
+    ]
+  }' | jq '{ingested, correlated}'
+
+# Verify RBAC-scoped correlated services
+curl -fsS -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  "https://karon.internal:8080/api/v1/otel/services" | jq '{total, correlated_count, high_traffic_count, ttl_seconds}'
+```
+
+### How OTel Telemetry Enriches Topology & Attack Paths
+
+- **`TopologyNode` Enrichment**: Matched applications expose `otel_service_name`, `request_rate_rps`, `error_rate_pct`, `p95_latency_ms`, and `traffic_tier` (`high` when `>= 100 RPS`, `active` when `> 0 RPS`, `idle` when `== 0 RPS`), rendered as live traffic badges in the Topology UI.
+- **Traffic-Aware `AttackPath` Ranking**: Every `AttackPath` includes `entry_rps`, `entry_error_rate_pct`, `entry_traffic_tier`, and `traffic_rank_score`. Within each severity tier (`CRITICAL` before `HIGH`), Karon ranks internet-exposed high-traffic workloads ahead of idle endpoints by combining exposure (`internet-exposed` / `network-exposed`), CISA KEV count, Critical CVE count, and logarithmic live traffic weight (`log10(1 + rps) * 25 + error_rate_pct * 2`) — and appends live RPS/error context to the Attack Path reason string.
+- **Local Verification**: Run `./scripts/test-otel-correlation.sh` against a local `karon-server` instance to verify both OTLP/HTTP `resourceMetrics` and concise JSON batch ingestion, RBAC-scoped `GET /api/v1/otel/services`, and traffic-prioritized `AttackPath` ordering end-to-end.
+
+---
+
+## 12. Enterprise OIDC SSO (Google Workspace, Microsoft Entra ID, Okta, Keycloak)
 
 Karon supports standard OpenID Connect Discovery (`/.well-known/openid-configuration`) for zero-friction corporate SSO:
 

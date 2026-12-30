@@ -575,15 +575,51 @@ func schemaStatements(dialect dbDialect) []string {
 			updated_at TEXT NOT NULL,
 			UNIQUE(tenant_id, cve_id, app_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS fleet_overview_rollups (
+			tenant_id TEXT PRIMARY KEY DEFAULT 'default',
+			payload_json TEXT NOT NULL,
+			dirty INTEGER NOT NULL DEFAULT 1,
+			refreshed_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS app_summary_rollups (
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			app_id TEXT NOT NULL,
+			team TEXT NOT NULL DEFAULT '',
+			environment TEXT NOT NULL DEFAULT '',
+			payload_json TEXT NOT NULL,
+			refreshed_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, app_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS topology_rollups (
+			tenant_id TEXT PRIMARY KEY DEFAULT 'default',
+			payload_json TEXT NOT NULL,
+			dirty INTEGER NOT NULL DEFAULT 1,
+			refreshed_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS otel_service_metrics (
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			service_name TEXT NOT NULL,
+			app_id TEXT NOT NULL DEFAULT '',
+			environment TEXT NOT NULL DEFAULT '',
+			rps ` + floatType + ` NOT NULL DEFAULT 0,
+			error_rate_pct ` + floatType + ` NOT NULL DEFAULT 0,
+			p95_latency_ms ` + floatType + ` NOT NULL DEFAULT 0,
+			source TEXT NOT NULL DEFAULT 'otlp',
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, service_name)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(tenant_id, app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(tenant_id, runtime, runtime_version)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(tenant_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_app_host ON components(tenant_id, app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_host ON components(tenant_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_purl ON components(purl)`,
+		`CREATE INDEX IF NOT EXISTS idx_components_tenant_app_purl ON components(tenant_id, app_id, purl)`,
+		`CREATE INDEX IF NOT EXISTS idx_components_tenant_purl ON components(tenant_id, purl)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_name ON components(tenant_id, name)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_license_risk ON components(tenant_id, license_risk)`,
 		`CREATE INDEX IF NOT EXISTS idx_comp_vulns_vuln ON component_vulnerabilities(vuln_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_comp_vulns_purl_vuln ON component_vulnerabilities(purl, vuln_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshots_app_host ON snapshots(tenant_id, app_id, host_id, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshots_collected ON snapshots(tenant_id, collected_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_hosts_platform_seen ON hosts(tenant_id, platform, last_seen_at)`,
@@ -592,7 +628,9 @@ func schemaStatements(dialect dbDialect) []string {
 		`CREATE INDEX IF NOT EXISTS idx_change_events_time ON change_events(tenant_id, occurred_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_change_events_app ON change_events(tenant_id, app_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_service_edges_source ON service_edges(tenant_id, source_app_id, source_host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_service_edges_tenant_source_app ON service_edges(tenant_id, source_app_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_security_findings_app ON security_findings(tenant_id, app_id, host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_security_findings_tenant_app_sev ON security_findings(tenant_id, app_id, severity)`,
 		`CREATE INDEX IF NOT EXISTS idx_vex_cve_app ON vex_statements(tenant_id, cve_id, app_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_agents_last_seen ON agents(tenant_id, last_seen_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_intel_bundle_imports_time ON intel_bundle_imports(tenant_id, imported_at DESC)`,
@@ -603,5 +641,8 @@ func schemaStatements(dialect dbDialect) []string {
 		`CREATE INDEX IF NOT EXISTS idx_bot_actions_branch ON bot_actions(tenant_id, repo_slug, branch)`,
 		`CREATE INDEX IF NOT EXISTS idx_vex_drafts_state ON vex_drafts(tenant_id, approval_state, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_vex_drafts_app ON vex_drafts(tenant_id, app_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_app_summary_rollups_filter ON app_summary_rollups(tenant_id, environment, team)`,
+		`CREATE INDEX IF NOT EXISTS idx_otel_service_metrics_app ON otel_service_metrics(tenant_id, app_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_otel_service_metrics_updated ON otel_service_metrics(tenant_id, updated_at)`,
 	}
 }

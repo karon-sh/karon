@@ -215,6 +215,9 @@ func (s *Store) RecordChangeEvent(ctx context.Context, ev ChangeEvent) error {
 		INSERT INTO change_events (tenant_id, occurred_at, app_id, app_name, host_id, hostname, event_type, severity, summary, details)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, tenantID, ev.OccurredAt, ev.AppID, ev.AppName, ev.HostID, ev.Hostname, ev.EventType, ev.Severity, ev.Summary, ev.Details)
+	if err == nil {
+		s.MarkRollupsDirty(ctx)
+	}
 	return err
 }
 
@@ -329,6 +332,9 @@ func (s *Store) UpdateEPSSScores(ctx context.Context, scores map[string]EPSSScor
 	for id, sc := range scores {
 		_, _ = s.exec(ctx, `UPDATE vulnerabilities SET epss_score = ?, epss_percentile = ? WHERE id = ?`,
 			sc.Score, sc.Percentile, id)
+	}
+	if len(scores) > 0 {
+		s.MarkAllRollupsDirty(ctx)
 	}
 	return nil
 }

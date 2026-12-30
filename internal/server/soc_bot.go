@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -70,6 +71,7 @@ type SOCBotConfig struct {
 	SlackSigningSecret string                     // KARON_SLACK_SIGNING_SECRET
 	SlackBotToken      string                     // KARON_SLACK_BOT_TOKEN
 	SlackWebhookURL    string                     // KARON_SLACK_WEBHOOK_URL (falls back to KARON_WEBHOOK_URL)
+	SlackAPIBaseURL    string                     // Optional Slack Web API base URL (defaults to https://slack.com/api; injectable for tests)
 	TeamsHMACSecret    string                     // KARON_TEAMS_HMAC_SECRET
 	ChannelScopes      map[string]SOCChannelScope // Parsed from KARON_SOC_BOT_CHANNEL_SCOPES
 	ConsoleBaseURL     string                     // KARON_CONSOLE_URL
@@ -81,6 +83,13 @@ func (c SOCBotConfig) effectiveSlackWebhook(fallback string) string {
 		return u
 	}
 	return strings.TrimSpace(fallback)
+}
+
+func (c SOCBotConfig) effectiveSlackAPIBaseURL() string {
+	if u := strings.TrimSpace(c.SlackAPIBaseURL); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return "https://slack.com/api"
 }
 
 func (c SOCBotConfig) httpClient(timeout time.Duration) *http.Client {
@@ -729,18 +738,23 @@ func (s *Server) executeSOCQuery(ctx context.Context, rawText string, acc Access
 		if err != nil {
 			return simpleSlackBundle("Remediation PR request denied/failed: " + sanitizeBotText(err.Error()))
 		}
+		if prResp.Mode == "preview" && strings.TrimSpace(prResp.UnifiedDiff) == "" {
+			fallbackPath, fallbackContent := s.buildRenovateFallbackPatch(
+				ctx, prResp.AppID, prResp.AppName, prResp.Environment,
+				prResp.PackageName, prResp.CurrentVersion, prResp.TargetVersion, prResp.CVEID, "",
+			)
+			if prResp.ManifestPath == "" {
+				prResp.ManifestPath = fallbackPath
+			}
+			prResp.PatchedContent = fallbackContent
+			prResp.UnifiedDiff = buildUnifiedDiff(fallbackPath, "", fallbackContent)
+		}
 		summary := sanitizeBotText(fmt.Sprintf("Remediation PR (%s): %s [%s] — %s", prResp.Mode, prResp.Title, prResp.Branch, prResp.Note))
-		diffBlock := fmt.Sprintf("```%s```", truncateStr(prResp.UnifiedDiff, 1500))
-		blocks := []map[string]any{
-			{"type": "header", "text": map[string]string{"type": "plain_text", "text": sanitizeBotText("Karon Remediation PR (" + prResp.Mode + ")")}},
-			{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*%s*\nBranch: `%s` · Manifest: `%s`\n%s\n%s", prResp.Title, prResp.Branch, prResp.ManifestPath, prResp.Note, diffBlock)}},
+		header := "Karon Remediation PR (" + prResp.Mode + ")"
+		if prResp.Mode == "preview" {
+			header = "Karon Remediation PR (Preview)"
 		}
-		if prResp.PRURL != "" {
-			blocks = append(blocks, map[string]any{
-				"type": "section",
-				"text": map[string]string{"type": "mrkdwn", "text": "PR Link (human merge required): " + prResp.PRURL},
-			})
-		}
+		blocks := buildSlackPRBlocks(header, prResp)
 		return &socResponseBundle{ResponseType: "in_channel", SummaryText: summary, Blocks: blocks, PRPreview: prResp}
 
 	case intentDraftVEX:
@@ -926,11 +940,12 @@ func (s *Server) handleSlackEvents(w http.ResponseWriter, r *http.Request) {
 		Type      string `json:"type"`
 		Challenge string `json:"challenge"`
 		Event     struct {
-			Type    string `json:"type"`
-			Channel string `json:"channel"`
-			User    string `json:"user"`
-			Text    string `json:"text"`
-			TS      string `json:"ts"`
+			Type     string `json:"type"`
+			Channel  string `json:"channel"`
+			User     string `json:"user"`
+			Text     string `json:"text"`
+			TS       string `json:"ts"`
+			ThreadTS string `json:"thread_ts"`
 		} `json:"event"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
@@ -942,15 +957,28 @@ func (s *Server) handleSlackEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if envelope.Type == "event_callback" && envelope.Event.Type == "app_mention" {
-		acc, allowed := s.resolveSOCChannelScope(envelope.Event.Channel)
+		channelID := strings.TrimSpace(envelope.Event.Channel)
+		acc, allowed := s.resolveSOCChannelScope(channelID)
 		if !allowed {
 			writeError(w, http.StatusForbidden, "slack channel is not mapped in KARON_SOC_BOT_CHANNEL_SCOPES (fail-closed)")
 			return
 		}
 		actor := "slack:" + firstNonEmpty(envelope.Event.User, "unknown")
-		bundle := s.executeSOCQuery(r.Context(), envelope.Event.Text, acc, actor, envelope.Event.Channel, requestSourceIP(r))
-		if strings.TrimSpace(s.socBotCfg.SlackBotToken) != "" && !s.offlineMode {
-			_ = s.postSlackBotMessage(r.Context(), envelope.Event.Channel, envelope.Event.TS, bundle)
+		bundle := s.executeSOCQuery(r.Context(), envelope.Event.Text, acc, actor, channelID, requestSourceIP(r))
+		if strings.TrimSpace(s.socBotCfg.SlackBotToken) != "" && channelID != "" && !s.offlineMode {
+			endpoint := s.socBotCfg.effectiveSlackAPIBaseURL() + "/chat.postMessage"
+			if verr := validateHTTPURL(endpoint); verr != nil {
+				log.Printf("[karon-server] slack chat.postMessage skipped (invalid API base URL): %v", verr)
+			} else {
+				threadTS := firstNonEmpty(strings.TrimSpace(envelope.Event.ThreadTS), strings.TrimSpace(envelope.Event.TS))
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					if perr := s.postSlackBotMessage(ctx, channelID, threadTS, bundle); perr != nil {
+						log.Printf("[karon-server] slack chat.postMessage warning (channel=%s): %v", channelID, perr)
+					}
+				}()
+			}
 		}
 		writeJSON(w, http.StatusOK, bundle)
 		return
@@ -1018,8 +1046,9 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 	}
 
 	var interaction struct {
-		Type    string `json:"type"`
-		Channel struct {
+		Type        string `json:"type"`
+		ResponseURL string `json:"response_url"`
+		Channel     struct {
 			ID string `json:"id"`
 		} `json:"channel"`
 		User struct {
@@ -1036,9 +1065,40 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	responseURL := strings.TrimSpace(interaction.ResponseURL)
+	hasValidResponseURL := responseURL != "" && validateSlackResponseURL(responseURL) == nil
+	if responseURL != "" && !hasValidResponseURL {
+		log.Printf("[karon-server] ignoring untrusted Slack response_url")
+	}
+
+	respondOK := func(bundle *socResponseBundle) {
+		if hasValidResponseURL {
+			s.dispatchSlackResponseURL(responseURL, bundle)
+		}
+		writeJSON(w, http.StatusOK, bundle)
+	}
+	respondBlocked := func(status int, reason string) {
+		cleanReason := sanitizeBotText(strings.TrimSpace(reason))
+		if hasValidResponseURL {
+			msg := fmt.Sprintf(":no_entry: *Blocked by Karon Guardrail:* %s", cleanReason)
+			bundle := &socResponseBundle{
+				ResponseType: "ephemeral",
+				SummaryText:  sanitizeBotText("Blocked by Karon Guardrail: " + cleanReason),
+				Blocks: []map[string]any{
+					{"type": "header", "text": map[string]string{"type": "plain_text", "text": "Blocked by Karon Guardrail"}},
+					{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": msg}},
+				},
+			}
+			s.dispatchSlackResponseURL(responseURL, bundle)
+			writeJSON(w, http.StatusOK, bundle)
+			return
+		}
+		writeError(w, status, reason)
+	}
+
 	acc, allowed := s.resolveSOCChannelScope(interaction.Channel.ID)
 	if !allowed {
-		writeError(w, http.StatusForbidden, "slack channel is not mapped in KARON_SOC_BOT_CHANNEL_SCOPES (fail-closed)")
+		respondBlocked(http.StatusForbidden, "slack channel is not mapped in KARON_SOC_BOT_CHANNEL_SCOPES (fail-closed)")
 		return
 	}
 	actor := "slack:" + firstNonEmpty(interaction.User.Username, interaction.User.ID, "unknown")
@@ -1061,10 +1121,10 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 		if perr != nil {
 			var denied *prBotHTTPDeniedError
 			if errors.As(perr, &denied) {
-				writeError(w, denied.status, denied.msg)
+				respondBlocked(denied.status, denied.msg)
 				return
 			}
-			writeError(w, http.StatusBadRequest, perr.Error())
+			respondBlocked(http.StatusBadRequest, perr.Error())
 			return
 		}
 		s.audit.Record(AuditEvent{
@@ -1072,14 +1132,11 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 			Target: "karon_preview_pr:" + btn.AppID, Status: "ok",
 		})
 		summary := sanitizeBotText(fmt.Sprintf("Dry-Run Remediation PR Preview for %s (%s -> %s)", prResp.PackageName, prResp.CurrentVersion, prResp.TargetVersion))
-		writeJSON(w, http.StatusOK, &socResponseBundle{
+		respondOK(&socResponseBundle{
 			ResponseType: "ephemeral",
 			SummaryText:  summary,
 			PRPreview:    prResp,
-			Blocks: []map[string]any{
-				{"type": "header", "text": map[string]string{"type": "plain_text", "text": "Karon Remediation PR Preview (Dry-Run)"}},
-				{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*%s*\nBranch: `%s` · Manifest: `%s`\n```%s```", prResp.Title, prResp.Branch, prResp.ManifestPath, truncateStr(prResp.UnifiedDiff, 1500))}},
-			},
+			Blocks:       buildSlackPRBlocks("Karon Remediation PR Preview (Dry-Run)", prResp),
 		})
 
 	case "karon_open_pr":
@@ -1088,7 +1145,7 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 				Action: "bot.soc.action", Actor: actor, Role: acc.Role, SourceIP: srcIP,
 				Target: "karon_open_pr:" + btn.AppID, Status: "denied",
 			})
-			writeError(w, http.StatusForbidden, fmt.Sprintf("channel RBAC role (%s) is read-only and cannot open live remediation PRs", acc.Role))
+			respondBlocked(http.StatusForbidden, fmt.Sprintf("channel RBAC role (%s) is read-only and cannot open live remediation PRs", acc.Role))
 			return
 		}
 		prResp, perr := s.executeRemediationPR(r.Context(), RemediationPRRequest{
@@ -1102,10 +1159,10 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 		if perr != nil {
 			var denied *prBotHTTPDeniedError
 			if errors.As(perr, &denied) {
-				writeError(w, denied.status, denied.msg)
+				respondBlocked(denied.status, denied.msg)
 				return
 			}
-			writeError(w, http.StatusBadGateway, perr.Error())
+			respondBlocked(http.StatusBadGateway, perr.Error())
 			return
 		}
 		s.audit.Record(AuditEvent{
@@ -1113,25 +1170,37 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 			Target: "karon_open_pr:" + btn.AppID, Status: "ok",
 			Details: map[string]any{"mode": prResp.Mode, "pr_url": prResp.PRURL},
 		})
-		summary := sanitizeBotText(fmt.Sprintf("Remediation PR (%s): %s %s", prResp.Mode, prResp.Title, prResp.PRURL))
-		writeJSON(w, http.StatusOK, &socResponseBundle{
+		if prResp.Mode == "preview" && strings.TrimSpace(prResp.UnifiedDiff) == "" {
+			fallbackPath, fallbackContent := s.buildRenovateFallbackPatch(
+				r.Context(), prResp.AppID, prResp.AppName, prResp.Environment,
+				prResp.PackageName, prResp.CurrentVersion, prResp.TargetVersion, prResp.CVEID, "",
+			)
+			if prResp.ManifestPath == "" {
+				prResp.ManifestPath = fallbackPath
+			}
+			prResp.PatchedContent = fallbackContent
+			prResp.UnifiedDiff = buildUnifiedDiff(fallbackPath, "", fallbackContent)
+		}
+		header := "Karon Remediation PR (" + prResp.Mode + ")"
+		if prResp.Mode == "preview" {
+			header = "Karon Remediation PR (Preview — No Git Token)"
+		}
+		summary := sanitizeBotText(strings.TrimSpace(fmt.Sprintf("Remediation PR (%s): %s %s", prResp.Mode, prResp.Title, prResp.PRURL)))
+		respondOK(&socResponseBundle{
 			ResponseType: "in_channel",
 			SummaryText:  summary,
 			PRPreview:    prResp,
-			Blocks: []map[string]any{
-				{"type": "header", "text": map[string]string{"type": "plain_text", "text": sanitizeBotText("Karon Remediation PR (" + prResp.Mode + ")")}},
-				{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*%s*\nBranch: `%s`\n%s\n%s", prResp.Title, prResp.Branch, prResp.Note, prResp.PRURL)}},
-			},
+			Blocks:       buildSlackPRBlocks(header, prResp),
 		})
 
 	case "karon_draft_vex":
 		draft, derr := s.draftVEXFromSOC(r.Context(), btn.AppID, btn.CVEID, acc, actor, srcIP)
 		if derr != nil {
 			if errors.Is(derr, ErrCVELoadedInMemory) {
-				writeError(w, http.StatusConflict, derr.Error())
+				respondBlocked(http.StatusConflict, derr.Error())
 				return
 			}
-			writeError(w, http.StatusForbidden, derr.Error())
+			respondBlocked(http.StatusForbidden, derr.Error())
 			return
 		}
 		s.audit.Record(AuditEvent{
@@ -1140,20 +1209,29 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 		})
 		consoleLink := strings.TrimRight(firstNonEmpty(s.socBotCfg.ConsoleBaseURL, "http://localhost:8080"), "/") + "/app"
 		summary := sanitizeBotText(fmt.Sprintf("Draft OpenVEX #%d created for %s on %s — human AppSec approval required: %s", draft.ID, draft.CVEID, draft.AppName, consoleLink))
-		writeJSON(w, http.StatusOK, &socResponseBundle{
+		respondOK(&socResponseBundle{
 			ResponseType: "in_channel",
 			SummaryText:  summary,
 			VEXDraft:     draft,
 			Blocks: []map[string]any{
 				{"type": "header", "text": map[string]string{"type": "plain_text", "text": "OpenVEX Draft Created (Fail-Closed)"}},
-				{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": summary}},
+				{
+					"type": "section",
+					"fields": []map[string]string{
+						{"type": "mrkdwn", "text": fmt.Sprintf("*Draft ID:*\n`#%d`", draft.ID)},
+						{"type": "mrkdwn", "text": fmt.Sprintf("*CVE:*\n`%s`", sanitizeBotText(draft.CVEID))},
+						{"type": "mrkdwn", "text": fmt.Sprintf("*Application:*\n%s", sanitizeBotText(firstNonEmpty(draft.AppName, draft.AppID)))},
+						{"type": "mrkdwn", "text": fmt.Sprintf("*Proposed Status:*\n`%s` _(pending approval)_", sanitizeBotText(firstNonEmpty(draft.ProposedVEXStatus, "not_affected")))},
+					},
+				},
+				{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("Human AppSec sign-off is required before alerts are suppressed: <%s|Review in Karon Console>", sanitizeBotText(consoleLink))}},
 			},
 		})
 
 	case "karon_draft_incident":
 		draftPayload, ierr := s.buildSOCIncidentDraft(r.Context(), btn.CVEID, btn.AppID, acc, actor, srcIP)
 		if ierr != nil {
-			writeError(w, http.StatusBadRequest, ierr.Error())
+			respondBlocked(http.StatusBadRequest, ierr.Error())
 			return
 		}
 		s.audit.Record(AuditEvent{
@@ -1161,18 +1239,31 @@ func (s *Server) handleSlackInteractions(w http.ResponseWriter, r *http.Request)
 			Target: "karon_draft_incident:" + btn.CVEID, Status: "ok",
 		})
 		summary := sanitizeBotText(fmt.Sprintf("Drafted deduplicated incident for %s (label: %s)", btn.CVEID, draftPayload["dedup_label"]))
-		writeJSON(w, http.StatusOK, &socResponseBundle{
+		priorityStr := sanitizeBotText(fmt.Sprintf("%v", draftPayload["priority"]))
+		dedupStr := sanitizeBotText(fmt.Sprintf("%v", draftPayload["dedup_label"]))
+		incSummary := sanitizeBotText(fmt.Sprintf("%v", draftPayload["summary"]))
+		incDesc := sanitizeBotText(fmt.Sprintf("%v", draftPayload["description"]))
+		respondOK(&socResponseBundle{
 			ResponseType:  "in_channel",
 			SummaryText:   summary,
 			IncidentDraft: draftPayload,
 			Blocks: []map[string]any{
-				{"type": "header", "text": map[string]string{"type": "plain_text", "text": sanitizeBotText("Incident Draft Ready: " + btn.CVEID)}},
-				{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*Dedup Label:* `%s`\n*Summary:* %s", draftPayload["dedup_label"], draftPayload["summary"])}},
+				{"type": "header", "text": map[string]string{"type": "plain_text", "text": truncateStr(sanitizeBotText("Incident Draft Ready: "+btn.CVEID), 150)}},
+				{
+					"type": "section",
+					"fields": []map[string]string{
+						{"type": "mrkdwn", "text": fmt.Sprintf("*CVE:*\n`%s`", sanitizeBotText(btn.CVEID))},
+						{"type": "mrkdwn", "text": fmt.Sprintf("*Priority:*\n`%s`", priorityStr)},
+						{"type": "mrkdwn", "text": fmt.Sprintf("*Dedup Label:*\n`%s`", dedupStr)},
+						{"type": "mrkdwn", "text": "*Mode:*\n`draft` _(no external ticket mutated)_"},
+					},
+				},
+				{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*Summary:* %s\n%s", incSummary, truncateStr(incDesc, 1500))}},
 			},
 		})
 
 	default:
-		writeError(w, http.StatusBadRequest, "unsupported Slack action_id: "+act.ActionID)
+		respondBlocked(http.StatusBadRequest, "unsupported Slack action_id: "+act.ActionID)
 	}
 }
 
@@ -1435,6 +1526,149 @@ func (s *Server) handleSlackTestAlert(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, alert)
 }
 
+func buildSlackPRBlocks(headerText string, prResp *RemediationPRResponse) []map[string]any {
+	header := truncateStr(sanitizeBotText(firstNonEmpty(headerText, "Karon Remediation PR")), 150)
+	title := sanitizeBotText(firstNonEmpty(prResp.Title, fmt.Sprintf("Upgrade %s to %s", prResp.PackageName, prResp.TargetVersion)))
+	appLabel := sanitizeBotText(firstNonEmpty(prResp.AppName, prResp.AppID, "unknown"))
+	if prResp.Environment != "" {
+		appLabel += " (`" + sanitizeBotText(prResp.Environment) + "`)"
+	}
+	pkgUpgrade := sanitizeBotText(fmt.Sprintf("`%s@%s` -> `%s`",
+		firstNonEmpty(prResp.PackageName, "package"),
+		firstNonEmpty(prResp.CurrentVersion, "current"),
+		firstNonEmpty(prResp.TargetVersion, "latest"),
+	))
+	modeBranch := sanitizeBotText(fmt.Sprintf("`%s` · `%s`",
+		firstNonEmpty(prResp.Mode, "preview"),
+		firstNonEmpty(prResp.Branch, "karon/fix"),
+	))
+	manifestLabel := "`" + sanitizeBotText(firstNonEmpty(prResp.ManifestPath, "auto")) + "`"
+
+	blocks := []map[string]any{
+		{"type": "header", "text": map[string]string{"type": "plain_text", "text": header}},
+		{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": "*" + title + "*"}},
+		{
+			"type": "section",
+			"fields": []map[string]string{
+				{"type": "mrkdwn", "text": "*Application:*\n" + appLabel},
+				{"type": "mrkdwn", "text": "*Package Upgrade:*\n" + pkgUpgrade},
+				{"type": "mrkdwn", "text": "*Mode / Branch:*\n" + modeBranch},
+				{"type": "mrkdwn", "text": "*Manifest:*\n" + manifestLabel},
+			},
+		},
+	}
+
+	if note := sanitizeBotText(strings.TrimSpace(prResp.Note)); note != "" {
+		blocks = append(blocks, map[string]any{
+			"type": "section",
+			"text": map[string]string{"type": "mrkdwn", "text": note},
+		})
+	}
+
+	if prURL := strings.TrimSpace(prResp.PRURL); prURL != "" {
+		blocks = append(blocks, map[string]any{
+			"type": "section",
+			"text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*Pull Request:* <%s|Open PR> _(human review & merge required)_", sanitizeBotText(prURL))},
+		})
+	}
+
+	if diff := strings.TrimSpace(prResp.UnifiedDiff); diff != "" {
+		blocks = append(blocks, map[string]any{
+			"type": "section",
+			"text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*Unified Diff:*\n```%s```", truncateStr(sanitizeBotText(diff), 2000))},
+		})
+	}
+
+	if verifyCmd := sanitizeBotText(strings.TrimSpace(prResp.VerificationCommand)); verifyCmd != "" {
+		blocks = append(blocks, map[string]any{
+			"type": "section",
+			"text": map[string]string{"type": "mrkdwn", "text": fmt.Sprintf("*Verification Command:*\n```%s```", truncateStr(verifyCmd, 800))},
+		})
+	}
+
+	return blocks
+}
+
+func validateSlackResponseURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fmt.Errorf("empty Slack response_url")
+	}
+	if err := validateHTTPURL(trimmed); err != nil {
+		return fmt.Errorf("invalid Slack response_url: %w", err)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid Slack response_url: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("Slack response_url must use https")
+	}
+	if !strings.EqualFold(u.Hostname(), "hooks.slack.com") {
+		return fmt.Errorf("Slack response_url host %q is not hooks.slack.com", u.Hostname())
+	}
+	if u.User != nil {
+		return fmt.Errorf("Slack response_url must not contain credentials")
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return fmt.Errorf("Slack response_url port %q is not allowed", port)
+	}
+	return nil
+}
+
+func slackResponseURLPayload(bundle *socResponseBundle) map[string]any {
+	return map[string]any{
+		"response_type":    firstNonEmpty(bundle.ResponseType, "ephemeral"),
+		"replace_original": false,
+		"text":             bundle.SummaryText,
+		"blocks":           bundle.Blocks,
+	}
+}
+
+func (s *Server) postSlackResponseURL(ctx context.Context, responseURL string, payload map[string]any) error {
+	if err := validateSlackResponseURL(responseURL); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(responseURL), bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.socBotCfg.httpClient(5 * time.Second).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("slack response_url returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (s *Server) dispatchSlackResponseURL(responseURL string, bundle *socResponseBundle) {
+	urlStr := strings.TrimSpace(responseURL)
+	if urlStr == "" || bundle == nil || s.offlineMode {
+		return
+	}
+	if err := validateSlackResponseURL(urlStr); err != nil {
+		log.Printf("[karon-server] slack response_url rejected: %v", err)
+		return
+	}
+	payload := slackResponseURLPayload(bundle)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := s.postSlackResponseURL(ctx, urlStr, payload); err != nil {
+			log.Printf("[karon-server] slack response_url delivery warning: %v", err)
+		}
+	}()
+}
+
 func (s *Server) postSlackBotMessage(ctx context.Context, channel, threadTS string, bundle *socResponseBundle) error {
 	payload := map[string]any{
 		"channel": channel,
@@ -1452,26 +1686,40 @@ func (s *Server) postSlackChatMessagePayload(ctx context.Context, channel string
 	if token == "" {
 		return fmt.Errorf("KARON_SLACK_BOT_TOKEN not configured")
 	}
+	endpoint := s.socBotCfg.effectiveSlackAPIBaseURL() + "/chat.postMessage"
+	if err := validateHTTPURL(endpoint); err != nil {
+		return fmt.Errorf("invalid Slack API base URL: %w", err)
+	}
 	out := make(map[string]any, len(payload)+1)
 	for k, v := range payload {
 		out[k] = v
 	}
 	out["channel"] = channel
-	raw, _ := json.Marshal(out)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://slack.com/api/chat.postMessage", bytes.NewReader(raw))
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.socBotCfg.httpClient(10 * time.Second).Do(req)
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	resp, err := s.socBotCfg.httpClient(5 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("slack chat.postMessage HTTP %d", resp.StatusCode)
+	}
+	var apiResp struct {
+		OK    *bool  `json:"ok"`
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(respBody, &apiResp) == nil && apiResp.OK != nil && !*apiResp.OK {
+		return fmt.Errorf("slack chat.postMessage error: %s", firstNonEmpty(apiResp.Error, "unknown"))
 	}
 	return nil
 }

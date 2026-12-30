@@ -1145,3 +1145,268 @@ func TestVEXDraftAssistantAndComplianceNotes(t *testing.T) {
 		t.Fatalf("VEX statement must NOT be promoted when IsCVELoadedInApp fails")
 	}
 }
+
+// TestSOCBotLiveSlackResponseURLAndAppMention verifies live Slack interactivity response_url delivery,
+// strict hooks.slack.com SSRF protection, guardrail ephemeral replies, and async @karon chat.postMessage.
+func TestSOCBotLiveSlackResponseURLAndAppMention(t *testing.T) {
+	t.Parallel()
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+	seedBotTestFixture(t, store)
+
+	const slackSecret = "live-slack-test-secret"
+	const botToken = "xoxb-test-bot-token-12345"
+
+	// 1. Direct SSRF validation checks for response_url.
+	for _, badURL := range []string{
+		"",
+		"http://169.254.169.254/latest/meta-data/",
+		"https://evil.example/actions/123",
+		"http://hooks.slack.com/actions/T1/B1/abc",
+		"https://hooks.slack.com.evil.com/actions/T1/B1/abc",
+		"https://user:pass@hooks.slack.com/actions/T1/B1/abc",
+		"https://hooks.slack.com:8443/actions/T1/B1/abc",
+		"file:///etc/passwd",
+	} {
+		if err := validateSlackResponseURL(badURL); err == nil {
+			t.Fatalf("expected validateSlackResponseURL(%q) to fail", badURL)
+		}
+	}
+	if err := validateSlackResponseURL("https://hooks.slack.com/actions/T001/B001/xyz"); err != nil {
+		t.Fatalf("expected valid hooks.slack.com URL to pass, got: %v", err)
+	}
+
+	// Capture outbound response_url POSTs via an injectable RoundTripper (production validation still enforced!).
+	type capturedCall struct {
+		URL  string
+		Body string
+	}
+	respURLCh := make(chan capturedCall, 10)
+	var ssrfAttempts int
+	var mu sync.Mutex
+
+	mockRespClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(req.Body)
+			if req.URL.Hostname() != "hooks.slack.com" {
+				mu.Lock()
+				ssrfAttempts++
+				mu.Unlock()
+			}
+			respURLCh <- capturedCall{URL: req.URL.String(), Body: string(raw)}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("ok")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	srv := NewServerWithOptions(store, NewCVEEnricher(store), ServerOptions{
+		PRBot: PRBotConfig{
+			AllowedRepos: []string{"acme/*"},
+		},
+		SOCBot: SOCBotConfig{
+			SlackSigningSecret: slackSecret,
+			ChannelScopes:      ParseSOCChannelScopes("C_ADMIN=admin:*,C_CHECKOUT=team_member:checkout,C_AUDIT=security_auditor:*"),
+			ConsoleBaseURL:     "https://karon.example.org",
+			HTTPClient:         mockRespClient,
+		},
+	})
+	defer srv.Close()
+
+	sendInteraction := func(channelID, actionID, responseURL string, val socButtonPayload) *httptest.ResponseRecorder {
+		payloadMap := map[string]any{
+			"type":    "block_actions",
+			"channel": map[string]string{"id": channelID},
+			"user":    map[string]string{"id": "U1", "username": "secops-lead"},
+			"actions": []map[string]string{{"action_id": actionID, "value": encodeButtonValue(val)}},
+		}
+		if responseURL != "" {
+			payloadMap["response_url"] = responseURL
+		}
+		rawJSON, _ := json.Marshal(payloadMap)
+		form := []byte(url.Values{"payload": {string(rawJSON)}}.Encode())
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/bots/slack/interactions", bytes.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		tsStr, sig := signSlackTestRequest(slackSecret, time.Now().UTC().Unix(), form)
+		req.Header.Set("X-Slack-Request-Timestamp", tsStr)
+		req.Header.Set("X-Slack-Signature", sig)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	waitCall := func(label string) capturedCall {
+		t.Helper()
+		select {
+		case c := <-respURLCh:
+			return c
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: timed out waiting for async response_url POST", label)
+			return capturedCall{}
+		}
+	}
+
+	// 2. SSRF rejection: untrusted response_url MUST NEVER be called!
+	for _, evilURL := range []string{
+		"http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+		"https://evil.example/steal",
+	} {
+		rec := sendInteraction("C_ADMIN", "karon_preview_pr", evilURL, socButtonPayload{
+			AppID: "checkout-api::prod", PackageName: "log4j-core", CurrentVersion: "2.14.1", TargetVersion: "2.17.1", CVEID: "CVE-2026-9001",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 JSON body for preview even with ignored response_url, got %d", rec.Code)
+		}
+		// Refusal with evil response_url must preserve HTTP 409 and never call evilURL.
+		recRefuse := sendInteraction("C_ADMIN", "karon_draft_vex", evilURL, socButtonPayload{
+			AppID: "checkout-api::prod", CVEID: "CVE-2026-9001",
+		})
+		if recRefuse.Code != http.StatusConflict {
+			t.Fatalf("expected 409 when response_url is untrusted (%s), got %d", evilURL, recRefuse.Code)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case c := <-respURLCh:
+		t.Fatalf("SSRF violation: untrusted response_url was called: %+v", c)
+	default:
+	}
+	mu.Lock()
+	if ssrfAttempts != 0 {
+		t.Fatalf("expected 0 SSRF attempts, got %d", ssrfAttempts)
+	}
+	mu.Unlock()
+
+	const validRespURL = "https://hooks.slack.com/actions/T001/B001/live-token"
+
+	// 3. Valid response_url on karon_preview_pr -> HTTP 200 + async POST with replace_original=false, diff & verify cmd.
+	prevRec := sendInteraction("C_CHECKOUT", "karon_preview_pr", validRespURL, socButtonPayload{
+		AppID: "checkout-api::prod", PackageName: "log4j-core", CurrentVersion: "2.14.1", TargetVersion: "2.17.1", CVEID: "CVE-2026-9001",
+	})
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("karon_preview_pr HTTP %d: %s", prevRec.Code, prevRec.Body.String())
+	}
+	prevCall := waitCall("karon_preview_pr")
+	if prevCall.URL != validRespURL {
+		t.Fatalf("unexpected response_url target: %s", prevCall.URL)
+	}
+	assertNoCanaryLeaks(t, "SlackResponseURL:preview_pr", prevCall.Body)
+	var prevPayload map[string]any
+	if err := json.Unmarshal([]byte(prevCall.Body), &prevPayload); err != nil {
+		t.Fatalf("decode response_url payload: %v", err)
+	}
+	if prevPayload["response_type"] != "ephemeral" || prevPayload["replace_original"] != false {
+		t.Fatalf("unexpected response_url envelope: %+v", prevPayload)
+	}
+	if !strings.Contains(prevCall.Body, "Unified Diff") || !strings.Contains(prevCall.Body, "Verification Command") {
+		t.Fatalf("expected Unified Diff and Verification Command in preview blocks: %s", prevCall.Body)
+	}
+
+	// 4. Valid response_url on karon_open_pr with no Git token (mode=preview) -> shows unified diff + verification command cleanly.
+	openPreviewRec := sendInteraction("C_ADMIN", "karon_open_pr", validRespURL, socButtonPayload{
+		AppID: "checkout-api::prod", PackageName: "log4j-core", CurrentVersion: "2.14.1", TargetVersion: "2.17.1", CVEID: "CVE-2026-9001",
+	})
+	if openPreviewRec.Code != http.StatusOK {
+		t.Fatalf("karon_open_pr (preview fallback) HTTP %d: %s", openPreviewRec.Code, openPreviewRec.Body.String())
+	}
+	openPreviewCall := waitCall("karon_open_pr:preview")
+	assertNoCanaryLeaks(t, "SlackResponseURL:open_pr_preview", openPreviewCall.Body)
+	if !strings.Contains(openPreviewCall.Body, "Unified Diff") || !strings.Contains(openPreviewCall.Body, "Verification Command") {
+		t.Fatalf("expected unified diff and verification command on karon_open_pr preview mode: %s", openPreviewCall.Body)
+	}
+
+	// 5. Valid response_url on guardrailed refusals (409 CONFIRMED LOADED VEX & 403 read-only RBAC) -> HTTP 200 to Slack + clear ephemeral guardrail explanation.
+	vexBlockedRec := sendInteraction("C_ADMIN", "karon_draft_vex", validRespURL, socButtonPayload{
+		AppID: "checkout-api::prod", CVEID: "CVE-2026-9001",
+	})
+	if vexBlockedRec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 to Slack on response_url VEX guardrail block, got %d: %s", vexBlockedRec.Code, vexBlockedRec.Body.String())
+	}
+	vexBlockedCall := waitCall("karon_draft_vex:blocked")
+	if !strings.Contains(vexBlockedCall.Body, "Blocked by Karon Guardrail") || !strings.Contains(vexBlockedCall.Body, `"response_type":"ephemeral"`) {
+		t.Fatalf("expected ephemeral guardrail message for loaded VEX block, got: %s", vexBlockedCall.Body)
+	}
+
+	rbacBlockedRec := sendInteraction("C_AUDIT", "karon_open_pr", validRespURL, socButtonPayload{
+		AppID: "checkout-api::prod", PackageName: "log4j-core", TargetVersion: "2.17.1", CVEID: "CVE-2026-9001",
+	})
+	if rbacBlockedRec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 to Slack on response_url RBAC block, got %d: %s", rbacBlockedRec.Code, rbacBlockedRec.Body.String())
+	}
+	rbacBlockedCall := waitCall("karon_open_pr:rbac_blocked")
+	if !strings.Contains(rbacBlockedCall.Body, "Blocked by Karon Guardrail") || !strings.Contains(rbacBlockedCall.Body, "read-only") {
+		t.Fatalf("expected ephemeral RBAC denial message, got: %s", rbacBlockedCall.Body)
+	}
+
+	// 6. handleSlackEvents app_mention -> posts async to mock SlackAPIBaseURL (/chat.postMessage) with Bearer token & thread_ts.
+	type postMsgCapture struct {
+		Path string
+		Auth string
+		Body string
+	}
+	postMsgCh := make(chan postMsgCapture, 2)
+	mockSlackAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		postMsgCh <- postMsgCapture{
+			Path: r.URL.Path,
+			Auth: r.Header.Get("Authorization"),
+			Body: string(raw),
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "ts": "1700000001.000200"})
+	}))
+	defer mockSlackAPI.Close()
+
+	srvMention := NewServerWithOptions(store, NewCVEEnricher(store), ServerOptions{
+		SOCBot: SOCBotConfig{
+			SlackSigningSecret: slackSecret,
+			SlackBotToken:      botToken,
+			SlackAPIBaseURL:    mockSlackAPI.URL,
+			ChannelScopes:      ParseSOCChannelScopes("C_ADMIN=admin:*"),
+			HTTPClient:         mockSlackAPI.Client(),
+		},
+	})
+	defer srvMention.Close()
+
+	mentionBody := []byte(`{"type":"event_callback","event":{"type":"app_mention","channel":"C_ADMIN","user":"U_ALICE","text":"<@U_KARON> cve CVE-2026-9001","ts":"1700000000.000100"}}`)
+	mentionReq := httptest.NewRequest(http.MethodPost, "/api/v1/bots/slack/events", bytes.NewReader(mentionBody))
+	mentionReq.Header.Set("Content-Type", "application/json")
+	mTS, mSig := signSlackTestRequest(slackSecret, time.Now().UTC().Unix(), mentionBody)
+	mentionReq.Header.Set("X-Slack-Request-Timestamp", mTS)
+	mentionReq.Header.Set("X-Slack-Signature", mSig)
+	mentionRec := httptest.NewRecorder()
+	srvMention.ServeHTTP(mentionRec, mentionReq)
+	if mentionRec.Code != http.StatusOK {
+		t.Fatalf("app_mention HTTP %d: %s", mentionRec.Code, mentionRec.Body.String())
+	}
+
+	select {
+	case got := <-postMsgCh:
+		if got.Path != "/chat.postMessage" {
+			t.Fatalf("expected /chat.postMessage path, got %q", got.Path)
+		}
+		if got.Auth != "Bearer "+botToken {
+			t.Fatalf("expected Authorization Bearer token, got %q", got.Auth)
+		}
+		assertNoCanaryLeaks(t, "SlackAppMentionPostMessage", got.Body)
+		var posted struct {
+			Channel  string           `json:"channel"`
+			ThreadTS string           `json:"thread_ts"`
+			Text     string           `json:"text"`
+			Blocks   []map[string]any `json:"blocks"`
+		}
+		if err := json.Unmarshal([]byte(got.Body), &posted); err != nil {
+			t.Fatalf("decode chat.postMessage body: %v", err)
+		}
+		if posted.Channel != "C_ADMIN" || posted.ThreadTS != "1700000000.000100" || !strings.Contains(posted.Text, "CVE-2026-9001") || len(posted.Blocks) < 3 {
+			t.Fatalf("unexpected chat.postMessage payload: %+v", posted)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async chat.postMessage from app_mention")
+	}
+}

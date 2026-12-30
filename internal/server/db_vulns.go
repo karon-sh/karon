@@ -331,6 +331,9 @@ func (s *Store) LinkComponentVulnerability(ctx context.Context, comp DistinctQue
 		VALUES (?, ?, ?, ?, ?, '')
 		ON CONFLICT(purl, vuln_id) DO NOTHING
 	`, comp.PURL, comp.Ecosystem, comp.Name, comp.Version, vulnID)
+	if err == nil {
+		s.MarkAllRollupsDirty(ctx)
+	}
 	return err
 }
 
@@ -381,7 +384,11 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRe
 		return err
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.MarkAllRollupsDirty(ctx)
+	return nil
 }
 
 // RefreshKEVFlags updates stored is_kev flags in SQLite after a CISA KEV catalog refresh.
@@ -404,6 +411,9 @@ func (s *Store) RefreshKEVFlags(ctx context.Context) error {
 	rows.Close()
 	for _, id := range toMark {
 		_, _ = s.exec(ctx, `UPDATE vulnerabilities SET is_kev = 1 WHERE id = ?`, id)
+	}
+	if len(toMark) > 0 {
+		s.MarkAllRollupsDirty(ctx)
 	}
 	return nil
 }

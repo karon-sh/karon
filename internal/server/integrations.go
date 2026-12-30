@@ -515,7 +515,11 @@ func (s *Store) applyServiceNowCMDBRecord(ctx context.Context, rec map[string]an
 		UPDATE apps SET team = ?, owner = ?, business_unit = ?, criticality = ?
 		WHERE tenant_id = ? AND id = ?
 	`, nextTeam, nextOwner, nextBU, nextCrit, tenantID, appID)
-	return err == nil
+	if err == nil {
+		s.MarkRollupsDirty(ctx)
+		return true
+	}
+	return false
 }
 
 func (sn *serviceNowClient) lookupSysID(ctx context.Context, table, correlationID string) string {

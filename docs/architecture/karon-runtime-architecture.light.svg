@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1436 1659" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-grid-craft="" data-reader-fit="intrinsic-height" data-reader-min-text="10" data-reader-primary-text="14" style="--flow-cycle: 10.435s; width: 1436px; height: 1659px; min-width: 0px;" width="1436" height="1659" xmlns="http://www.w3.org/2000/svg" data-theme="light"><style>
+<svg viewBox="0 0 1436 2118" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-grid-craft="" data-reader-fit="intrinsic-height" data-reader-min-text="10" data-reader-primary-text="14" style="--flow-cycle: 13.030s; width: 1436px; height: 2118px; min-width: 0px;" width="1436" height="2118" xmlns="http://www.w3.org/2000/svg" data-theme="light"><style>
 /*
 JetBrains Mono variable WOFF2 subsets from Google Fonts service revision v24.
 These fixed bytes are shared by the viewer and its SVG/raster exports.
@@ -506,205 +506,266 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-ripple { 
   0% { r: 2px; opacity: var(--flow-peak, 0.6); }
-  13.068%, 100% { r: 20px; opacity: 0; }
+  10.466%, 100% { r: 20px; opacity: 0; }
 }
 @keyframes archify-relay-comet-0 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.643% { opacity: var(--flow-peak, 0.9); }
-  8.214% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  11.002%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.172% { opacity: var(--flow-peak, 0.9); }
+  5.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.093%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-0 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  8.214% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.896%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.861% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  18.42%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-1 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.091% { opacity: var(--flow-peak, 0.9); }
-  19.226% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  22.014%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  17.315% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  19.548%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-1 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  19.226% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  34.908%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  17.315% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  29.874%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-2 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.643% { opacity: var(--flow-peak, 0.9); }
-  8.214% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  11.002%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  15.995% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  18.228%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-2 { 
-  0%, 2.464% { opacity: 0; }
-  8.214% { opacity: var(--flow-peak, 0.3); }
-  23.896%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  15.995% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  28.554%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-3 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.078% { opacity: var(--flow-peak, 0.9); }
-  10.39% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  13.178%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.172% { opacity: var(--flow-peak, 0.9); }
+  5.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.093%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-3 { 
-  0%, 3.117% { opacity: 0; }
-  10.39% { opacity: var(--flow-peak, 0.3); }
-  26.071%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.758% { opacity: 0; }
+  5.861% { opacity: var(--flow-peak, 0.3); }
+  18.42%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-4 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.091% { opacity: var(--flow-peak, 0.9); }
-  13.563% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  16.351%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.172% { opacity: var(--flow-peak, 0.9); }
+  5.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.093%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-4 { 
-  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  13.563% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  29.245%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.758% { opacity: 0; }
+  5.861% { opacity: var(--flow-peak, 0.3); }
+  18.42%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-5 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.643% { opacity: var(--flow-peak, 0.9); }
-  8.214% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  11.002%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  20.931% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  23.164%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-5 { 
-  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  8.214% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.896%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 6.279% { opacity: 0; }
+  20.931% { opacity: var(--flow-peak, 0.3); }
+  33.49%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-6 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.966% { opacity: var(--flow-peak, 0.9); }
-  9.832% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  12.62%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  20.931% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  23.164%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-6 { 
-  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  9.832% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  25.514%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 6.279% { opacity: 0; }
+  20.931% { opacity: var(--flow-peak, 0.3); }
+  33.49%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-7 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.643% { opacity: var(--flow-peak, 0.9); }
-  8.214% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  11.002%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.172% { opacity: var(--flow-peak, 0.9); }
+  5.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.093%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-7 { 
-  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  8.214% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.896%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.758% { opacity: 0; }
+  5.861% { opacity: var(--flow-peak, 0.3); }
+  18.42%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-8 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.091% { opacity: var(--flow-peak, 0.9); }
-  22.089% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  24.877%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  11.759% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  13.992%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-8 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  22.089% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  37.771%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  11.759% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  24.318%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-9 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.643% { opacity: var(--flow-peak, 0.9); }
-  8.214% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  11.002%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.216% { opacity: var(--flow-peak, 0.9); }
+  6.08% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.313%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-9 { 
-  0%, 2.464% { opacity: 0; }
-  8.214% { opacity: var(--flow-peak, 0.3); }
-  23.896%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  6.08% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  18.639%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-10 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.091% { opacity: var(--flow-peak, 0.9); }
-  26.136% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  28.924%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.172% { opacity: var(--flow-peak, 0.9); }
+  5.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.093%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-10 { 
-  0%, 7.841% { opacity: 0; }
-  26.136% { opacity: var(--flow-peak, 0.3); }
-  41.818%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.758% { opacity: 0; }
+  5.861% { opacity: var(--flow-peak, 0.3); }
+  18.42%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-11 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.091% { opacity: var(--flow-peak, 0.9); }
-  26.136% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  28.924%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  17.64% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  19.873%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-11 { 
-  0%, 7.841% { opacity: 0; }
-  26.136% { opacity: var(--flow-peak, 0.3); }
-  41.818%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 5.292% { opacity: 0; }
+  17.64% { opacity: var(--flow-peak, 0.3); }
+  30.199%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-12 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  17.74% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  19.972%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-12 { 
+  0%, 5.322% { opacity: 0; }
+  17.74% { opacity: var(--flow-peak, 0.3); }
+  30.299%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-13 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  20.931% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  23.164%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-13 { 
+  0%, 6.279% { opacity: 0; }
+  20.931% { opacity: var(--flow-peak, 0.3); }
+  33.49%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-14 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.172% { opacity: var(--flow-peak, 0.9); }
+  5.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.093%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-14 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  5.861% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  18.42%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-15 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.172% { opacity: var(--flow-peak, 0.9); }
+  5.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  8.093%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-15 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  5.861% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  18.42%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-16 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.675% { opacity: var(--flow-peak, 0.9); }
+  13.105% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  15.338%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-16 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  13.105% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  25.664%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-node-0 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
-  2.091%, 7.318% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  20.909% { filter: var(--ambient-node-base-filter, none); }
+  1.675%, 5.861% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  16.745% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-1 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
-  2.091%, 7.318% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  20.909% { filter: var(--ambient-node-base-filter, none); }
+  1.675%, 5.861% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  16.745% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-2 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  8.214% { filter: var(--ambient-node-base-filter, none); }
-  10.305%, 15.532% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  29.123% { filter: var(--ambient-node-base-filter, none); }
+  5.861% { filter: var(--ambient-node-base-filter, none); }
+  7.535%, 11.722% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  22.606% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-3 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  22.089% { filter: var(--ambient-node-base-filter, none); }
-  24.18%, 29.407% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  42.998% { filter: var(--ambient-node-base-filter, none); }
+  15.995% { filter: var(--ambient-node-base-filter, none); }
+  17.67%, 21.856% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  32.741% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-4 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  32.046% { filter: var(--ambient-node-base-filter, none); }
-  34.136%, 39.364% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  52.955% { filter: var(--ambient-node-base-filter, none); }
+  23.252% { filter: var(--ambient-node-base-filter, none); }
+  24.926%, 29.112% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  39.997% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-5 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  37.395% { filter: var(--ambient-node-base-filter, none); }
-  39.486%, 44.713% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  58.304% { filter: var(--ambient-node-base-filter, none); }
+  23.252% { filter: var(--ambient-node-base-filter, none); }
+  24.926%, 29.112% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  39.997% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-6 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  32.046% { filter: var(--ambient-node-base-filter, none); }
-  34.136%, 39.364% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  52.955% { filter: var(--ambient-node-base-filter, none); }
+  29.15% { filter: var(--ambient-node-base-filter, none); }
+  30.825%, 35.011% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  45.895% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-7 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  49.968% { filter: var(--ambient-node-base-filter, none); }
-  52.058%, 57.286% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  70.877% { filter: var(--ambient-node-base-filter, none); }
+  23.471% { filter: var(--ambient-node-base-filter, none); }
+  25.145%, 29.332% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  40.216% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-8 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  59.924% { filter: var(--ambient-node-base-filter, none); }
-  62.015%, 67.242% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  80.833% { filter: var(--ambient-node-base-filter, none); }
+  45.578% { filter: var(--ambient-node-base-filter, none); }
+  47.253%, 51.439% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  62.324% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-9 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  47.351% { filter: var(--ambient-node-base-filter, none); }
-  49.442%, 54.669% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  68.26% { filter: var(--ambient-node-base-filter, none); }
+  42.506% { filter: var(--ambient-node-base-filter, none); }
+  44.181%, 48.367% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  59.251% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-10 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  58.926% { filter: var(--ambient-node-base-filter, none); }
-  61.017%, 66.244% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  79.835% { filter: var(--ambient-node-base-filter, none); }
+  36.406% { filter: var(--ambient-node-base-filter, none); }
+  38.081%, 42.267% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  53.151% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-11 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  50.907% { filter: var(--ambient-node-base-filter, none); }
+  52.581%, 56.768% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  67.652% { filter: var(--ambient-node-base-filter, none); }
 }
 svg[data-node-ui] [data-node-id] &gt; rect:not(.c-mask) { stroke-width: 1.25px; }
 :is([data-theme="dark"] svg[data-node-ui], svg[data-node-ui][data-theme="dark"]) [data-node-id] &gt; rect:not(.c-mask).c-frontend { fill: color-mix(in srgb, var(--frontend-stroke) 13%, var(--mask)); stroke: color-mix(in srgb, var(--frontend-stroke) 72%, var(--mask)); }
@@ -774,7 +835,7 @@ svg[data-node-ui][data-grid-craft] .grid-footer-rule { stroke: var(--panel-borde
 svg[data-node-ui] [data-legend] text { font-size: 10.7px; }
 svg[data-node-ui] [data-legend] &gt; text { font-size: 12px; }
 :root, svg { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --text-heading: color-mix(in srgb,#5b6474 70%,#111827); --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248,250,252,0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --arrow-security: #b43b57; --arrow-dashed: #6d4fc2; --edge-label: #5b6474; --mask: #ffffff; --sigil-fill-mix: 11%; --sigil-stroke-mix: 88%; --frontend-fill: rgba(34,211,238,0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52,211,153,0.18); --backend-stroke: #059669; --database-fill: rgba(167,139,250,0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251,191,36,0.18); --cloud-stroke: #d97706; --security-fill: rgba(251,113,133,0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251,146,60,0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148,163,184,0.18); --external-stroke: #64748b; --frontend-card-fill: color-mix(in srgb,#0891b2 6%,#ffffff); --backend-card-fill: color-mix(in srgb,#059669 6%,#ffffff); --database-card-fill: color-mix(in srgb,#7c3aed 5%,#ffffff); --cloud-card-fill: color-mix(in srgb,#d97706 5%,#ffffff); --security-card-fill: color-mix(in srgb,#e11d48 5%,#ffffff); --messagebus-card-fill: color-mix(in srgb,#ea580c 6%,#ffffff); --external-card-fill: color-mix(in srgb,#64748b 6%,#ffffff); --toolbar-bg: rgba(255,255,255,0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #077f9c; --sketch-region-fill: ; --sketch-region-stroke: ; --sketch-sg-fill: ; --sketch-sg-stroke: ; --sketch-hachure-opacity: ; --sketch-hachure-fill-opacity: ; --sketch-hachure-extra-display: ; --sketch-hachure-extra-fill-opacity: ; --sketch-edge-width: ; --sketch-soft-shadow-color: ; --sketch-soft-shadow-opacity: ; --sketch-shadow: ; --sketch-ink: ; --archify-active-label-clip: ; --archify-read-pill: ; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
-</style><rect x="0" y="0" width="1436" height="1659" fill="#f4f5f7"/><metadata id="archify-software-notices">NOTICE
+</style><rect x="0" y="0" width="1436" height="2118" fill="#f4f5f7"/><metadata id="archify-software-notices">NOTICE
 Archify
 Copyright (c) 2026 tt-a1i (Archify)
 Copyright (c) 2025 Cocoon AI
@@ -1152,31 +1213,37 @@ The Atlas 3D view includes the unmodified minified build of
 License. It is embedded in the analysis page and runs only when Atlas 3D is
 opened. The complete license is preserved in
 `modules/code-analysis/overlay/vendor/THREE-LICENSE.txt` in the packaged Skill.</metadata>
-        <title id="archify-diagram-title">Karon Runtime Architecture — Discovery, Ingestion, Enrichment &amp; Trust Boundaries</title>
+        <title id="archify-diagram-title">Karon v2.2.0 Runtime Architecture — Discovery, OTel, Remediation &amp; Trust Boundaries</title>
         <desc id="archify-diagram-description">An architecture diagram generated by Archify.
-targets · Target Workloads — Live processes, listening ports, K8s pod metadata, TLS certificates, and agentless z/OSMF, vCenter, and cloud PaaS targets observed without mutating workloads.
-agent · karon-agent — Single static zero-CGO daemon running ProcessCrawler.Crawl, SBOMCollector, RedactCmdline, TLS/posture audits, and gzipped Client.Submit with optional disk spool.
-console · Web Console — Browser SPA lazy-loading landscape overview, apps, SBOM diff, vulnerabilities, topology, compliance, policies, and posture views over same-origin /api/v1/* JSON.
-tls_auth · mTLS, OIDC &amp; RBAC — Enforces TLS 1.2+/1.3 and optional X.509 client certificates via BuildServerTLSConfig, OIDC/Google SSO sessions, instant SCIM revocation, CSRF checks, and RBAC AccessContext.
-api · karon-server API — Central HTTP server handling bounded snapshot ingestion, rate-limited query endpoints, Prometheus /metrics, read-only MCP JSON-RPC, webhook dispatch, and static SPA assets.
-audit · SIEM Audit Log — AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion.
-store · Inventory Store — Dual-dialect persistence via OpenStore (pure-Go SQLite WAL or PostgreSQL pgx with EnsurePostgresRLS and ApplyPostgresTenantSession) storing apps, hosts, SBOMs, edges, certs, VEX, and CVEs.
-enricher · CVE &amp; EOL Engine — CVEEnricher deduplicates distinct component PURLs across the store and runs debounced async OSV.dev batch queries, optional Anchore Grype scans, CISA KEV refresh, EPSS scoring, and EOL sync.
-idp · OIDC &amp; SCIM IdP — Provider-agnostic OIDC Discovery endpoints for operator SSO login and optional SCIM 2.0 user/group sync with instant access revocation.
-integrations · Ecosystem &amp; AI Tools — Outbound drift/KEV webhooks via AlertNotifier plus inbound/outbound connectors for Slack, Teams, ServiceNow, Jira, PagerDuty, DX, Mend Renovate, and MCP coding agents.
-feeds · Intel Feeds &amp; Grype — Open vulnerability and lifecycle sources queried on demand or on schedule with graceful offline fallback when air-gapped.
-inspect_targets · targets → agent · Read-only inspect — ProcessCrawler.Crawl and SBOMCollector observe running processes, ports, TLS certs, and served directories without mutating target workloads.
-submit_snapshot · agent → api · Gzipped snapshot (mTLS) — Client.Submit compresses the redacted CycloneDX 1.5 and runtime snapshot with gzip and POSTs to /api/v1/snapshots with Bearer auth and optional mTLS.
-verify_auth · api → tls_auth · Verify mTLS / OIDC / RBAC — Every ingest and read route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF checks, and RBAC AccessContext scoping.
-reject_unauth · tls_auth → api · 401 / 403 deny — Missing mTLS certificates, invalid Bearer tokens, CSRF failures, or SCIM-revoked accounts are rejected before handlers touch storage.
-persist_snapshot · api → store · IngestSnapshot tx — handleIngestSnapshot validates payload bounds and commits apps, hosts, processes, SBOM components, TLS certs, edges, and findings inside one transaction.
-read_purls · store → enricher · Distinct PURLs — After commit, TriggerAsyncSync runs syncAllWithComponents and reads ListUniqueQueryableComponents so enrichment is deduplicated across the fleet.
-query_feeds · enricher → feeds · Batch OSV / KEV / EOL — Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV catalog, EPSS scores, and optional endoflife.date refresh with offline fallback.
-write_cves · enricher → store · Save CVE &amp; KEV links — Stores matched vulnerability records and KEV flags back into the inventory database for overview, attack-path, and compliance queries.
-query_console · console → api · Fetch landscape JSON — Web Console fetches RBAC-scoped overview, apps, SBOM diffs, attack paths, and vulnerabilities via getJSON against same-origin /api/v1/* endpoints.
-write_audit · api → audit · Append audit event — Records auth denials, snapshot ingestions, VEX changes, and MCP calls into the SHA-256 hash-chained AuditLogger.
-oidc_exchange · tls_auth → idp · OIDC discovery &amp; login — AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration with URL validation.
-dispatch_integrations · api → integrations · Alerts, MCP &amp; syncs — Dispatches async drift/TLS/KEV alerts via AlertNotifier.NotifyOperationalAlerts and serves read-only MCP tools and Renovate presets.</desc>
+targets · Target Workloads — Live processes, listening ports, K8s pods, TLS certs, AI/MCP servers, Windows IIS &amp; Linux sshd/systemd configs, and agentless z/OSMF, vCenter, and cloud PaaS targets observed read-only.
+agent · karon-agent — Single static zero-CGO Go daemon (&lt;10 MiB RAM) running ProcessCrawler, SBOMCollector, CBOM/TLS PQC scanner, AI ML-BOM extractor, IIS/sshd/systemd deep hardening, RedactCmdline, and mTLS gzipped Submit with disk spool.
+console · Web Console — React 19 SPA lazy-loading landscape overview, OTel live-RPS attack paths, CBOM post-quantum readiness, AI Radar, VEX Draft Queue, and Time-Travel Diff over same-origin /api/v1/* JSON.
+tls_auth · mTLS, OIDC &amp; RBAC — Enforces TLS 1.2+/1.3 and optional X.509 mTLS via BuildServerTLSConfig, OIDC Discovery SSO, instant SCIM revocation, RBAC scope filtering, and PostgreSQL 16 Row-Level Security tenant isolation.
+api · karon-server API &amp; 14 MCP Tools — Central Go HTTP server handling bounded gzipped snapshot ingestion, OTLP/HTTP RPS metrics ingestion, rate-limited RBAC REST queries, 14 read-only MCP JSON-RPC tools, and SPA asset hosting.
+audit · SIEM Audit Log — AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records with chain verification to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion.
+bots · Remediation &amp; SOC Bots — Guardrailed automation engines: human-merge-only GitHub/GitLab PR Bot, Slack/Teams HMAC + response_url SOC Bot, fail-closed 409 VEX Assistant, and opt-in SSRF-hardened BYO-LLM / local Ollama client.
+store · Inventory Store &amp; Rollups — Dual-dialect store (PostgreSQL 16 HA with PgBouncer &amp; RLS or zero-CGO SQLite WAL) persisting snapshots, vex_drafts, otel_service_metrics, and &lt;1ms p99 materialized rollups for 10k-host fleets.
+enricher · CVE, KEV, EOL &amp; Offline Intel — CVEEnricher deduplicates distinct PURLs for debounced OSV.dev, optional Grype, CISA KEV, EPSS, and EOL syncs, plus Ed25519-signed air-gapped intelligence bundle import and export.
+idp_otel · OIDC/SCIM IdP &amp; OTel — Provider-agnostic OIDC Discovery &amp; SCIM 2.0 identity providers (Google, Entra, Okta, Keycloak) alongside OpenTelemetry Collectors pushing OTLP/HTTP live-RPS service metrics.
+hitl · Slack, Teams, Git &amp; MCP — Human-in-the-loop operational surfaces: two-way signed Slack/Teams alerts and interactive fixes, human-merge-only GitHub/GitLab remediation PRs, and Claude Code / Copilot MCP clients.
+feeds · Intel Feeds &amp; Grype — Open vulnerability and lifecycle feeds (OSV.dev, CISA KEV, EPSS, endoflife.date, optional local Grype) with graceful air-gap fallback via signed Ed25519 offline intel bundles.
+inspect_targets · targets → agent · Read-only inspect — ProcessCrawler.Crawl, SBOMCollector, CollectTLSCerts, classifyAIRuntime, and AuditDeepHardening observe hosts and workloads without ever mutating target state.
+submit_snapshot · agent → api · Gzipped snapshot (mTLS) — Client.Submit compresses the on-host redacted CycloneDX 1.5/1.6 SBOM, CBOM, ML-BOM, and posture snapshot with gzip and POSTs to /api/v1/snapshots with mTLS and bounded disk spool.
+query_console · console → api · Fetch landscape &amp; VEX — Web Console queries RBAC-scoped overview rollups, OTel attack paths, CBOM, AI Radar, VEX Draft Queue, and Time-Travel Diff via same-origin /api/v1/* endpoints.
+verify_auth · api → tls_auth · Verify mTLS / OIDC / RBAC — Every ingest, OTLP, MCP, and console route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF Origin checks, RBAC scoping, and Postgres RLS tenant context.
+reject_unauth · tls_auth → api · 401 / 403 deny — Missing mTLS client certificates, invalid Bearer keys, CSRF failures, or SCIM-revoked accounts are rejected fail-closed before touching storage.
+oidc_exchange · tls_auth → idp_otel · OIDC discovery &amp; SCIM — AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration and syncs SCIM 2.0 revocations.
+ingest_otel · idp_otel → api · OTLP/HTTP RPS metrics — OpenTelemetry Collectors stream live HTTP/gRPC service request rates to POST /api/v1/otel/metrics after bearer/mTLS authentication for attack-path traffic correlation.
+write_audit · api → audit · Append audit event — Records auth denials, snapshot ingestions, VEX approvals, PR bot runs, intel bundle imports, and MCP calls into the SHA-256 hash-chained AuditLogger.
+persist_snapshot · api → store · Ingest tx &amp; &lt;1ms rollups — handleIngestSnapshot and handleIngestOTelMetrics commit snapshots and OTel RPS metrics atomically, invalidating O(1) dirty flags for &lt;1ms p99 materialized fleet rollups.
+dispatch_bots · api → bots · PR, SOC &amp; VEX routes — Routes remediation PR generation, Slack/Teams webhook events and slash commands, and VEX draft workflows through RBAC-scoped guardrailed handlers.
+vex_guard · bots → store · VEX drafts &amp; 409 guard — VEX Assistant isolates proposals in vex_drafts and enforces a fail-closed HTTP 409 Conflict guard blocking approval whenever a CVE is confirmed loaded in live process memory.
+hitl_actions · bots → hitl · Signed replies &amp; draft PR — Dispatches validated Slack hooks.slack.com response_url replies, Teams adaptive cards, human-merge-only GitHub/GitLab PRs, and opt-in SSRF-guarded BYO-LLM summaries.
+hitl_inbound · hitl → bots · HMAC callbacks &amp; slash — Verifies Slack X-Slack-Signature timestamps and Teams HMAC Authorization headers on every inbound command or interactive fix callback before executing actions.
+mcp_tools · hitl → api · 14 read-only MCP tools — Claude Code, Copilot, and enterprise IDEs invoke 14 read-only RBAC-scoped MCP JSON-RPC tools (overview, loaded CVEs, attack paths, CBOM, AI Radar, top fixes) over POST /api/v1/mcp.
+read_purls · store → enricher · Distinct PURLs — After snapshot commit, TriggerAsyncSync runs syncAllWithComponents over deduplicated fleet PURLs via ListUniqueQueryableComponents.
+write_cves · enricher → store · Save CVE, KEV &amp; EOL — Writes matched CVEs, CISA KEV flags, EPSS scores, EOL evaluations, and imported Ed25519 offline intel bundles back to the store and invalidates rollups.
+query_feeds · enricher → feeds · OSV / KEV / EOL / Ed25519 — Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV, EPSS, and endoflife.date, or imports Ed25519-signed bundles in air-gapped networks.</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -1282,245 +1349,297 @@ dispatch_integrations · api → integrations · Alerts, MCP &amp; syncs — Dis
         <rect width="100%" height="100%" fill="url(#grid)"/>
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="0" data-composition-frame-label="Read-Only Agent Isolation" data-boundary-id="agent_sandbox" x="22" y="246" width="264" height="130" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="0" data-composition-frame-label="Read-Only Agent Isolation (&lt;10 MiB)" data-boundary-id="agent_sandbox" x="22" y="215" width="264" height="124" rx="8" class="c-security-group" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="karon-server Trust Boundary" data-boundary-id="server_trust" x="408" y="38" width="620" height="546" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="karon-server Trust Boundary" data-boundary-id="server_trust" x="408" y="38" width="620" height="628" rx="8" class="c-security-group" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="External Dependencies" data-boundary-id="external_deps" data-frame-tone="external" x="1150" y="38" width="264" height="546" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="External &amp; Human-in-the-Loop Surfaces" data-boundary-id="external_deps" data-frame-tone="external" x="1150" y="38" width="264" height="628" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
-          <path data-graph-role="automatic-crossover-underlay" d="M 211 140 L 211 272" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="targets" data-edge-to="agent" data-edge-label="Read-only inspect" data-edge-key="0" data-edge-detail="ProcessCrawler.Crawl and SBOMCollector observe running processes, ports, TLS certs, and served directories without mutating target workloads." data-edge-id="inspect_targets" data-composition-points="211,140;211,272" data-composition-crossover="halo" data-composition-independent="true" d="M 211 140 L 211 272" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 154 134 L 154 241" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="targets" data-edge-to="agent" data-edge-label="Read-only inspect" data-edge-key="0" data-edge-detail="ProcessCrawler.Crawl, SBOMCollector, CollectTLSCerts, classifyAIRuntime, and AuditDeepHardening observe hosts and workloads without ever mutating target state." data-edge-id="inspect_targets" data-composition-points="154,134;154,241" data-composition-crossover="halo" data-composition-independent="true" d="M 154 134 L 154 241" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
-          <path data-graph-role="automatic-crossover-underlay" d="M 211 358 L 211 389 Q 211 401 223 401 L 431 401 Q 443 401 443 389 L 443 358" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="agent" data-edge-to="api" data-edge-label="Gzipped snapshot (mTLS)" data-edge-key="1" data-edge-detail="Client.Submit compresses the redacted CycloneDX 1.5 and runtime snapshot with gzip and POSTs to /api/v1/snapshots with Bearer auth and optional mTLS." data-edge-id="submit_snapshot" data-composition-points="211,358;211,401;443,401;443,358" data-composition-crossover="halo" data-composition-independent="true" d="M 211 358 L 211 389 Q 211 401 223 401 L 431 401 Q 443 401 443 389 L 443 358" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 211 241 L 211 200 Q 211 188 223 188 L 360 188 Q 372 188 372 200 L 372 269 Q 372 281 384 281 L 426 281" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="agent" data-edge-to="api" data-edge-label="Gzipped snapshot (mTLS)" data-edge-key="1" data-edge-detail="Client.Submit compresses the on-host redacted CycloneDX 1.5/1.6 SBOM, CBOM, ML-BOM, and posture snapshot with gzip and POSTs to /api/v1/snapshots with mTLS and bounded disk spool." data-edge-id="submit_snapshot" data-composition-points="211,241;211,188;372,188;372,281;426,281" data-composition-crossover="halo" data-composition-independent="true" d="M 211 241 L 211 200 Q 211 188 223 188 L 360 188 Q 372 188 372 200 L 372 269 Q 372 281 384 281 L 426 281" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:2">
-          <path data-graph-role="automatic-crossover-underlay" d="M 543 272 L 543 140" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="tls_auth" data-edge-label="Verify mTLS / OIDC / RBAC" data-edge-key="2" data-edge-detail="Every ingest and read route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF checks, and RBAC AccessContext scoping." data-edge-id="verify_auth" data-composition-points="543,272;543,140" data-composition-crossover="halo" data-composition-independent="true" d="M 543 272 L 543 140" class="a-security" data-animate="edge" style="--step: 2;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 211 419 L 211 377 Q 211 365 223 365 L 431 365 Q 443 365 443 353 L 443 321" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="console" data-edge-to="api" data-edge-label="Fetch landscape &amp; VEX" data-edge-key="2" data-edge-detail="Web Console queries RBAC-scoped overview rollups, OTel attack paths, CBOM, AI Radar, VEX Draft Queue, and Time-Travel Diff via same-origin /api/v1/* endpoints." data-edge-id="query_console" data-composition-points="211,419;211,365;443,365;443,321" data-composition-crossover="halo" data-composition-independent="true" d="M 211 419 L 211 377 Q 211 365 223 365 L 431 365 Q 443 365 443 353 L 443 321" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
-          <path data-graph-role="automatic-crossover-underlay" d="M 440 140 L 440 192 Q 440 204 452 204 L 472 204 Q 484 204 484 216 L 484 272" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="tls_auth" data-edge-to="api" data-edge-label="401 / 403 deny" data-edge-key="3" data-edge-detail="Missing mTLS certificates, invalid Bearer tokens, CSRF failures, or SCIM-revoked accounts are rejected before handlers touch storage." data-edge-id="reject_unauth" data-composition-points="440,140;440,204;484,204;484,272" data-composition-crossover="halo" data-composition-independent="true" d="M 440 140 L 440 192 Q 440 204 452 204 L 472 204 Q 484 204 484 216 L 484 272" class="a-security" data-animate="edge" style="--step: 3;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 601.5 241 L 601.5 134" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="tls_auth" data-edge-label="Verify mTLS / OIDC / RBAC" data-edge-key="3" data-edge-detail="Every ingest, OTLP, MCP, and console route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF Origin checks, RBAC scoping, and Postgres RLS tenant context." data-edge-id="verify_auth" data-composition-points="601.5,241;601.5,134" data-composition-crossover="halo" data-composition-independent="true" d="M 601.5 241 L 601.5 134" class="a-security" data-animate="edge" style="--step: 3;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 646 272 L 646 244 Q 646 232 658 232 L 781 232 Q 793 232 793 244 L 793 272" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="store" data-edge-label="IngestSnapshot tx" data-edge-key="4" data-edge-detail="handleIngestSnapshot validates payload bounds and commits apps, hosts, processes, SBOM components, TLS certs, edges, and findings inside one transaction." data-edge-id="persist_snapshot" data-composition-points="646,272;646,232;793,232;793,272" data-composition-crossover="halo" data-composition-independent="true" d="M 646 272 L 646 244 Q 646 232 658 232 L 781 232 Q 793 232 793 244 L 793 272" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 484.5 134 L 484.5 241" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="tls_auth" data-edge-to="api" data-edge-label="401 / 403 deny" data-edge-key="4" data-edge-detail="Missing mTLS client certificates, invalid Bearer keys, CSRF failures, or SCIM-revoked accounts are rejected fail-closed before touching storage." data-edge-id="reject_unauth" data-composition-points="484.5,134;484.5,241" data-composition-crossover="halo" data-composition-independent="true" d="M 484.5 134 L 484.5 241" class="a-security" data-animate="edge" style="--step: 4;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
-          <path data-graph-role="automatic-crossover-underlay" d="M 839 358 L 839 490" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="store" data-edge-to="enricher" data-edge-label="Distinct PURLs" data-edge-key="5" data-edge-detail="After commit, TriggerAsyncSync runs syncAllWithComponents and reads ListUniqueQueryableComponents so enrichment is deduplicated across the fleet." data-edge-id="read_purls" data-composition-points="839,358;839,490" data-composition-crossover="halo" data-composition-independent="true" d="M 839 358 L 839 490" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 660 99 L 1168 99" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="tls_auth" data-edge-to="idp_otel" data-edge-label="OIDC discovery &amp; SCIM" data-edge-key="5" data-edge-detail="AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration and syncs SCIM 2.0 revocations." data-edge-id="oidc_exchange" data-composition-points="660,99;1168,99" data-composition-crossover="halo" data-composition-independent="true" d="M 660 99 L 1168 99" class="a-security" data-animate="edge" style="--step: 5;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1010 528 L 1168 528" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="enricher" data-edge-to="feeds" data-edge-label="Batch OSV / KEV / EOL" data-edge-key="6" data-edge-detail="Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV catalog, EPSS scores, and optional endoflife.date refresh with offline fallback." data-edge-id="query_feeds" data-composition-points="1010,528;1168,528" data-composition-crossover="halo" data-composition-independent="true" d="M 1010 528 L 1168 528" class="a-default" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1168 126 L 698 126 Q 686 126 686 138 L 686 247.5 Q 686 254 679.5 254 L 660 254" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="idp_otel" data-edge-to="api" data-edge-label="OTLP/HTTP RPS metrics" data-edge-key="6" data-edge-detail="OpenTelemetry Collectors stream live HTTP/gRPC service request rates to POST /api/v1/otel/metrics after bearer/mTLS authentication for attack-path traffic correlation." data-edge-id="ingest_otel" data-composition-points="1168,126;686,126;686,254;660,254" data-composition-crossover="halo" data-composition-independent="true" d="M 1168 126 L 698 126 Q 686 126 686 138 L 686 247.5 Q 686 254 679.5 254 L 660 254" class="a-dashed" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 953 490 L 953 358" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="enricher" data-edge-to="store" data-edge-label="Save CVE &amp; KEV links" data-edge-key="7" data-edge-detail="Stores matched vulnerability records and KEV flags back into the inventory database for overview, attack-path, and compliance queries." data-edge-id="write_cves" data-composition-points="953,490;953,358" data-composition-crossover="halo" data-composition-independent="true" d="M 953 490 L 953 358" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 543 321 L 543 419" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="audit" data-edge-label="Append audit event" data-edge-key="7" data-edge-detail="Records auth denials, snapshot ingestions, VEX approvals, PR bot runs, intel bundle imports, and MCP calls into the SHA-256 hash-chained AuditLogger." data-edge-id="write_audit" data-composition-points="543,321;543,419" data-composition-crossover="halo" data-composition-independent="true" d="M 543 321 L 543 419" class="a-security" data-animate="edge" style="--step: 7;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:8">
-          <path data-graph-role="automatic-crossover-underlay" d="M 254 490 L 254 438 Q 254 426 266 426 L 474 426 Q 486 426 486 414 L 486 358" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="console" data-edge-to="api" data-edge-label="Fetch landscape JSON" data-edge-key="8" data-edge-detail="Web Console fetches RBAC-scoped overview, apps, SBOM diffs, attack paths, and vulnerabilities via getJSON against same-origin /api/v1/* endpoints." data-edge-id="query_console" data-composition-points="254,490;254,426;486,426;486,358" data-composition-crossover="halo" data-composition-independent="true" d="M 254 490 L 254 438 Q 254 426 266 426 L 474 426 Q 486 426 486 414 L 486 358" class="a-emphasis" data-animate="edge" style="--step: 8;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 646 321 L 646 349 Q 646 361 658 361 L 781 361 Q 793 361 793 373 L 793 419" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="store" data-edge-label="Ingest tx &amp; &lt;1ms rollups" data-edge-key="8" data-edge-detail="handleIngestSnapshot and handleIngestOTelMetrics commit snapshots and OTel RPS metrics atomically, invalidating O(1) dirty flags for &lt;1ms p99 materialized fleet rollups." data-edge-id="persist_snapshot" data-composition-points="646,321;646,361;793,361;793,419" data-composition-crossover="halo" data-composition-independent="true" d="M 646 321 L 646 349 Q 646 361 658 361 L 781 361 Q 793 361 793 373 L 793 419" class="a-emphasis" data-animate="edge" style="--step: 8;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:9">
-          <path data-graph-role="automatic-crossover-underlay" d="M 543 358 L 543 490" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="audit" data-edge-label="Append audit event" data-edge-key="9" data-edge-detail="Records auth denials, snapshot ingestions, VEX changes, and MCP calls into the SHA-256 hash-chained AuditLogger." data-edge-id="write_audit" data-composition-points="543,358;543,490" data-composition-crossover="halo" data-composition-independent="true" d="M 543 358 L 543 490" class="a-security" data-animate="edge" style="--step: 9;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 660 313 L 782 313" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="bots" data-edge-label="PR, SOC &amp; VEX routes" data-edge-key="9" data-edge-detail="Routes remediation PR generation, Slack/Teams webhook events and slash commands, and VEX draft workflows through RBAC-scoped guardrailed handlers." data-edge-id="dispatch_bots" data-composition-points="660,313;782,313" data-composition-crossover="halo" data-composition-independent="true" d="M 660 313 L 782 313" class="a-emphasis" data-animate="edge" style="--step: 9;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
-          <path data-graph-role="automatic-crossover-underlay" d="M 660 102 L 1168 102" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="tls_auth" data-edge-to="idp" data-edge-label="OIDC discovery &amp; login" data-edge-key="10" data-edge-detail="AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration with URL validation." data-edge-id="oidc_exchange" data-composition-points="660,102;1168,102" data-composition-crossover="halo" data-composition-independent="true" d="M 660 102 L 1168 102" class="a-security" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 896 321 L 896 419" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="bots" data-edge-to="store" data-edge-label="VEX drafts &amp; 409 guard" data-edge-key="10" data-edge-detail="VEX Assistant isolates proposals in vex_drafts and enforces a fail-closed HTTP 409 Conflict guard blocking approval whenever a CVE is confirmed loaded in live process memory." data-edge-id="vex_guard" data-composition-points="896,321;896,419" data-composition-crossover="halo" data-composition-independent="true" d="M 896 321 L 896 419" class="a-security" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
-          <path data-graph-role="automatic-crossover-underlay" d="M 602 272 L 602 216 Q 602 204 614 204 L 1167 204 Q 1179 204 1179 216 L 1179 272" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="integrations" data-edge-label="Alerts, MCP &amp; syncs" data-edge-key="11" data-edge-detail="Dispatches async drift/TLS/KEV alerts via AlertNotifier.NotifyOperationalAlerts and serves read-only MCP tools and Renovate presets." data-edge-id="dispatch_integrations" data-composition-points="602,272;602,204;1179,204;1179,272" data-composition-crossover="halo" data-composition-independent="true" d="M 602 272 L 602 216 Q 602 204 614 204 L 1167 204 Q 1179 204 1179 216 L 1179 272" class="a-dashed" data-animate="edge" style="--step: 11;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 953 241 L 953 186 Q 953 174 965 174 L 1170 174 Q 1182 174 1182 186 L 1182 241" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="bots" data-edge-to="hitl" data-edge-label="Signed replies &amp; draft PR" data-edge-key="11" data-edge-detail="Dispatches validated Slack hooks.slack.com response_url replies, Teams adaptive cards, human-merge-only GitHub/GitLab PRs, and opt-in SSRF-guarded BYO-LLM summaries." data-edge-id="hitl_actions" data-composition-points="953,241;953,174;1182,174;1182,241" data-composition-crossover="halo" data-composition-independent="true" d="M 953 241 L 953 186 Q 953 174 965 174 L 1170 174 Q 1182 174 1182 186 L 1182 241" class="a-dashed" data-animate="edge" style="--step: 11;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:12">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1225 321 L 1225 377 Q 1225 389 1213 389 L 1008 389 Q 996 389 996 377 L 996 321" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="hitl" data-edge-to="bots" data-edge-label="HMAC callbacks &amp; slash" data-edge-key="12" data-edge-detail="Verifies Slack X-Slack-Signature timestamps and Teams HMAC Authorization headers on every inbound command or interactive fix callback before executing actions." data-edge-id="hitl_inbound" data-composition-points="1225,321;1225,389;996,389;996,321" data-composition-crossover="halo" data-composition-independent="true" d="M 1225 321 L 1225 377 Q 1225 389 1213 389 L 1008 389 Q 996 389 996 377 L 996 321" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:13">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1282 241 L 1282 172 Q 1282 160 1270 160 L 712 160 Q 700 160 700 172 L 700 269 Q 700 281 688 281 L 660 281" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="hitl" data-edge-to="api" data-edge-label="14 read-only MCP tools" data-edge-key="13" data-edge-detail="Claude Code, Copilot, and enterprise IDEs invoke 14 read-only RBAC-scoped MCP JSON-RPC tools (overview, loaded CVEs, attack paths, CBOM, AI Radar, top fixes) over POST /api/v1/mcp." data-edge-id="mcp_tools" data-composition-points="1282,241;1282,160;700,160;700,281;660,281" data-composition-crossover="halo" data-composition-independent="true" d="M 1282 241 L 1282 172 Q 1282 160 1270 160 L 712 160 Q 700 160 700 172 L 700 269 Q 700 281 688 281 L 660 281" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:14">
+          <path data-graph-role="automatic-crossover-underlay" d="M 839 499 L 839 578" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="store" data-edge-to="enricher" data-edge-label="Distinct PURLs" data-edge-key="14" data-edge-detail="After snapshot commit, TriggerAsyncSync runs syncAllWithComponents over deduplicated fleet PURLs via ListUniqueQueryableComponents." data-edge-id="read_purls" data-composition-points="839,499;839,578" data-composition-crossover="halo" data-composition-independent="true" d="M 839 499 L 839 578" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:15">
+          <path data-graph-role="automatic-crossover-underlay" d="M 953 578 L 953 499" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="enricher" data-edge-to="store" data-edge-label="Save CVE, KEV &amp; EOL" data-edge-key="15" data-edge-detail="Writes matched CVEs, CISA KEV flags, EPSS scores, EOL evaluations, and imported Ed25519 offline intel bundles back to the store and invalidates rollups." data-edge-id="write_cves" data-composition-points="953,578;953,499" data-composition-crossover="halo" data-composition-independent="true" d="M 953 578 L 953 499" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:16">
+          <path data-graph-role="automatic-crossover-underlay" d="M 996 648 L 996 679 Q 996 691 1008 691 L 1170 691 Q 1182 691 1182 679 L 1182 648" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="enricher" data-edge-to="feeds" data-edge-label="OSV / KEV / EOL / Ed25519" data-edge-key="16" data-edge-detail="Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV, EPSS, and endoflife.date, or imports Ed25519-signed bundles in air-gapped networks." data-edge-id="query_feeds" data-composition-points="996,648;996,691;1182,691;1182,648" data-composition-crossover="halo" data-composition-independent="true" d="M 996 648 L 996 679 Q 996 691 1008 691 L 1170 691 Q 1182 691 1182 679 L 1182 648" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
 
         <!-- Components -->
-        <g id="node-targets" data-node-id="targets" data-node-detail="Live processes, listening ports, K8s pod metadata, TLS certificates, and agentless z/OSMF, vCenter, and cloud PaaS targets observed without mutating workloads." data-node-label="Target Workloads" tabindex="0" role="button" aria-label="Focus Target Workloads, Host /proc, K8s pods, AI &amp; PaaS, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="Host /proc, K8s pods, AI &amp; PaaS" data-node-context="Architecture component" data-node-card="" aria-description="Live processes, listening ports, K8s pod metadata, TLS certificates, and agentless z/OSMF, vCenter, and cloud PaaS targets observed without mutating workloads."><title>Target Workloads · Host /proc, K8s pods, AI &amp; PaaS · Architecture component</title>
+        <g id="node-targets" data-node-id="targets" data-node-detail="Live processes, listening ports, K8s pods, TLS certs, AI/MCP servers, Windows IIS &amp; Linux sshd/systemd configs, and agentless z/OSMF, vCenter, and cloud PaaS targets observed read-only." data-node-label="Target Workloads" tabindex="0" role="button" aria-label="Focus Target Workloads, Host /proc, K8s, IIS/Linux, AI &amp; PaaS, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="Host /proc, K8s, IIS/Linux, AI &amp; PaaS" data-node-context="Architecture component" data-node-card="" aria-description="Live processes, listening ports, K8s pods, TLS certs, AI/MCP servers, Windows IIS &amp; Linux sshd/systemd configs, and agentless z/OSMF, vCenter, and cloud PaaS targets observed read-only."><title>Target Workloads · Host /proc, K8s, IIS/Linux, AI &amp; PaaS · Architecture component</title>
           
-          <rect x="40" y="64" width="228" height="76" rx="10" class="c-mask"/>
-          <rect x="40" y="64" width="228" height="76" rx="10" class="c-external" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="terminal" class="semantic-sigil s-external" transform="translate(58 90) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="40" y="64" width="228" height="70" rx="10" class="c-mask"/>
+          <rect x="40" y="64" width="228" height="70" rx="10" class="c-external" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="terminal" class="semantic-sigil s-external" transform="translate(58 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="m4.4 5.8 2.3 2.3-2.3 2.3m4.4 0h2.8"/>
           </g>
-          <text data-node-label="" x="100" y="90.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">Target Workloads</text>
-          <text x="100" y="114.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="100" dy="-7">Host /proc, K8s </tspan><tspan x="100" dy="14">pods, AI &amp; PaaS</tspan></text>
+          <text data-node-label="" x="100" y="94.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">Target Workloads</text>
+          <text x="100" y="111.5" class="t-muted" font-size="10.7" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">Host /proc, K8s, IIS/Linux, AI &amp; PaaS</text>
         </g>
 
-        <g id="node-agent" data-node-id="agent" data-node-detail="Single static zero-CGO daemon running ProcessCrawler.Crawl, SBOMCollector, RedactCmdline, TLS/posture audits, and gzipped Client.Submit with optional disk spool." data-node-label="karon-agent" tabindex="0" role="button" aria-label="Focus karon-agent, Read-only SBOM, redact &amp; spool, Read-Only Agent Isolation" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Read-only SBOM, redact &amp; spool" data-node-tag="read-only" data-node-context="Read-Only Agent Isolation" data-node-card="" aria-description="Single static zero-CGO daemon running ProcessCrawler.Crawl, SBOMCollector, RedactCmdline, TLS/posture audits, and gzipped Client.Submit with optional disk spool."><title>karon-agent · Read-only SBOM, redact &amp; spool · Read-Only Agent Isolation · read-only</title>
+        <g id="node-agent" data-node-id="agent" data-node-detail="Single static zero-CGO Go daemon (&lt;10 MiB RAM) running ProcessCrawler, SBOMCollector, CBOM/TLS PQC scanner, AI ML-BOM extractor, IIS/sshd/systemd deep hardening, RedactCmdline, and mTLS gzipped Submit with disk spool." data-node-label="karon-agent" tabindex="0" role="button" aria-label="Focus karon-agent, &lt;10 MiB Go: SBOM, CBOM, ML-BOM, redact, Read-Only Agent Isolation (&lt;10 MiB)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="&lt;10 MiB Go: SBOM, CBOM, ML-BOM, redact" data-node-tag="read-only" data-node-context="Read-Only Agent Isolation (&lt;10 MiB)" data-node-card="" aria-description="Single static zero-CGO Go daemon (&lt;10 MiB RAM) running ProcessCrawler, SBOMCollector, CBOM/TLS PQC scanner, AI ML-BOM extractor, IIS/sshd/systemd deep hardening, RedactCmdline, and mTLS gzipped Submit with disk spool."><title>karon-agent · &lt;10 MiB Go: SBOM, CBOM, ML-BOM, redact · Read-Only Agent Isolation (&lt;10 MiB) · read-only</title>
           
-          <rect x="40" y="272" width="228" height="86" rx="10" class="c-mask"/>
-          <rect x="40" y="272" width="228" height="86" rx="10" class="c-messagebus" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="server" class="semantic-sigil s-messagebus" transform="translate(58 303) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="40" y="241" width="228" height="80" rx="10" class="c-mask"/>
+          <rect x="40" y="241" width="228" height="80" rx="10" class="c-messagebus" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="server" class="semantic-sigil s-messagebus" transform="translate(58 269) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="1.5" y="2" width="13" height="5" rx="1.5"/><rect x="1.5" y="9" width="13" height="5" rx="1.5"/><path d="M4.3 4.5h.6m-.6 7h.6"/>
           </g>
-          <text data-node-label="" x="100" y="296" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">karon-agent</text>
-          <text x="100" y="319.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="100" dy="-7">Read-only SBOM, </tspan><tspan x="100" dy="14">redact &amp; spool</tspan></text>
-          <text x="100" y="341" class="t-messagebus" font-size="10.7" text-anchor="start" data-card-width="156">read-only</text>
+          <text data-node-label="" x="100" y="262" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">karon-agent</text>
+          <text x="100" y="285.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="100" dy="-7">&lt;10 MiB Go: SBOM, </tspan><tspan x="100" dy="14">CBOM, ML-BOM, redact</tspan></text>
+          <text x="100" y="307" class="t-messagebus" font-size="10.7" text-anchor="start" data-card-width="156">read-only</text>
         </g>
 
-        <g id="node-console" data-node-id="console" data-node-detail="Browser SPA lazy-loading landscape overview, apps, SBOM diff, vulnerabilities, topology, compliance, policies, and posture views over same-origin /api/v1/* JSON." data-node-label="Web Console" tabindex="0" role="button" aria-label="Focus Web Console, React 19 landscape &amp; attack paths, Architecture component" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="React 19 landscape &amp; attack paths" data-node-context="Architecture component" data-node-card="" aria-description="Browser SPA lazy-loading landscape overview, apps, SBOM diff, vulnerabilities, topology, compliance, policies, and posture views over same-origin /api/v1/* JSON."><title>Web Console · React 19 landscape &amp; attack paths · Architecture component</title>
+        <g id="node-console" data-node-id="console" data-node-detail="React 19 SPA lazy-loading landscape overview, OTel live-RPS attack paths, CBOM post-quantum readiness, AI Radar, VEX Draft Queue, and Time-Travel Diff over same-origin /api/v1/* JSON." data-node-label="Web Console" tabindex="0" role="button" aria-label="Focus Web Console, React 19: OTel Paths, CBOM, AI &amp; VEX, Architecture component" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="React 19: OTel Paths, CBOM, AI &amp; VEX" data-node-context="Architecture component" data-node-card="" aria-description="React 19 SPA lazy-loading landscape overview, OTel live-RPS attack paths, CBOM post-quantum readiness, AI Radar, VEX Draft Queue, and Time-Travel Diff over same-origin /api/v1/* JSON."><title>Web Console · React 19: OTel Paths, CBOM, AI &amp; VEX · Architecture component</title>
           
-          <rect x="40" y="490" width="228" height="76" rx="10" class="c-mask"/>
-          <rect x="40" y="490" width="228" height="76" rx="10" class="c-frontend" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(58 516) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="40" y="419" width="228" height="80" rx="10" class="c-mask"/>
+          <rect x="40" y="419" width="228" height="80" rx="10" class="c-frontend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(58 447) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="100" y="516.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">Web Console</text>
-          <text x="100" y="540.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="100" dy="-7">React 19 landscape </tspan><tspan x="100" dy="14">&amp; attack paths</tspan></text>
+          <text data-node-label="" x="100" y="447.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">Web Console</text>
+          <text x="100" y="471.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="100" dy="-7">React 19: OTel </tspan><tspan x="100" dy="14">Paths, CBOM, AI &amp; VEX</tspan></text>
         </g>
 
-        <g id="node-tls_auth" data-node-id="tls_auth" data-node-detail="Enforces TLS 1.2+/1.3 and optional X.509 client certificates via BuildServerTLSConfig, OIDC/Google SSO sessions, instant SCIM revocation, CSRF checks, and RBAC AccessContext." data-node-label="mTLS, OIDC &amp; RBAC" tabindex="0" role="button" aria-label="Focus mTLS, OIDC &amp; RBAC, X.509, SSO, SCIM &amp; tenant guard, karon-server Trust Boundary" aria-pressed="false" data-node-kind="security" data-node-sublabel="X.509, SSO, SCIM &amp; tenant guard" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="Enforces TLS 1.2+/1.3 and optional X.509 client certificates via BuildServerTLSConfig, OIDC/Google SSO sessions, instant SCIM revocation, CSRF checks, and RBAC AccessContext."><title>mTLS, OIDC &amp; RBAC · X.509, SSO, SCIM &amp; tenant guard · karon-server Trust Boundary</title>
+        <g id="node-tls_auth" data-node-id="tls_auth" data-node-detail="Enforces TLS 1.2+/1.3 and optional X.509 mTLS via BuildServerTLSConfig, OIDC Discovery SSO, instant SCIM revocation, RBAC scope filtering, and PostgreSQL 16 Row-Level Security tenant isolation." data-node-label="mTLS, OIDC &amp; RBAC" tabindex="0" role="button" aria-label="Focus mTLS, OIDC &amp; RBAC, X.509, SSO, SCIM, RBAC &amp; Postgres RLS, karon-server Trust Boundary" aria-pressed="false" data-node-kind="security" data-node-sublabel="X.509, SSO, SCIM, RBAC &amp; Postgres RLS" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="Enforces TLS 1.2+/1.3 and optional X.509 mTLS via BuildServerTLSConfig, OIDC Discovery SSO, instant SCIM revocation, RBAC scope filtering, and PostgreSQL 16 Row-Level Security tenant isolation."><title>mTLS, OIDC &amp; RBAC · X.509, SSO, SCIM, RBAC &amp; Postgres RLS · karon-server Trust Boundary</title>
           
-          <rect x="426" y="64" width="234" height="76" rx="10" class="c-mask"/>
-          <rect x="426" y="64" width="234" height="76" rx="10" class="c-security" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="lock" class="semantic-sigil s-security" transform="translate(444 90) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="426" y="64" width="234" height="70" rx="10" class="c-mask"/>
+          <rect x="426" y="64" width="234" height="70" rx="10" class="c-security" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="lock" class="semantic-sigil s-security" transform="translate(444 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="2.5" y="7" width="11" height="7.5" rx="1.8"/><path d="M5 7V4.5a3 3 0 0 1 6 0V7m-3 3v1.6"/>
           </g>
-          <text data-node-label="" x="486" y="90.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="162">mTLS, OIDC &amp; RBAC</text>
-          <text x="486" y="114.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="162"><tspan x="486" dy="-7">X.509, SSO, SCIM </tspan><tspan x="486" dy="14">&amp; tenant guard</tspan></text>
+          <text data-node-label="" x="486" y="94.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="162">mTLS, OIDC &amp; RBAC</text>
+          <text x="486" y="111.5" class="t-muted" font-size="10.7" text-anchor="start" data-card-width="162" textLength="162" lengthAdjust="spacingAndGlyphs">X.509, SSO, SCIM, RBAC &amp; Postgres RLS</text>
         </g>
 
-        <g id="node-api" data-node-id="api" data-node-detail="Central HTTP server handling bounded snapshot ingestion, rate-limited query endpoints, Prometheus /metrics, read-only MCP JSON-RPC, webhook dispatch, and static SPA assets." data-node-label="karon-server API" tabindex="0" role="button" aria-label="Focus karon-server API, Ingest, REST, MCP &amp; SPA host, karon-server Trust Boundary" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Ingest, REST, MCP &amp; SPA host" data-node-tag="core" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="Central HTTP server handling bounded snapshot ingestion, rate-limited query endpoints, Prometheus /metrics, read-only MCP JSON-RPC, webhook dispatch, and static SPA assets."><title>karon-server API · Ingest, REST, MCP &amp; SPA host · karon-server Trust Boundary · core</title>
+        <g id="node-api" data-node-id="api" data-node-detail="Central Go HTTP server handling bounded gzipped snapshot ingestion, OTLP/HTTP RPS metrics ingestion, rate-limited RBAC REST queries, 14 read-only MCP JSON-RPC tools, and SPA asset hosting." data-node-label="karon-server API &amp; 14 MCP Tools" tabindex="0" role="button" aria-label="Focus karon-server API &amp; 14 MCP Tools, Snapshot &amp; OTLP ingest, REST, MCP, SPA, karon-server Trust Boundary" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Snapshot &amp; OTLP ingest, REST, MCP, SPA" data-node-tag="core" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="Central Go HTTP server handling bounded gzipped snapshot ingestion, OTLP/HTTP RPS metrics ingestion, rate-limited RBAC REST queries, 14 read-only MCP JSON-RPC tools, and SPA asset hosting."><title>karon-server API &amp; 14 MCP Tools · Snapshot &amp; OTLP ingest, REST, MCP, SPA · karon-server Trust Boundary · core</title>
           
-          <rect x="426" y="272" width="234" height="86" rx="10" class="c-mask"/>
-          <rect x="426" y="272" width="234" height="86" rx="10" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="gateway" class="semantic-sigil s-backend" transform="translate(444 303) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="426" y="241" width="234" height="80" rx="10" class="c-mask"/>
+          <rect x="426" y="241" width="234" height="80" rx="10" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="gateway" class="semantic-sigil s-backend" transform="translate(444 269) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M2 14V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10M5 14V5h6v9M1 14h5m4 0h5"/>
           </g>
-          <text data-node-label="" x="486" y="296" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="162">karon-server API</text>
-          <text x="486" y="319.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="162"><tspan x="486" dy="-7">Ingest, REST, </tspan><tspan x="486" dy="14">MCP &amp; SPA host</tspan></text>
-          <text x="486" y="341" class="t-backend" font-size="10.7" text-anchor="start" data-card-width="162">core</text>
+          <text data-node-label="" x="486" y="262" class="t-primary" font-size="12.9" font-weight="600" text-anchor="start" data-card-width="162" textLength="162" lengthAdjust="spacingAndGlyphs">karon-server API &amp; 14 MCP Tools</text>
+          <text x="486" y="285.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="162"><tspan x="486" dy="-7">Snapshot &amp; OTLP </tspan><tspan x="486" dy="14">ingest, REST, MCP, SPA</tspan></text>
+          <text x="486" y="307" class="t-backend" font-size="10.7" text-anchor="start" data-card-width="162">core</text>
         </g>
 
-        <g id="node-audit" data-node-id="audit" data-node-detail="AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion." data-node-label="SIEM Audit Log" tabindex="0" role="button" aria-label="Focus SIEM Audit Log, SHA-256 hash-chained JSONL, karon-server Trust Boundary" aria-pressed="false" data-node-kind="security" data-node-sublabel="SHA-256 hash-chained JSONL" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion."><title>SIEM Audit Log · SHA-256 hash-chained JSONL · karon-server Trust Boundary</title>
+        <g id="node-audit" data-node-id="audit" data-node-detail="AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records with chain verification to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion." data-node-label="SIEM Audit Log" tabindex="0" role="button" aria-label="Focus SIEM Audit Log, SHA-256 hash-chained JSONL, karon-server Trust Boundary" aria-pressed="false" data-node-kind="security" data-node-sublabel="SHA-256 hash-chained JSONL" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records with chain verification to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, or Elastic ingestion."><title>SIEM Audit Log · SHA-256 hash-chained JSONL · karon-server Trust Boundary</title>
           
-          <rect x="426" y="490" width="234" height="76" rx="10" class="c-mask"/>
-          <rect x="426" y="490" width="234" height="76" rx="10" class="c-security" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="doc" class="semantic-sigil s-security" transform="translate(444 516) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="426" y="419" width="234" height="80" rx="10" class="c-mask"/>
+          <rect x="426" y="419" width="234" height="80" rx="10" class="c-security" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="doc" class="semantic-sigil s-security" transform="translate(444 447) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M9.5 1.5H4.3A1.3 1.3 0 0 0 3 2.8v10.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V5ZM9 1.5v4h4M5.8 8.5h4.4m-4.4 2.8h3.1"/>
           </g>
-          <text data-node-label="" x="486" y="516.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="162">SIEM Audit Log</text>
-          <text x="486" y="540.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="162"><tspan x="486" dy="-7">SHA-256 </tspan><tspan x="486" dy="14">hash-chained JSONL</tspan></text>
+          <text data-node-label="" x="486" y="447.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="162">SIEM Audit Log</text>
+          <text x="486" y="471.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="162"><tspan x="486" dy="-7">SHA-256 </tspan><tspan x="486" dy="14">hash-chained JSONL</tspan></text>
         </g>
 
-        <g id="node-store" data-node-id="store" data-node-detail="Dual-dialect persistence via OpenStore (pure-Go SQLite WAL or PostgreSQL pgx with EnsurePostgresRLS and ApplyPostgresTenantSession) storing apps, hosts, SBOMs, edges, certs, VEX, and CVEs." data-node-label="Inventory Store" tabindex="0" role="button" aria-label="Focus Inventory Store, PostgreSQL HA (RLS) or SQLite, karon-server Trust Boundary" aria-pressed="false" data-node-kind="database" data-node-sublabel="PostgreSQL HA (RLS) or SQLite" data-node-tag="storage" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="Dual-dialect persistence via OpenStore (pure-Go SQLite WAL or PostgreSQL pgx with EnsurePostgresRLS and ApplyPostgresTenantSession) storing apps, hosts, SBOMs, edges, certs, VEX, and CVEs."><title>Inventory Store · PostgreSQL HA (RLS) or SQLite · karon-server Trust Boundary · storage</title>
+        <g id="node-bots" data-node-id="bots" data-node-detail="Guardrailed automation engines: human-merge-only GitHub/GitLab PR Bot, Slack/Teams HMAC + response_url SOC Bot, fail-closed 409 VEX Assistant, and opt-in SSRF-hardened BYO-LLM / local Ollama client." data-node-label="Remediation &amp; SOC Bots" tabindex="0" role="button" aria-label="Focus Remediation &amp; SOC Bots, PR Bot, Slack/Teams HMAC, VEX 409, LLM, karon-server Trust Boundary" aria-pressed="false" data-node-kind="backend" data-node-sublabel="PR Bot, Slack/Teams HMAC, VEX 409, LLM" data-node-tag="guardrailed" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="Guardrailed automation engines: human-merge-only GitHub/GitLab PR Bot, Slack/Teams HMAC + response_url SOC Bot, fail-closed 409 VEX Assistant, and opt-in SSRF-hardened BYO-LLM / local Ollama client."><title>Remediation &amp; SOC Bots · PR Bot, Slack/Teams HMAC, VEX 409, LLM · karon-server Trust Boundary · guardrailed</title>
           
-          <rect x="782" y="272" width="228" height="86" rx="10" class="c-mask"/>
-          <rect x="782" y="272" width="228" height="86" rx="10" class="c-database" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(800 303) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="782" y="241" width="228" height="80" rx="10" class="c-mask"/>
+          <rect x="782" y="241" width="228" height="80" rx="10" class="c-backend" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="bot" class="semantic-sigil s-backend" transform="translate(800 269) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <rect x="2.5" y="5" width="11" height="8.5" rx="2.5"/><path d="M8 5V2H6M1 8.5v2m14-2v2M6 8.5v1.6m4-1.6v1.6"/>
+          </g>
+          <text data-node-label="" x="842" y="262" class="t-primary" font-size="12.9" font-weight="600" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">Remediation &amp; SOC Bots</text>
+          <text x="842" y="285.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="842" dy="-7">PR Bot, Slack/Teams </tspan><tspan x="842" dy="14">HMAC, VEX 409, LLM</tspan></text>
+          <text x="842" y="307" class="t-backend" font-size="10.7" text-anchor="start" data-card-width="156">guardrailed</text>
+        </g>
+
+        <g id="node-store" data-node-id="store" data-node-detail="Dual-dialect store (PostgreSQL 16 HA with PgBouncer &amp; RLS or zero-CGO SQLite WAL) persisting snapshots, vex_drafts, otel_service_metrics, and &lt;1ms p99 materialized rollups for 10k-host fleets." data-node-label="Inventory Store &amp; Rollups" tabindex="0" role="button" aria-label="Focus Inventory Store &amp; Rollups, Postgres HA/PgBouncer, SQLite, &lt;1ms p99, karon-server Trust Boundary" aria-pressed="false" data-node-kind="database" data-node-sublabel="Postgres HA/PgBouncer, SQLite, &lt;1ms p99" data-node-tag="storage" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="Dual-dialect store (PostgreSQL 16 HA with PgBouncer &amp; RLS or zero-CGO SQLite WAL) persisting snapshots, vex_drafts, otel_service_metrics, and &lt;1ms p99 materialized rollups for 10k-host fleets."><title>Inventory Store &amp; Rollups · Postgres HA/PgBouncer, SQLite, &lt;1ms p99 · karon-server Trust Boundary · storage</title>
+          
+          <rect x="782" y="419" width="228" height="80" rx="10" class="c-mask"/>
+          <rect x="782" y="419" width="228" height="80" rx="10" class="c-database" data-animate="node" style="--step: 9; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(800 447) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" x="842" y="296" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">Inventory Store</text>
-          <text x="842" y="319.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="842" dy="-7">PostgreSQL HA </tspan><tspan x="842" dy="14">(RLS) or SQLite</tspan></text>
-          <text x="842" y="341" class="t-database" font-size="10.7" text-anchor="start" data-card-width="156">storage</text>
+          <text data-node-label="" x="842" y="440" class="t-primary" font-size="12.9" font-weight="600" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">Inventory Store &amp; Rollups</text>
+          <text x="842" y="463.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="842" dy="-7">Postgres HA/PgBouncer,</tspan><tspan x="842" dy="14"> SQLite, &lt;1ms p99</tspan></text>
+          <text x="842" y="485" class="t-database" font-size="10.7" text-anchor="start" data-card-width="156">storage</text>
         </g>
 
-        <g id="node-enricher" data-node-id="enricher" data-node-detail="CVEEnricher deduplicates distinct component PURLs across the store and runs debounced async OSV.dev batch queries, optional Anchore Grype scans, CISA KEV refresh, EPSS scoring, and EOL sync." data-node-label="CVE &amp; EOL Engine" tabindex="0" role="button" aria-label="Focus CVE &amp; EOL Engine, OSV, Grype, KEV, EPSS &amp; EOL, karon-server Trust Boundary" aria-pressed="false" data-node-kind="backend" data-node-sublabel="OSV, Grype, KEV, EPSS &amp; EOL" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="CVEEnricher deduplicates distinct component PURLs across the store and runs debounced async OSV.dev batch queries, optional Anchore Grype scans, CISA KEV refresh, EPSS scoring, and EOL sync."><title>CVE &amp; EOL Engine · OSV, Grype, KEV, EPSS &amp; EOL · karon-server Trust Boundary</title>
+        <g id="node-enricher" data-node-id="enricher" data-node-detail="CVEEnricher deduplicates distinct PURLs for debounced OSV.dev, optional Grype, CISA KEV, EPSS, and EOL syncs, plus Ed25519-signed air-gapped intelligence bundle import and export." data-node-label="CVE, KEV, EOL &amp; Offline Intel" tabindex="0" role="button" aria-label="Focus CVE, KEV, EOL &amp; Offline Intel, OSV, Grype, KEV, EOL &amp; Ed25519 bundles, karon-server Trust Boundary" aria-pressed="false" data-node-kind="backend" data-node-sublabel="OSV, Grype, KEV, EOL &amp; Ed25519 bundles" data-node-context="karon-server Trust Boundary" data-node-card="" aria-description="CVEEnricher deduplicates distinct PURLs for debounced OSV.dev, optional Grype, CISA KEV, EPSS, and EOL syncs, plus Ed25519-signed air-gapped intelligence bundle import and export."><title>CVE, KEV, EOL &amp; Offline Intel · OSV, Grype, KEV, EOL &amp; Ed25519 bundles · karon-server Trust Boundary</title>
           
-          <rect x="782" y="490" width="228" height="76" rx="10" class="c-mask"/>
-          <rect x="782" y="490" width="228" height="76" rx="10" class="c-backend" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="sync" class="semantic-sigil s-backend" transform="translate(800 516) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="782" y="578" width="228" height="70" rx="10" class="c-mask"/>
+          <rect x="782" y="578" width="228" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="sync" class="semantic-sigil s-backend" transform="translate(800 601) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M2 6a6.3 6.3 0 0 1 10.4-2.5L14 5m0-3.5V5h-3.5M14 10a6.3 6.3 0 0 1-10.4 2.5L2 11m0 3.5V11h3.5"/>
           </g>
-          <text data-node-label="" x="842" y="516.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">CVE &amp; EOL Engine</text>
-          <text x="842" y="540.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="842" dy="-7">OSV, Grype, </tspan><tspan x="842" dy="14">KEV, EPSS &amp; EOL</tspan></text>
+          <text data-node-label="" x="842" y="608.5" class="t-primary" font-size="12.9" font-weight="600" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">CVE, KEV, EOL &amp; Offline Intel</text>
+          <text x="842" y="625.5" class="t-muted" font-size="10.7" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">OSV, Grype, KEV, EOL &amp; Ed25519 bundles</text>
         </g>
 
-        <g id="node-idp" data-node-id="idp" data-node-detail="Provider-agnostic OIDC Discovery endpoints for operator SSO login and optional SCIM 2.0 user/group sync with instant access revocation." data-node-label="OIDC &amp; SCIM IdP" tabindex="0" role="button" aria-label="Focus OIDC &amp; SCIM IdP, Google, Entra, Okta, Keycloak, External Dependencies" aria-pressed="false" data-node-kind="external" data-node-sublabel="Google, Entra, Okta, Keycloak" data-node-context="External Dependencies" data-node-card="" aria-description="Provider-agnostic OIDC Discovery endpoints for operator SSO login and optional SCIM 2.0 user/group sync with instant access revocation."><title>OIDC &amp; SCIM IdP · Google, Entra, Okta, Keycloak · External Dependencies</title>
+        <g id="node-idp_otel" data-node-id="idp_otel" data-node-detail="Provider-agnostic OIDC Discovery &amp; SCIM 2.0 identity providers (Google, Entra, Okta, Keycloak) alongside OpenTelemetry Collectors pushing OTLP/HTTP live-RPS service metrics." data-node-label="OIDC/SCIM IdP &amp; OTel" tabindex="0" role="button" aria-label="Focus OIDC/SCIM IdP &amp; OTel, SSO, SCIM revocation &amp; OTLP collectors, External &amp; Human-in-the-Loop Surfaces" aria-pressed="false" data-node-kind="external" data-node-sublabel="SSO, SCIM revocation &amp; OTLP collectors" data-node-context="External &amp; Human-in-the-Loop Surfaces" data-node-card="" aria-description="Provider-agnostic OIDC Discovery &amp; SCIM 2.0 identity providers (Google, Entra, Okta, Keycloak) alongside OpenTelemetry Collectors pushing OTLP/HTTP live-RPS service metrics."><title>OIDC/SCIM IdP &amp; OTel · SSO, SCIM revocation &amp; OTLP collectors · External &amp; Human-in-the-Loop Surfaces</title>
           
-          <rect x="1168" y="64" width="228" height="76" rx="10" class="c-mask"/>
-          <rect x="1168" y="64" width="228" height="76" rx="10" class="c-external" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="key" class="semantic-sigil s-external" transform="translate(1186 90) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1168" y="64" width="228" height="70" rx="10" class="c-mask"/>
+          <rect x="1168" y="64" width="228" height="70" rx="10" class="c-external" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="key" class="semantic-sigil s-external" transform="translate(1186 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M7.1 7.4a3.9 3.9 0 1 1 2.1 2.1l-1.6 1.6H5.5v2.1L4.3 14.4H1.6v-2.7Z"/><circle cx="11.1" cy="4.8" r=".9" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="1228" y="90.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="156">OIDC &amp; SCIM IdP</text>
-          <text x="1228" y="114.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="1228" dy="-7">Google, Entra, </tspan><tspan x="1228" dy="14">Okta, Keycloak</tspan></text>
+          <text data-node-label="" x="1228" y="94.5" class="t-primary" font-size="12.9" font-weight="600" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">OIDC/SCIM IdP &amp; OTel</text>
+          <text x="1228" y="111.5" class="t-muted" font-size="10.7" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">SSO, SCIM revocation &amp; OTLP collectors</text>
         </g>
 
-        <g id="node-integrations" data-node-id="integrations" data-node-detail="Outbound drift/KEV webhooks via AlertNotifier plus inbound/outbound connectors for Slack, Teams, ServiceNow, Jira, PagerDuty, DX, Mend Renovate, and MCP coding agents." data-node-label="Ecosystem &amp; AI Tools" tabindex="0" role="button" aria-label="Focus Ecosystem &amp; AI Tools, Slack, ServiceNow, Renovate, MCP, External Dependencies" aria-pressed="false" data-node-kind="external" data-node-sublabel="Slack, ServiceNow, Renovate, MCP" data-node-context="External Dependencies" data-node-card="" aria-description="Outbound drift/KEV webhooks via AlertNotifier plus inbound/outbound connectors for Slack, Teams, ServiceNow, Jira, PagerDuty, DX, Mend Renovate, and MCP coding agents."><title>Ecosystem &amp; AI Tools · Slack, ServiceNow, Renovate, MCP · External Dependencies</title>
+        <g id="node-hitl" data-node-id="hitl" data-node-detail="Human-in-the-loop operational surfaces: two-way signed Slack/Teams alerts and interactive fixes, human-merge-only GitHub/GitLab remediation PRs, and Claude Code / Copilot MCP clients." data-node-label="Slack, Teams, Git &amp; MCP" tabindex="0" role="button" aria-label="Focus Slack, Teams, Git &amp; MCP, Signed bots, human-merge PRs &amp; IDE MCP, External &amp; Human-in-the-Loop Surfaces" aria-pressed="false" data-node-kind="external" data-node-sublabel="Signed bots, human-merge PRs &amp; IDE MCP" data-node-context="External &amp; Human-in-the-Loop Surfaces" data-node-card="" aria-description="Human-in-the-loop operational surfaces: two-way signed Slack/Teams alerts and interactive fixes, human-merge-only GitHub/GitLab remediation PRs, and Claude Code / Copilot MCP clients."><title>Slack, Teams, Git &amp; MCP · Signed bots, human-merge PRs &amp; IDE MCP · External &amp; Human-in-the-Loop Surfaces</title>
           
-          <rect x="1168" y="272" width="228" height="86" rx="10" class="c-mask"/>
-          <rect x="1168" y="272" width="228" height="86" rx="10" class="c-external" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="webhook" class="semantic-sigil s-external" transform="translate(1186 303) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1168" y="241" width="228" height="80" rx="10" class="c-mask"/>
+          <rect x="1168" y="241" width="228" height="80" rx="10" class="c-external" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="webhook" class="semantic-sigil s-external" transform="translate(1186 269) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M10.6 4a2.6 2.6 0 1 0-4.3 2L3.9 11m-2.5-1a2.7 2.7 0 1 0 5.2 1h5.5m-1.4 2.3a2.7 2.7 0 1 0 .7-4.9L8 4"/>
           </g>
-          <text data-node-label="" x="1228" y="303.5" class="t-primary" font-size="12.9" font-weight="600" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">Ecosystem &amp; AI Tools</text>
-          <text x="1228" y="327.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="1228" dy="-7">Slack, ServiceNow, </tspan><tspan x="1228" dy="14">Renovate, MCP</tspan></text>
+          <text data-node-label="" x="1228" y="276.5" class="t-primary" font-size="12.9" font-weight="600" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">Slack, Teams, Git &amp; MCP</text>
+          <text x="1228" y="293.5" class="t-muted" font-size="10.7" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">Signed bots, human-merge PRs &amp; IDE MCP</text>
         </g>
 
-        <g id="node-feeds" data-node-id="feeds" data-node-detail="Open vulnerability and lifecycle sources queried on demand or on schedule with graceful offline fallback when air-gapped." data-node-label="Intel Feeds &amp; Grype" tabindex="0" role="button" aria-label="Focus Intel Feeds &amp; Grype, OSV.dev, CISA KEV, EPSS, EOL, External Dependencies" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="OSV.dev, CISA KEV, EPSS, EOL" data-node-context="External Dependencies" data-node-card="" aria-description="Open vulnerability and lifecycle sources queried on demand or on schedule with graceful offline fallback when air-gapped."><title>Intel Feeds &amp; Grype · OSV.dev, CISA KEV, EPSS, EOL · External Dependencies</title>
+        <g id="node-feeds" data-node-id="feeds" data-node-detail="Open vulnerability and lifecycle feeds (OSV.dev, CISA KEV, EPSS, endoflife.date, optional local Grype) with graceful air-gap fallback via signed Ed25519 offline intel bundles." data-node-label="Intel Feeds &amp; Grype" tabindex="0" role="button" aria-label="Focus Intel Feeds &amp; Grype, OSV, CISA KEV, EPSS, EOL + air-gap, External &amp; Human-in-the-Loop Surfaces" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="OSV, CISA KEV, EPSS, EOL + air-gap" data-node-context="External &amp; Human-in-the-Loop Surfaces" data-node-card="" aria-description="Open vulnerability and lifecycle feeds (OSV.dev, CISA KEV, EPSS, endoflife.date, optional local Grype) with graceful air-gap fallback via signed Ed25519 offline intel bundles."><title>Intel Feeds &amp; Grype · OSV, CISA KEV, EPSS, EOL + air-gap · External &amp; Human-in-the-Loop Surfaces</title>
           
-          <rect x="1168" y="490" width="228" height="76" rx="10" class="c-mask"/>
-          <rect x="1168" y="490" width="228" height="76" rx="10" class="c-cloud" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(1186 516) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1168" y="578" width="228" height="70" rx="10" class="c-mask"/>
+          <rect x="1168" y="578" width="228" height="70" rx="10" class="c-cloud" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-11;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(1186 601) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" x="1228" y="516.5" class="t-primary" font-size="13.4" font-weight="600" text-anchor="start" data-card-width="156">Intel Feeds &amp; Grype</text>
-          <text x="1228" y="540.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="156"><tspan x="1228" dy="-7">OSV.dev, CISA </tspan><tspan x="1228" dy="14">KEV, EPSS, EOL</tspan></text>
+          <text data-node-label="" x="1228" y="608.5" class="t-primary" font-size="13.4" font-weight="600" text-anchor="start" data-card-width="156">Intel Feeds &amp; Grype</text>
+          <text x="1228" y="625.5" class="t-muted" font-size="10.7" text-anchor="start" data-card-width="156" textLength="156" lengthAdjust="spacingAndGlyphs">OSV, CISA KEV, EPSS, EOL + air-gap</text>
         </g>
 
         <!-- Connection labels -->
-        <g data-edge-from="targets" data-edge-to="agent" data-edge-label="Read-only inspect" data-edge-key="0" data-edge-detail="ProcessCrawler.Crawl and SBOMCollector observe running processes, ports, TLS certs, and served directories without mutating target workloads." data-edge-id="inspect_targets">
-          <rect x="166" y="174.5" width="90" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
-          <text x="211" y="196" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="211" dy="-7.5">Read-only </tspan><tspan x="211" dy="15">inspect</tspan></text>
+        <g data-edge-from="targets" data-edge-to="agent" data-edge-label="Read-only inspect" data-edge-key="0" data-edge-detail="ProcessCrawler.Crawl, SBOMCollector, CollectTLSCerts, classifyAIRuntime, and AuditDeepHardening observe hosts and workloads without ever mutating target state." data-edge-id="inspect_targets">
+          <rect x="109" y="156" width="90" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="154" y="177.5" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="154" dy="-7.5">Read-only </tspan><tspan x="154" dy="15">inspect</tspan></text>
         </g>
-        <g data-edge-from="agent" data-edge-to="api" data-edge-label="Gzipped snapshot (mTLS)" data-edge-key="1" data-edge-detail="Client.Submit compresses the redacted CycloneDX 1.5 and runtime snapshot with gzip and POSTs to /api/v1/snapshots with Bearer auth and optional mTLS." data-edge-id="submit_snapshot">
-          <rect x="264.5" y="382.5" width="125" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
-          <text x="327" y="404" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="327" dy="-7.5">Gzipped </tspan><tspan x="327" dy="15">snapshot (mTLS)</tspan></text>
+        <g data-edge-from="agent" data-edge-to="api" data-edge-label="Gzipped snapshot (mTLS)" data-edge-key="1" data-edge-detail="Client.Submit compresses the on-host redacted CycloneDX 1.5/1.6 SBOM, CBOM, ML-BOM, and posture snapshot with gzip and POSTs to /api/v1/snapshots with mTLS and bounded disk spool." data-edge-id="submit_snapshot">
+          <rect x="229" y="169.5" width="125" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="291.5" y="191" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="291.5" dy="-7.5">Gzipped </tspan><tspan x="291.5" dy="15">snapshot (mTLS)</tspan></text>
         </g>
-        <g data-edge-from="api" data-edge-to="tls_auth" data-edge-label="Verify mTLS / OIDC / RBAC" data-edge-key="2" data-edge-detail="Every ingest and read route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF checks, and RBAC AccessContext scoping." data-edge-id="verify_auth">
-          <rect x="487.5" y="155" width="111" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
-          <text x="543" y="176.5" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="543" dy="-7.5">Verify mTLS </tspan><tspan x="543" dy="15">/ OIDC / RBAC</tspan></text>
+        <g data-edge-from="console" data-edge-to="api" data-edge-label="Fetch landscape &amp; VEX" data-edge-key="2" data-edge-detail="Web Console queries RBAC-scoped overview rollups, OTel attack paths, CBOM, AI Radar, VEX Draft Queue, and Time-Travel Diff via same-origin /api/v1/* endpoints." data-edge-id="query_console">
+          <rect x="264.5" y="346.5" width="125" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="327" y="368" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="327" dy="-7.5">Fetch </tspan><tspan x="327" dy="15">landscape &amp; VEX</tspan></text>
         </g>
-        <g data-edge-from="tls_auth" data-edge-to="api" data-edge-label="401 / 403 deny" data-edge-key="3" data-edge-detail="Missing mTLS certificates, invalid Bearer tokens, CSRF failures, or SCIM-revoked accounts are rejected before handlers touch storage." data-edge-id="reject_unauth">
-          <rect x="446" y="216.5" width="76" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
-          <text x="484" y="238" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="484" dy="-7.5">401 / </tspan><tspan x="484" dy="15">403 deny</tspan></text>
+        <g data-edge-from="api" data-edge-to="tls_auth" data-edge-label="Verify mTLS / OIDC / RBAC" data-edge-key="3" data-edge-detail="Every ingest, OTLP, MCP, and console route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF Origin checks, RBAC scoping, and Postgres RLS tenant context." data-edge-id="verify_auth">
+          <rect x="546" y="169" width="111" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
+          <text x="601.5" y="190.5" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="601.5" dy="-7.5">Verify mTLS </tspan><tspan x="601.5" dy="15">/ OIDC / RBAC</tspan></text>
         </g>
-        <g data-edge-from="api" data-edge-to="store" data-edge-label="IngestSnapshot tx" data-edge-key="4" data-edge-detail="handleIngestSnapshot validates payload bounds and commits apps, hosts, processes, SBOM components, TLS certs, edges, and findings inside one transaction." data-edge-id="persist_snapshot">
-          <rect x="657" y="213.5" width="125" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
-          <text x="719.5" y="235" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="719.5" dy="-7.5">IngestSnapshot </tspan><tspan x="719.5" dy="15">tx</tspan></text>
+        <g data-edge-from="tls_auth" data-edge-to="api" data-edge-label="401 / 403 deny" data-edge-key="4" data-edge-detail="Missing mTLS client certificates, invalid Bearer keys, CSRF failures, or SCIM-revoked accounts are rejected fail-closed before touching storage." data-edge-id="reject_unauth">
+          <rect x="446.5" y="169" width="76" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
+          <text x="484.5" y="190.5" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="484.5" dy="-7.5">401 / </tspan><tspan x="484.5" dy="15">403 deny</tspan></text>
         </g>
-        <g data-edge-from="store" data-edge-to="enricher" data-edge-label="Distinct PURLs" data-edge-key="5" data-edge-detail="After commit, TriggerAsyncSync runs syncAllWithComponents and reads ListUniqueQueryableComponents so enrichment is deduplicated across the fleet." data-edge-id="read_purls">
-          <rect x="797.5" y="405.5" width="83" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
-          <text x="839" y="427" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="839" dy="-7.5">Distinct </tspan><tspan x="839" dy="15">PURLs</tspan></text>
+        <g data-edge-from="tls_auth" data-edge-to="idp_otel" data-edge-label="OIDC discovery &amp; SCIM" data-edge-key="5" data-edge-detail="AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration and syncs SCIM 2.0 revocations." data-edge-id="oidc_exchange">
+          <rect x="670" y="80.5" width="125" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
+          <text x="732.5" y="102" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="732.5" dy="-7.5">OIDC discovery </tspan><tspan x="732.5" dy="15">&amp; SCIM</tspan></text>
         </g>
-        <g data-edge-from="enricher" data-edge-to="feeds" data-edge-label="Batch OSV / KEV / EOL" data-edge-key="6" data-edge-detail="Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV catalog, EPSS scores, and optional endoflife.date refresh with offline fallback." data-edge-id="query_feeds">
-          <rect x="1040.5" y="509.5" width="97" height="37" rx="8" class="c-mask c-pill c-pill-default" data-pill-multiline=""/>
-          <text x="1089" y="531" class="t-edge-default" font-size="11" font-weight="500" text-anchor="middle"><tspan x="1089" dy="-7.5">Batch OSV </tspan><tspan x="1089" dy="15">/ KEV / EOL</tspan></text>
+        <g data-edge-from="idp_otel" data-edge-to="api" data-edge-label="OTLP/HTTP RPS metrics" data-edge-key="6" data-edge-detail="OpenTelemetry Collectors stream live HTTP/gRPC service request rates to POST /api/v1/otel/metrics after bearer/mTLS authentication for attack-path traffic correlation." data-edge-id="ingest_otel">
+          <rect x="878" y="107.5" width="97" height="37" rx="8" class="c-mask c-pill c-pill-dashed" data-pill-multiline=""/>
+          <text x="926.5" y="129" class="t-edge-dashed" font-size="11" font-weight="500" text-anchor="middle"><tspan x="926.5" dy="-7.5">OTLP/HTTP </tspan><tspan x="926.5" dy="15">RPS metrics</tspan></text>
         </g>
-        <g data-edge-from="enricher" data-edge-to="store" data-edge-label="Save CVE &amp; KEV links" data-edge-key="7" data-edge-detail="Stores matched vulnerability records and KEV flags back into the inventory database for overview, attack-path, and compliance queries." data-edge-id="write_cves">
-          <rect x="904.5" y="405.5" width="97" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
-          <text x="953" y="427" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="953" dy="-7.5">Save CVE </tspan><tspan x="953" dy="15">&amp; KEV links</tspan></text>
+        <g data-edge-from="api" data-edge-to="audit" data-edge-label="Append audit event" data-edge-key="7" data-edge-detail="Records auth denials, snapshot ingestions, VEX approvals, PR bot runs, intel bundle imports, and MCP calls into the SHA-256 hash-chained AuditLogger." data-edge-id="write_audit">
+          <rect x="494.5" y="351.5" width="97" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
+          <text x="543" y="373" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="543" dy="-7.5">Append </tspan><tspan x="543" dy="15">audit event</tspan></text>
         </g>
-        <g data-edge-from="console" data-edge-to="api" data-edge-label="Fetch landscape JSON" data-edge-key="8" data-edge-detail="Web Console fetches RBAC-scoped overview, apps, SBOM diffs, attack paths, and vulnerabilities via getJSON against same-origin /api/v1/* endpoints." data-edge-id="query_console">
-          <rect x="195" y="440" width="118" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
-          <text x="254" y="461.5" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="254" dy="-7.5">Fetch </tspan><tspan x="254" dy="15">landscape JSON</tspan></text>
+        <g data-edge-from="api" data-edge-to="store" data-edge-label="Ingest tx &amp; &lt;1ms rollups" data-edge-key="8" data-edge-detail="handleIngestSnapshot and handleIngestOTelMetrics commit snapshots and OTel RPS metrics atomically, invalidating O(1) dirty flags for &lt;1ms p99 materialized fleet rollups." data-edge-id="persist_snapshot">
+          <rect x="667.5" y="342.5" width="104" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="719.5" y="364" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="719.5" dy="-7.5">Ingest tx &amp; </tspan><tspan x="719.5" dy="15">&lt;1ms rollups</tspan></text>
         </g>
-        <g data-edge-from="api" data-edge-to="audit" data-edge-label="Append audit event" data-edge-key="9" data-edge-detail="Records auth denials, snapshot ingestions, VEX changes, and MCP calls into the SHA-256 hash-chained AuditLogger." data-edge-id="write_audit">
-          <rect x="494.5" y="405.5" width="97" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
-          <text x="543" y="427" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="543" dy="-7.5">Append </tspan><tspan x="543" dy="15">audit event</tspan></text>
+        <g data-edge-from="api" data-edge-to="bots" data-edge-label="PR, SOC &amp; VEX routes" data-edge-key="9" data-edge-detail="Routes remediation PR generation, Slack/Teams webhook events and slash commands, and VEX draft workflows through RBAC-scoped guardrailed handlers." data-edge-id="dispatch_bots">
+          <rect x="676" y="294.5" width="90" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="721" y="316" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="721" dy="-7.5">PR, SOC &amp; </tspan><tspan x="721" dy="15">VEX routes</tspan></text>
         </g>
-        <g data-edge-from="tls_auth" data-edge-to="idp" data-edge-label="OIDC discovery &amp; login" data-edge-key="10" data-edge-detail="AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration with URL validation." data-edge-id="oidc_exchange">
-          <rect x="851.5" y="83.5" width="125" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
-          <text x="914" y="105" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="914" dy="-7.5">OIDC discovery </tspan><tspan x="914" dy="15">&amp; login</tspan></text>
+        <g data-edge-from="bots" data-edge-to="store" data-edge-label="VEX drafts &amp; 409 guard" data-edge-key="10" data-edge-detail="VEX Assistant isolates proposals in vex_drafts and enforces a fail-closed HTTP 409 Conflict guard blocking approval whenever a CVE is confirmed loaded in live process memory." data-edge-id="vex_guard">
+          <rect x="847.5" y="351.5" width="97" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
+          <text x="896" y="373" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="896" dy="-7.5">VEX drafts </tspan><tspan x="896" dy="15">&amp; 409 guard</tspan></text>
         </g>
-        <g data-edge-from="api" data-edge-to="integrations" data-edge-label="Alerts, MCP &amp; syncs" data-edge-key="11" data-edge-detail="Dispatches async drift/TLS/KEV alerts via AlertNotifier.NotifyOperationalAlerts and serves read-only MCP tools and Renovate presets." data-edge-id="dispatch_integrations">
-          <rect x="842" y="185.5" width="97" height="37" rx="8" class="c-mask c-pill c-pill-dashed" data-pill-multiline=""/>
-          <text x="890.5" y="207" class="t-edge-dashed" font-size="11" font-weight="500" text-anchor="middle"><tspan x="890.5" dy="-7.5">Alerts, </tspan><tspan x="890.5" dy="15">MCP &amp; syncs</tspan></text>
+        <g data-edge-from="bots" data-edge-to="hitl" data-edge-label="Signed replies &amp; draft PR" data-edge-key="11" data-edge-detail="Dispatches validated Slack hooks.slack.com response_url replies, Teams adaptive cards, human-merge-only GitHub/GitLab PRs, and opt-in SSRF-guarded BYO-LLM summaries." data-edge-id="hitl_actions">
+          <rect x="890.5" y="186" width="125" height="37" rx="8" class="c-mask c-pill c-pill-dashed" data-pill-multiline=""/>
+          <text x="953" y="207.5" class="t-edge-dashed" font-size="11" font-weight="500" text-anchor="middle"><tspan x="953" dy="-7.5">Signed replies </tspan><tspan x="953" dy="15">&amp; draft PR</tspan></text>
+        </g>
+        <g data-edge-from="hitl" data-edge-to="bots" data-edge-label="HMAC callbacks &amp; slash" data-edge-key="12" data-edge-detail="Verifies Slack X-Slack-Signature timestamps and Teams HMAC Authorization headers on every inbound command or interactive fix callback before executing actions." data-edge-id="hitl_inbound">
+          <rect x="1162.5" y="339.5" width="125" height="37" rx="8" class="c-mask c-pill c-pill-security" data-pill-multiline=""/>
+          <text x="1225" y="361" class="t-edge-security" font-size="11" font-weight="500" text-anchor="middle"><tspan x="1225" dy="-7.5">HMAC callbacks </tspan><tspan x="1225" dy="15">&amp; slash</tspan></text>
+        </g>
+        <g data-edge-from="hitl" data-edge-to="api" data-edge-label="14 read-only MCP tools" data-edge-key="13" data-edge-detail="Claude Code, Copilot, and enterprise IDEs invoke 14 read-only RBAC-scoped MCP JSON-RPC tools (overview, loaded CVEs, attack paths, CBOM, AI Radar, top fixes) over POST /api/v1/mcp." data-edge-id="mcp_tools">
+          <rect x="1226.5" y="182.5" width="111" height="37" rx="8" class="c-mask c-pill c-pill-dashed" data-pill-multiline=""/>
+          <text x="1282" y="204" class="t-edge-dashed" font-size="11" font-weight="500" text-anchor="middle"><tspan x="1282" dy="-7.5">14 read-only </tspan><tspan x="1282" dy="15">MCP tools</tspan></text>
+        </g>
+        <g data-edge-from="store" data-edge-to="enricher" data-edge-label="Distinct PURLs" data-edge-key="14" data-edge-detail="After snapshot commit, TriggerAsyncSync runs syncAllWithComponents over deduplicated fleet PURLs via ListUniqueQueryableComponents." data-edge-id="read_purls">
+          <rect x="797.5" y="520" width="83" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="839" y="541.5" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="839" dy="-7.5">Distinct </tspan><tspan x="839" dy="15">PURLs</tspan></text>
+        </g>
+        <g data-edge-from="enricher" data-edge-to="store" data-edge-label="Save CVE, KEV &amp; EOL" data-edge-key="15" data-edge-detail="Writes matched CVEs, CISA KEV flags, EPSS scores, EOL evaluations, and imported Ed25519 offline intel bundles back to the store and invalidates rollups." data-edge-id="write_cves">
+          <rect x="908" y="520" width="90" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="953" y="541.5" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="953" dy="-7.5">Save CVE, </tspan><tspan x="953" dy="15">KEV &amp; EOL</tspan></text>
+        </g>
+        <g data-edge-from="enricher" data-edge-to="feeds" data-edge-label="OSV / KEV / EOL / Ed25519" data-edge-key="16" data-edge-detail="Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV, EPSS, and endoflife.date, or imports Ed25519-signed bundles in air-gapped networks." data-edge-id="query_feeds">
+          <rect x="1033.5" y="672.5" width="111" height="37" rx="8" class="c-mask c-pill c-pill-default" data-pill-multiline=""/>
+          <text x="1089" y="694" class="t-edge-default" font-size="11" font-weight="500" text-anchor="middle"><tspan x="1089" dy="-7.5">OSV / KEV / </tspan><tspan x="1089" dy="15">EOL / Ed25519</tspan></text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="security-group" data-composition-frame-label="Read-Only Agent Isolation" data-boundary-id="agent_sandbox">
-          <rect data-graph-role="structural-frame-label-mask" x="26" y="250" width="175" height="18" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="30" y="262.85" class="t-security" font-size="11" font-weight="600">Read-Only Agent Isolation</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="security-group" data-composition-frame-label="Read-Only Agent Isolation (&lt;10 MiB)" data-boundary-id="agent_sandbox">
+          <rect data-graph-role="structural-frame-label-mask" x="26" y="219" width="241" height="18" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="30" y="231.85" class="t-security" font-size="11" font-weight="600">Read-Only Agent Isolation (&lt;10 MiB)</text>
         </g>
 
         <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="security-group" data-composition-frame-label="karon-server Trust Boundary" data-boundary-id="server_trust">
@@ -1528,44 +1647,44 @@ dispatch_integrations · api → integrations · Alerts, MCP &amp; syncs — Dis
           <text data-boundary-label="" x="627.9" y="54.85" class="t-security" font-size="11" font-weight="600">karon-server Trust Boundary</text>
         </g>
 
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="region" data-composition-frame-label="External Dependencies" data-boundary-id="external_deps" data-frame-tone="external">
-          <rect data-graph-role="structural-frame-label-mask" x="1190.4" y="26" width="183.2" height="24" rx="8" class="c-mask"/>
-          <text data-boundary-label="" x="1282" y="42.2" class="t-cloud" font-size="12" text-anchor="middle" font-weight="600">External Dependencies</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="region" data-composition-frame-label="External &amp; Human-in-the-Loop Surfaces" data-boundary-id="external_deps" data-frame-tone="external">
+          <rect data-graph-role="structural-frame-label-mask" x="1154" y="26" width="255.99999999999997" height="24" rx="8" class="c-mask"/>
+          <text data-boundary-label="" x="1282" y="41.745" class="t-cloud" font-size="10.7" text-anchor="middle" textLength="235.99999999999997" lengthAdjust="spacingAndGlyphs" font-weight="600">External &amp; Human-in-the-Loop Surfaces</text>
         </g>
 
         <!-- Legend -->
-        <line x1="40" y1="596" x2="1396" y2="596" class="grid-footer-rule"/>
+        <line x1="40" y1="722" x2="1396" y2="722" class="grid-footer-rule"/>
         <g data-legend="">
-          <text x="40" y="624" class="t-muted" font-size="12" font-weight="650">Legend</text>
-          <g data-legend-semantic-kind="frontend" data-legend-x="99" data-legend-baseline="624" data-legend-width="93">
-            <rect x="99" y="615" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
-            <text x="121" y="624" class="t-muted" font-size="10" font-weight="500">Frontend</text>
+          <text x="40" y="750" class="t-muted" font-size="12" font-weight="650">Legend</text>
+          <g data-legend-semantic-kind="frontend" data-legend-x="99" data-legend-baseline="750" data-legend-width="93">
+            <rect x="99" y="741" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
+            <text x="121" y="750" class="t-muted" font-size="10" font-weight="500">Frontend</text>
           </g>
-          <g data-legend-semantic-kind="backend" data-legend-x="214" data-legend-baseline="624" data-legend-width="87">
-            <rect x="214" y="615" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
-            <text x="236" y="624" class="t-muted" font-size="10" font-weight="500">Backend</text>
-            <g class="legend-static-badge" data-legend-static-count="2" aria-hidden="true"><rect x="278" y="614" width="14" height="14" rx="7" fill="rgba(148,163,184,0.14)" stroke="rgba(148,163,184,0.28)" stroke-width="0.75"/><text x="285.0" y="623.5" class="t-muted" font-size="9" font-weight="600" text-anchor="middle">2</text></g>
+          <g data-legend-semantic-kind="backend" data-legend-x="214" data-legend-baseline="750" data-legend-width="87">
+            <rect x="214" y="741" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
+            <text x="236" y="750" class="t-muted" font-size="10" font-weight="500">Backend</text>
+            <g class="legend-static-badge" data-legend-static-count="3" aria-hidden="true"><rect x="278" y="740" width="14" height="14" rx="7" fill="rgba(148,163,184,0.14)" stroke="rgba(148,163,184,0.28)" stroke-width="0.75"/><text x="285.0" y="749.5" class="t-muted" font-size="9" font-weight="600" text-anchor="middle">3</text></g>
           </g>
-          <g data-legend-semantic-kind="database" data-legend-x="323" data-legend-baseline="624" data-legend-width="93">
-            <rect x="323" y="615" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
-            <text x="345" y="624" class="t-muted" font-size="10" font-weight="500">Database</text>
+          <g data-legend-semantic-kind="database" data-legend-x="323" data-legend-baseline="750" data-legend-width="93">
+            <rect x="323" y="741" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
+            <text x="345" y="750" class="t-muted" font-size="10" font-weight="500">Database</text>
           </g>
-          <g data-legend-semantic-kind="cloud" data-legend-x="438" data-legend-baseline="624" data-legend-width="74">
-            <rect x="438" y="615" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
-            <text x="460" y="624" class="t-muted" font-size="10" font-weight="500">Cloud</text>
+          <g data-legend-semantic-kind="cloud" data-legend-x="438" data-legend-baseline="750" data-legend-width="74">
+            <rect x="438" y="741" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
+            <text x="460" y="750" class="t-muted" font-size="10" font-weight="500">Cloud</text>
           </g>
-          <g data-legend-semantic-kind="security" data-legend-x="534" data-legend-baseline="624" data-legend-width="93">
-            <rect x="534" y="615" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
-            <text x="556" y="624" class="t-muted" font-size="10" font-weight="500">Security</text>
+          <g data-legend-semantic-kind="security" data-legend-x="534" data-legend-baseline="750" data-legend-width="93">
+            <rect x="534" y="741" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
+            <text x="556" y="750" class="t-muted" font-size="10" font-weight="500">Security</text>
           </g>
-          <g data-legend-semantic-kind="messagebus" data-legend-x="649" data-legend-baseline="624" data-legend-width="74">
-            <rect x="649" y="615" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
-            <text x="671" y="624" class="t-muted" font-size="10" font-weight="500">Agent</text>
-            <g class="legend-static-badge" data-legend-static-count="1" aria-hidden="true"><rect x="702" y="614" width="14" height="14" rx="7" fill="rgba(148,163,184,0.14)" stroke="rgba(148,163,184,0.28)" stroke-width="0.75"/><text x="709.0" y="623.5" class="t-muted" font-size="9" font-weight="600" text-anchor="middle">1</text></g>
+          <g data-legend-semantic-kind="messagebus" data-legend-x="649" data-legend-baseline="750" data-legend-width="74">
+            <rect x="649" y="741" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
+            <text x="671" y="750" class="t-muted" font-size="10" font-weight="500">Agent</text>
+            <g class="legend-static-badge" data-legend-static-count="1" aria-hidden="true"><rect x="702" y="740" width="14" height="14" rx="7" fill="rgba(148,163,184,0.14)" stroke="rgba(148,163,184,0.28)" stroke-width="0.75"/><text x="709.0" y="749.5" class="t-muted" font-size="9" font-weight="600" text-anchor="middle">1</text></g>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-x="745" data-legend-baseline="624" data-legend-width="93">
-            <rect x="745" y="615" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
-            <text x="767" y="624" class="t-muted" font-size="10" font-weight="500">External</text>
+          <g data-legend-semantic-kind="external" data-legend-x="745" data-legend-baseline="750" data-legend-width="93">
+            <rect x="745" y="741" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+            <text x="767" y="750" class="t-muted" font-size="10" font-weight="500">External</text>
           </g>
         </g>
-      <text x="16" y="669" style="white-space: pre; font-size: 13px; fill: var(--text);">1. inspect_targets · targets → agent — Read-only inspect — ProcessCrawler.Crawl and SBOMCollector observe running processes, ports, TLS certs, and served directories without muta</text><text x="16" y="688" style="white-space: pre; font-size: 13px; fill: var(--text);">ting target workloads.</text><text x="16" y="715" style="white-space: pre; font-size: 13px; fill: var(--text);">2. submit_snapshot · agent → api — Gzipped snapshot (mTLS) — Client.Submit compresses the redacted CycloneDX 1.5 and runtime snapshot with gzip and POSTs to /api/v1/snapshots wit</text><text x="16" y="734" style="white-space: pre; font-size: 13px; fill: var(--text);">h Bearer auth and optional mTLS.</text><text x="16" y="761" style="white-space: pre; font-size: 13px; fill: var(--text);">3. verify_auth · api → tls_auth — Verify mTLS / OIDC / RBAC — Every ingest and read route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSRF checks, and R</text><text x="16" y="780" style="white-space: pre; font-size: 13px; fill: var(--text);">BAC AccessContext scoping.</text><text x="16" y="807" style="white-space: pre; font-size: 13px; fill: var(--text);">4. reject_unauth · tls_auth → api — 401 / 403 deny — Missing mTLS certificates, invalid Bearer tokens, CSRF failures, or SCIM-revoked accounts are rejected before handlers touch </text><text x="16" y="826" style="white-space: pre; font-size: 13px; fill: var(--text);">storage.</text><text x="16" y="853" style="white-space: pre; font-size: 13px; fill: var(--text);">5. persist_snapshot · api → store — IngestSnapshot tx — handleIngestSnapshot validates payload bounds and commits apps, hosts, processes, SBOM components, TLS certs, edges, and f</text><text x="16" y="872" style="white-space: pre; font-size: 13px; fill: var(--text);">indings inside one transaction.</text><text x="16" y="899" style="white-space: pre; font-size: 13px; fill: var(--text);">6. read_purls · store → enricher — Distinct PURLs — After commit, TriggerAsyncSync runs syncAllWithComponents and reads ListUniqueQueryableComponents so enrichment is deduplicate</text><text x="16" y="918" style="white-space: pre; font-size: 13px; fill: var(--text);">d across the fleet.</text><text x="16" y="945" style="white-space: pre; font-size: 13px; fill: var(--text);">7. query_feeds · enricher → feeds — Batch OSV / KEV / EOL — Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV catalog, EPSS scores, and optional endoflife.date re</text><text x="16" y="964" style="white-space: pre; font-size: 13px; fill: var(--text);">fresh with offline fallback.</text><text x="16" y="991" style="white-space: pre; font-size: 13px; fill: var(--text);">8. write_cves · enricher → store — Save CVE &amp; KEV links — Stores matched vulnerability records and KEV flags back into the inventory database for overview, attack-path, and compl</text><text x="16" y="1010" style="white-space: pre; font-size: 13px; fill: var(--text);">iance queries.</text><text x="16" y="1037" style="white-space: pre; font-size: 13px; fill: var(--text);">9. query_console · console → api — Fetch landscape JSON — Web Console fetches RBAC-scoped overview, apps, SBOM diffs, attack paths, and vulnerabilities via getJSON against same-o</text><text x="16" y="1056" style="white-space: pre; font-size: 13px; fill: var(--text);">rigin /api/v1/* endpoints.</text><text x="16" y="1083" style="white-space: pre; font-size: 13px; fill: var(--text);">10. write_audit · api → audit — Append audit event — Records auth denials, snapshot ingestions, VEX changes, and MCP calls into the SHA-256 hash-chained AuditLogger.</text><text x="16" y="1110" style="white-space: pre; font-size: 13px; fill: var(--text);">11. oidc_exchange · tls_auth → idp — OIDC discovery &amp; login — AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration with URL v</text><text x="16" y="1129" style="white-space: pre; font-size: 13px; fill: var(--text);">alidation.</text><text x="16" y="1156" style="white-space: pre; font-size: 13px; fill: var(--text);">12. dispatch_integrations · api → integrations — Alerts, MCP &amp; syncs — Dispatches async drift/TLS/KEV alerts via AlertNotifier.NotifyOperationalAlerts and serves read-only MCP to</text><text x="16" y="1175" style="white-space: pre; font-size: 13px; fill: var(--text);">ols and Renovate presets.</text><text x="16" y="1202" style="white-space: pre; font-size: 13px; fill: var(--text);">13. targets — Target Workloads — Live processes, listening ports, K8s pod metadata, TLS certificates, and agentless z/OSMF, vCenter, and cloud PaaS targets observed without mutat</text><text x="16" y="1221" style="white-space: pre; font-size: 13px; fill: var(--text);">ing workloads.</text><text x="16" y="1248" style="white-space: pre; font-size: 13px; fill: var(--text);">14. agent — karon-agent — Single static zero-CGO daemon running ProcessCrawler.Crawl, SBOMCollector, RedactCmdline, TLS/posture audits, and gzipped Client.Submit with optional di</text><text x="16" y="1267" style="white-space: pre; font-size: 13px; fill: var(--text);">sk spool.</text><text x="16" y="1294" style="white-space: pre; font-size: 13px; fill: var(--text);">15. console — Web Console — Browser SPA lazy-loading landscape overview, apps, SBOM diff, vulnerabilities, topology, compliance, policies, and posture views over same-origin /api</text><text x="16" y="1313" style="white-space: pre; font-size: 13px; fill: var(--text);">/v1/* JSON.</text><text x="16" y="1340" style="white-space: pre; font-size: 13px; fill: var(--text);">16. tls_auth — mTLS, OIDC &amp; RBAC — Enforces TLS 1.2+/1.3 and optional X.509 client certificates via BuildServerTLSConfig, OIDC/Google SSO sessions, instant SCIM revocation, CSRF </text><text x="16" y="1359" style="white-space: pre; font-size: 13px; fill: var(--text);">checks, and RBAC AccessContext.</text><text x="16" y="1386" style="white-space: pre; font-size: 13px; fill: var(--text);">17. api — karon-server API — Central HTTP server handling bounded snapshot ingestion, rate-limited query endpoints, Prometheus /metrics, read-only MCP JSON-RPC, webhook dispatch,</text><text x="16" y="1405" style="white-space: pre; font-size: 13px; fill: var(--text);"> and static SPA assets.</text><text x="16" y="1432" style="white-space: pre; font-size: 13px; fill: var(--text);">18. audit — SIEM Audit Log — AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records to an in-memory ring buffer and optional JSONL file for Splunk, Datadog, o</text><text x="16" y="1451" style="white-space: pre; font-size: 13px; fill: var(--text);">r Elastic ingestion.</text><text x="16" y="1478" style="white-space: pre; font-size: 13px; fill: var(--text);">19. store — Inventory Store — Dual-dialect persistence via OpenStore (pure-Go SQLite WAL or PostgreSQL pgx with EnsurePostgresRLS and ApplyPostgresTenantSession) storing apps, ho</text><text x="16" y="1497" style="white-space: pre; font-size: 13px; fill: var(--text);">sts, SBOMs, edges, certs, VEX, and CVEs.</text><text x="16" y="1524" style="white-space: pre; font-size: 13px; fill: var(--text);">20. enricher — CVE &amp; EOL Engine — CVEEnricher deduplicates distinct component PURLs across the store and runs debounced async OSV.dev batch queries, optional Anchore Grype scans,</text><text x="16" y="1543" style="white-space: pre; font-size: 13px; fill: var(--text);"> CISA KEV refresh, EPSS scoring, and EOL sync.</text><text x="16" y="1570" style="white-space: pre; font-size: 13px; fill: var(--text);">21. idp — OIDC &amp; SCIM IdP — Provider-agnostic OIDC Discovery endpoints for operator SSO login and optional SCIM 2.0 user/group sync with instant access revocation.</text><text x="16" y="1597" style="white-space: pre; font-size: 13px; fill: var(--text);">22. integrations — Ecosystem &amp; AI Tools — Outbound drift/KEV webhooks via AlertNotifier plus inbound/outbound connectors for Slack, Teams, ServiceNow, Jira, PagerDuty, DX, Mend R</text><text x="16" y="1616" style="white-space: pre; font-size: 13px; fill: var(--text);">enovate, and MCP coding agents.</text><text x="16" y="1643" style="white-space: pre; font-size: 13px; fill: var(--text);">23. feeds — Intel Feeds &amp; Grype — Open vulnerability and lifecycle sources queried on demand or on schedule with graceful offline fallback when air-gapped.</text></svg>
+      <text x="16" y="795" style="white-space: pre; font-size: 13px; fill: var(--text);">1. inspect_targets · targets → agent — Read-only inspect — ProcessCrawler.Crawl, SBOMCollector, CollectTLSCerts, classifyAIRuntime, and AuditDeepHardening observe hosts and workl</text><text x="16" y="814" style="white-space: pre; font-size: 13px; fill: var(--text);">oads without ever mutating target state.</text><text x="16" y="841" style="white-space: pre; font-size: 13px; fill: var(--text);">2. submit_snapshot · agent → api — Gzipped snapshot (mTLS) — Client.Submit compresses the on-host redacted CycloneDX 1.5/1.6 SBOM, CBOM, ML-BOM, and posture snapshot with gzip an</text><text x="16" y="860" style="white-space: pre; font-size: 13px; fill: var(--text);">d POSTs to /api/v1/snapshots with mTLS and bounded disk spool.</text><text x="16" y="887" style="white-space: pre; font-size: 13px; fill: var(--text);">3. query_console · console → api — Fetch landscape &amp; VEX — Web Console queries RBAC-scoped overview rollups, OTel attack paths, CBOM, AI Radar, VEX Draft Queue, and Time-Travel D</text><text x="16" y="906" style="white-space: pre; font-size: 13px; fill: var(--text);">iff via same-origin /api/v1/* endpoints.</text><text x="16" y="933" style="white-space: pre; font-size: 13px; fill: var(--text);">4. verify_auth · api → tls_auth — Verify mTLS / OIDC / RBAC — Every ingest, OTLP, MCP, and console route enforces mTLS/Bearer tokens or OIDC session cookies, SCIM revocation, CSR</text><text x="16" y="952" style="white-space: pre; font-size: 13px; fill: var(--text);">F Origin checks, RBAC scoping, and Postgres RLS tenant context.</text><text x="16" y="979" style="white-space: pre; font-size: 13px; fill: var(--text);">5. reject_unauth · tls_auth → api — 401 / 403 deny — Missing mTLS client certificates, invalid Bearer keys, CSRF failures, or SCIM-revoked accounts are rejected fail-closed befor</text><text x="16" y="998" style="white-space: pre; font-size: 13px; fill: var(--text);">e touching storage.</text><text x="16" y="1025" style="white-space: pre; font-size: 13px; fill: var(--text);">6. oidc_exchange · tls_auth → idp_otel — OIDC discovery &amp; SCIM — AuthManager discovers authorization, token, and userinfo endpoints from /.well-known/openid-configuration and syn</text><text x="16" y="1044" style="white-space: pre; font-size: 13px; fill: var(--text);">cs SCIM 2.0 revocations.</text><text x="16" y="1071" style="white-space: pre; font-size: 13px; fill: var(--text);">7. ingest_otel · idp_otel → api — OTLP/HTTP RPS metrics — OpenTelemetry Collectors stream live HTTP/gRPC service request rates to POST /api/v1/otel/metrics after bearer/mTLS auth</text><text x="16" y="1090" style="white-space: pre; font-size: 13px; fill: var(--text);">entication for attack-path traffic correlation.</text><text x="16" y="1117" style="white-space: pre; font-size: 13px; fill: var(--text);">8. write_audit · api → audit — Append audit event — Records auth denials, snapshot ingestions, VEX approvals, PR bot runs, intel bundle imports, and MCP calls into the SHA-256 ha</text><text x="16" y="1136" style="white-space: pre; font-size: 13px; fill: var(--text);">sh-chained AuditLogger.</text><text x="16" y="1163" style="white-space: pre; font-size: 13px; fill: var(--text);">9. persist_snapshot · api → store — Ingest tx &amp; &lt;1ms rollups — handleIngestSnapshot and handleIngestOTelMetrics commit snapshots and OTel RPS metrics atomically, invalidating O(1</text><text x="16" y="1182" style="white-space: pre; font-size: 13px; fill: var(--text);">) dirty flags for &lt;1ms p99 materialized fleet rollups.</text><text x="16" y="1209" style="white-space: pre; font-size: 13px; fill: var(--text);">10. dispatch_bots · api → bots — PR, SOC &amp; VEX routes — Routes remediation PR generation, Slack/Teams webhook events and slash commands, and VEX draft workflows through RBAC-scop</text><text x="16" y="1228" style="white-space: pre; font-size: 13px; fill: var(--text);">ed guardrailed handlers.</text><text x="16" y="1255" style="white-space: pre; font-size: 13px; fill: var(--text);">11. vex_guard · bots → store — VEX drafts &amp; 409 guard — VEX Assistant isolates proposals in vex_drafts and enforces a fail-closed HTTP 409 Conflict guard blocking approval whenev</text><text x="16" y="1274" style="white-space: pre; font-size: 13px; fill: var(--text);">er a CVE is confirmed loaded in live process memory.</text><text x="16" y="1301" style="white-space: pre; font-size: 13px; fill: var(--text);">12. hitl_actions · bots → hitl — Signed replies &amp; draft PR — Dispatches validated Slack hooks.slack.com response_url replies, Teams adaptive cards, human-merge-only GitHub/GitLab</text><text x="16" y="1320" style="white-space: pre; font-size: 13px; fill: var(--text);"> PRs, and opt-in SSRF-guarded BYO-LLM summaries.</text><text x="16" y="1347" style="white-space: pre; font-size: 13px; fill: var(--text);">13. hitl_inbound · hitl → bots — HMAC callbacks &amp; slash — Verifies Slack X-Slack-Signature timestamps and Teams HMAC Authorization headers on every inbound command or interactive</text><text x="16" y="1366" style="white-space: pre; font-size: 13px; fill: var(--text);"> fix callback before executing actions.</text><text x="16" y="1393" style="white-space: pre; font-size: 13px; fill: var(--text);">14. mcp_tools · hitl → api — 14 read-only MCP tools — Claude Code, Copilot, and enterprise IDEs invoke 14 read-only RBAC-scoped MCP JSON-RPC tools (overview, loaded CVEs, attack </text><text x="16" y="1412" style="white-space: pre; font-size: 13px; fill: var(--text);">paths, CBOM, AI Radar, top fixes) over POST /api/v1/mcp.</text><text x="16" y="1439" style="white-space: pre; font-size: 13px; fill: var(--text);">15. read_purls · store → enricher — Distinct PURLs — After snapshot commit, TriggerAsyncSync runs syncAllWithComponents over deduplicated fleet PURLs via ListUniqueQueryableCompo</text><text x="16" y="1458" style="white-space: pre; font-size: 13px; fill: var(--text);">nents.</text><text x="16" y="1485" style="white-space: pre; font-size: 13px; fill: var(--text);">16. write_cves · enricher → store — Save CVE, KEV &amp; EOL — Writes matched CVEs, CISA KEV flags, EPSS scores, EOL evaluations, and imported Ed25519 offline intel bundles back to th</text><text x="16" y="1504" style="white-space: pre; font-size: 13px; fill: var(--text);">e store and invalidates rollups.</text><text x="16" y="1531" style="white-space: pre; font-size: 13px; fill: var(--text);">17. query_feeds · enricher → feeds — OSV / KEV / EOL / Ed25519 — Queries OSV.dev batch API, optional local Anchore Grype, CISA KEV, EPSS, and endoflife.date, or imports Ed25519-s</text><text x="16" y="1550" style="white-space: pre; font-size: 13px; fill: var(--text);">igned bundles in air-gapped networks.</text><text x="16" y="1577" style="white-space: pre; font-size: 13px; fill: var(--text);">18. targets — Target Workloads — Live processes, listening ports, K8s pods, TLS certs, AI/MCP servers, Windows IIS &amp; Linux sshd/systemd configs, and agentless z/OSMF, vCenter, an</text><text x="16" y="1596" style="white-space: pre; font-size: 13px; fill: var(--text);">d cloud PaaS targets observed read-only.</text><text x="16" y="1623" style="white-space: pre; font-size: 13px; fill: var(--text);">19. agent — karon-agent — Single static zero-CGO Go daemon (&lt;10 MiB RAM) running ProcessCrawler, SBOMCollector, CBOM/TLS PQC scanner, AI ML-BOM extractor, IIS/sshd/systemd deep h</text><text x="16" y="1642" style="white-space: pre; font-size: 13px; fill: var(--text);">ardening, RedactCmdline, and mTLS gzipped Submit with disk spool.</text><text x="16" y="1669" style="white-space: pre; font-size: 13px; fill: var(--text);">20. console — Web Console — React 19 SPA lazy-loading landscape overview, OTel live-RPS attack paths, CBOM post-quantum readiness, AI Radar, VEX Draft Queue, and Time-Travel Diff</text><text x="16" y="1688" style="white-space: pre; font-size: 13px; fill: var(--text);"> over same-origin /api/v1/* JSON.</text><text x="16" y="1715" style="white-space: pre; font-size: 13px; fill: var(--text);">21. tls_auth — mTLS, OIDC &amp; RBAC — Enforces TLS 1.2+/1.3 and optional X.509 mTLS via BuildServerTLSConfig, OIDC Discovery SSO, instant SCIM revocation, RBAC scope filtering, and </text><text x="16" y="1734" style="white-space: pre; font-size: 13px; fill: var(--text);">PostgreSQL 16 Row-Level Security tenant isolation.</text><text x="16" y="1761" style="white-space: pre; font-size: 13px; fill: var(--text);">22. api — karon-server API &amp; 14 MCP Tools — Central Go HTTP server handling bounded gzipped snapshot ingestion, OTLP/HTTP RPS metrics ingestion, rate-limited RBAC REST queries, 1</text><text x="16" y="1780" style="white-space: pre; font-size: 13px; fill: var(--text);">4 read-only MCP JSON-RPC tools, and SPA asset hosting.</text><text x="16" y="1807" style="white-space: pre; font-size: 13px; fill: var(--text);">23. audit — SIEM Audit Log — AuditLogger appends tamper-evident SHA-256 hash-chained AuditEvent records with chain verification to an in-memory ring buffer and optional JSONL fil</text><text x="16" y="1826" style="white-space: pre; font-size: 13px; fill: var(--text);">e for Splunk, Datadog, or Elastic ingestion.</text><text x="16" y="1853" style="white-space: pre; font-size: 13px; fill: var(--text);">24. bots — Remediation &amp; SOC Bots — Guardrailed automation engines: human-merge-only GitHub/GitLab PR Bot, Slack/Teams HMAC + response_url SOC Bot, fail-closed 409 VEX Assistant,</text><text x="16" y="1872" style="white-space: pre; font-size: 13px; fill: var(--text);"> and opt-in SSRF-hardened BYO-LLM / local Ollama client.</text><text x="16" y="1899" style="white-space: pre; font-size: 13px; fill: var(--text);">25. store — Inventory Store &amp; Rollups — Dual-dialect store (PostgreSQL 16 HA with PgBouncer &amp; RLS or zero-CGO SQLite WAL) persisting snapshots, vex_drafts, otel_service_metrics, </text><text x="16" y="1918" style="white-space: pre; font-size: 13px; fill: var(--text);">and &lt;1ms p99 materialized rollups for 10k-host fleets.</text><text x="16" y="1945" style="white-space: pre; font-size: 13px; fill: var(--text);">26. enricher — CVE, KEV, EOL &amp; Offline Intel — CVEEnricher deduplicates distinct PURLs for debounced OSV.dev, optional Grype, CISA KEV, EPSS, and EOL syncs, plus Ed25519-signed a</text><text x="16" y="1964" style="white-space: pre; font-size: 13px; fill: var(--text);">ir-gapped intelligence bundle import and export.</text><text x="16" y="1991" style="white-space: pre; font-size: 13px; fill: var(--text);">27. idp_otel — OIDC/SCIM IdP &amp; OTel — Provider-agnostic OIDC Discovery &amp; SCIM 2.0 identity providers (Google, Entra, Okta, Keycloak) alongside OpenTelemetry Collectors pushing OT</text><text x="16" y="2010" style="white-space: pre; font-size: 13px; fill: var(--text);">LP/HTTP live-RPS service metrics.</text><text x="16" y="2037" style="white-space: pre; font-size: 13px; fill: var(--text);">28. hitl — Slack, Teams, Git &amp; MCP — Human-in-the-loop operational surfaces: two-way signed Slack/Teams alerts and interactive fixes, human-merge-only GitHub/GitLab remediation P</text><text x="16" y="2056" style="white-space: pre; font-size: 13px; fill: var(--text);">Rs, and Claude Code / Copilot MCP clients.</text><text x="16" y="2083" style="white-space: pre; font-size: 13px; fill: var(--text);">29. feeds — Intel Feeds &amp; Grype — Open vulnerability and lifecycle feeds (OSV.dev, CISA KEV, EPSS, endoflife.date, optional local Grype) with graceful air-gap fallback via signed</text><text x="16" y="2102" style="white-space: pre; font-size: 13px; fill: var(--text);"> Ed25519 offline intel bundles.</text></svg>

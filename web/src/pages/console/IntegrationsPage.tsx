@@ -6,7 +6,9 @@ import type {
   FederationEnclavesResponse,
   IntelBundleStatusResponse,
   JiraPreviewResponse,
+  OTelServicesResponse,
   PagerDutyPreviewResponse,
+  RollupStatusResponse,
   ServiceNowPreviewResponse,
   SlackDigestResponse,
   TeamsCardResponse,
@@ -18,6 +20,7 @@ import { AuditStreamPanel } from './integrations/AuditStreamPanel';
 import { EnterpriseConnectorsGrid } from './integrations/EnterpriseConnectorsGrid';
 import { EnrollmentAndFederationPanels } from './integrations/EnrollmentAndFederationPanels';
 import { IntelBundlePanel } from './integrations/IntelBundlePanel';
+import { OtelAndRollupsPanel } from './integrations/OtelAndRollupsPanel';
 
 export function IntegrationsPage({
   canAdmin = true,
@@ -37,6 +40,8 @@ export function IntegrationsPage({
   const [enclaves, setEnclaves] = useState<FederationEnclavesResponse | null>(null);
   const [intelStatus, setIntelStatus] = useState<IntelBundleStatusResponse | null>(null);
   const [botStatus, setBotStatus] = useState<BotStatusResponse | null>(null);
+  const [otelServices, setOtelServices] = useState<OTelServicesResponse | null>(null);
+  const [rollupStatus, setRollupStatus] = useState<RollupStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
@@ -56,8 +61,10 @@ export function IntegrationsPage({
       api.listFederationEnclaves().catch(() => null),
       canAdmin ? api.getIntelBundleStatus().catch(() => null) : Promise.resolve(null),
       api.getBotStatus().catch(() => null),
+      api.getOTelServices().catch(() => null),
+      canAdmin ? api.getRollupStatus().catch(() => null) : Promise.resolve(null),
     ])
-      .then(([sl, sn, pr, au, tm, jr, pd, enc, intel, bots]) => {
+      .then(([sl, sn, pr, au, tm, jr, pd, enc, intel, bots, otel, rollups]) => {
         if (cancelled) return;
         setSlack(sl);
         setSnow(sn);
@@ -72,6 +79,16 @@ export function IntegrationsPage({
         }
         if (bots && typeof bots === 'object' && 'pr_bot_enabled' in bots) {
           setBotStatus(bots);
+        }
+        if (otel && typeof otel === 'object' && Array.isArray(otel.services)) {
+          setOtelServices(otel);
+        } else {
+          setOtelServices(null);
+        }
+        if (rollups && typeof rollups === 'object' && 'app_rollup_count' in rollups) {
+          setRollupStatus(rollups);
+        } else {
+          setRollupStatus(null);
         }
       })
       .catch((e) => {
@@ -114,6 +131,15 @@ export function IntegrationsPage({
       )}
 
       <ExecutiveBriefingBanner />
+      <OtelAndRollupsPanel
+        otelServices={otelServices}
+        rollupStatus={rollupStatus}
+        canAdmin={canAdmin}
+        copiedKey={copiedKey}
+        onCopy={copy}
+        onRollupStatusUpdated={setRollupStatus}
+        onRefreshAudit={refreshAuditIfAllowed}
+      />
       <McpServerPanel copiedKey={copiedKey} onCopy={copy} onRefreshAudit={refreshAuditIfAllowed} />
       <OrgRenovatePanel orgPreset={orgPreset} copiedKey={copiedKey} onCopy={copy} />
       <SlackSocBotPanel botStatus={botStatus} canAdmin={canAdmin} onRefreshAudit={refreshAuditIfAllowed} />

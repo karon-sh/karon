@@ -56,7 +56,7 @@ func (m *tenantIsolationSM) init(t *rapid.T, store *Store) {
 	if err != nil {
 		t.Fatalf("reset begin: %v", err)
 	}
-	for _, tbl := range []string{"processes", "components", "tls_certs", "service_edges", "security_findings", "snapshots", "change_events", "vex_statements", "agents", "apps", "hosts"} {
+	for _, tbl := range []string{"processes", "components", "tls_certs", "service_edges", "security_findings", "snapshots", "change_events", "vex_statements", "agents", "apps", "hosts", "fleet_overview_rollups", "app_summary_rollups", "topology_rollups", "otel_service_metrics"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+tbl); err != nil {
 			_ = tx.Rollback()
 			t.Fatalf("reset %s: %v", tbl, err)
@@ -65,6 +65,7 @@ func (m *tenantIsolationSM) init(t *rapid.T, store *Store) {
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("reset commit: %v", err)
 	}
+	m.store.MarkAllRollupsDirty(ctx)
 }
 
 func (m *tenantIsolationSM) IngestSnapshot(t *rapid.T) {

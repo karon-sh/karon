@@ -398,6 +398,7 @@ func (s *Store) CreateCampaign(ctx context.Context, req CreateCampaignRequest, a
 	if err != nil {
 		return nil, err
 	}
+	s.MarkRollupsDirty(ctx)
 	return s.GetCampaign(ctx, campID, acc)
 }
 
@@ -669,13 +670,14 @@ func (s *Store) UpdateCampaignOrTarget(ctx context.Context, id string, req Updat
 	if err != nil {
 		return nil, err
 	}
+	s.MarkRollupsDirty(ctx)
 	return s.GetCampaign(ctx, id, acc)
 }
 
 // DeleteCampaign deletes a remediation campaign and its targets for the active tenant.
 func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
 	tenantID := TenantFromContext(ctx)
-	return s.WithTenantTx(ctx, func(tx *sql.Tx) error {
+	err := s.WithTenantTx(ctx, func(tx *sql.Tx) error {
 		if _, err := s.txExec(ctx, tx, `DELETE FROM campaign_targets WHERE tenant_id = ? AND campaign_id = ?`, tenantID, id); err != nil {
 			return err
 		}
@@ -688,6 +690,10 @@ func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.MarkRollupsDirty(ctx)
+	}
+	return err
 }
 
 type verifiedTargetState struct {
@@ -797,6 +803,7 @@ func (s *Store) VerifyCampaign(ctx context.Context, id string, acc AccessContext
 	if err != nil {
 		return nil, err
 	}
+	s.MarkRollupsDirty(ctx)
 
 	updated, err := s.GetCampaign(ctx, id, acc)
 	if err != nil {

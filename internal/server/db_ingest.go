@@ -84,6 +84,7 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
+	s.MarkRollupsDirty(ctx)
 	// Automatically verify any active/completed remediation campaigns targeting the ingested app(s)
 	for aid := range appsToUpsert {
 		s.VerifyCampaignsForApp(ctx, aid)

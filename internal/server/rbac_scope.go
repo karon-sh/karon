@@ -510,12 +510,15 @@ func FilterTopologyForAccess(resp *ServiceTopologyResponse, acc AccessContext) *
 		}
 	}
 	keptNodes := make([]TopologyNode, 0, len(keptNodeIDs))
-	totalServices, datastoreCount := 0, 0
+	totalServices, datastoreCount, otelCorrelated := 0, 0, 0
 	for _, n := range resp.Nodes {
 		if keptNodeIDs[n.ID] {
 			keptNodes = append(keptNodes, n)
 			if n.Kind == "app" {
 				totalServices++
+				if n.OTelServiceName != "" || n.TrafficTier != "" {
+					otelCorrelated++
+				}
 			} else {
 				datastoreCount++
 			}
@@ -538,12 +541,13 @@ func FilterTopologyForAccess(resp *ServiceTopologyResponse, acc AccessContext) *
 		}
 	}
 	return &ServiceTopologyResponse{
-		Nodes:          keptNodes,
-		Edges:          keptEdges,
-		AttackPaths:    keptPaths,
-		TotalServices:  totalServices,
-		TotalEdges:     len(keptEdges),
-		DatastoreCount: datastoreCount,
+		Nodes:               keptNodes,
+		Edges:               keptEdges,
+		AttackPaths:         keptPaths,
+		TotalServices:       totalServices,
+		TotalEdges:          len(keptEdges),
+		DatastoreCount:      datastoreCount,
+		OTelCorrelatedCount: otelCorrelated,
 	}
 }
 

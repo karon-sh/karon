@@ -270,3 +270,41 @@ func TestBuildServerRuntimeAndCLIModes(t *testing.T) {
 		t.Fatalf("expected signature_verified=true in import output: %s", impOut.String())
 	}
 }
+
+func TestParseServerConfig_V220RollupsAndOTelFlags(t *testing.T) {
+	// Defaults: rollups enabled, OTel TTL 1h
+	cfg, err := parseServerConfig(nil, mapGetenv(nil))
+	if err != nil {
+		t.Fatalf("parseServerConfig default: %v", err)
+	}
+	if !cfg.enableMaterializedRollups || cfg.otelMetricsTTL != time.Hour {
+		t.Fatalf("unexpected defaults: rollups=%v ttl=%s", cfg.enableMaterializedRollups, cfg.otelMetricsTTL)
+	}
+
+	// Env overrides
+	cfgEnv, err := parseServerConfig(nil, mapGetenv(map[string]string{
+		"KARON_ENABLE_MATERIALIZED_ROLLUPS": "false",
+		"KARON_OTEL_METRICS_TTL":            "30m",
+	}))
+	if err != nil {
+		t.Fatalf("parseServerConfig env: %v", err)
+	}
+	if cfgEnv.enableMaterializedRollups || cfgEnv.otelMetricsTTL != 30*time.Minute {
+		t.Fatalf("unexpected env overrides: rollups=%v ttl=%s", cfgEnv.enableMaterializedRollups, cfgEnv.otelMetricsTTL)
+	}
+
+	// CLI flag overrides env
+	cfgCLI, err := parseServerConfig([]string{
+		"--enable-materialized-rollups=true",
+		"--otel-metrics-ttl=2h",
+	}, mapGetenv(map[string]string{
+		"KARON_ENABLE_MATERIALIZED_ROLLUPS": "false",
+		"KARON_OTEL_METRICS_TTL":            "30m",
+	}))
+	if err != nil {
+		t.Fatalf("parseServerConfig cli: %v", err)
+	}
+	if !cfgCLI.enableMaterializedRollups || cfgCLI.otelMetricsTTL != 2*time.Hour {
+		t.Fatalf("unexpected cli overrides: rollups=%v ttl=%s", cfgCLI.enableMaterializedRollups, cfgCLI.otelMetricsTTL)
+	}
+}

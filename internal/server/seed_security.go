@@ -345,6 +345,16 @@ func seedDemoSecurityData(ctx context.Context, store *Store, now time.Time) erro
 		DueDate:      now.Add(30 * 24 * time.Hour).Format("2006-01-02"),
 	}, AccessContext{}, "secops-lead@example.org")
 
+	// Seed realistic OpenTelemetry service RPS/error/latency metrics so Attack Paths demonstrate live traffic ranking out of the box
+	_, _ = store.UpsertOTelServiceMetrics(ctx, []parsedOTelCandidate{
+		{metric: OTelServiceMetric{ServiceName: "storefront-web", AppID: "storefront-web::prod", Environment: "prod", RPS: 2480.5, ErrorRatePct: 0.8, P95LatencyMS: 42.3, Source: "otlp"}},
+		{metric: OTelServiceMetric{ServiceName: "order-fulfilment-api", AppID: "order-fulfilment-api::prod", Environment: "prod", RPS: 1420.0, ErrorRatePct: 1.2, P95LatencyMS: 68.4, Source: "otlp"}},
+		{metric: OTelServiceMetric{ServiceName: "checkout-gateway", AppID: "checkout-gateway::prod", Environment: "prod", RPS: 890.2, ErrorRatePct: 0.4, P95LatencyMS: 31.5, Source: "otlp"}},
+		{metric: OTelServiceMetric{ServiceName: "warehouse-erp-legacy", AppID: "warehouse-erp-legacy::prod", Environment: "prod", RPS: 315.8, ErrorRatePct: 2.9, P95LatencyMS: 412.0, Source: "otlp"}},
+		{metric: OTelServiceMetric{ServiceName: "pricing-ml-engine", AppID: "pricing-ml-engine::prod", Environment: "prod", RPS: 64.5, ErrorRatePct: 0.3, P95LatencyMS: 185.0, Source: "otlp"}},
+		{metric: OTelServiceMetric{ServiceName: "loyalty-bff-api", AppID: "loyalty-bff-api::staging", Environment: "staging", RPS: 0, ErrorRatePct: 0, P95LatencyMS: 0, Source: "otlp"}},
+	})
+
 	// Seed 14-day historical daily_metrics burn-down trend (showing steady EOL & CVE remediation)
 	ovNow, _ := store.GetOverview(ctx)
 	for offset := 14; offset >= 1; offset-- {

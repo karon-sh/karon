@@ -571,6 +571,9 @@ func (s *Store) UpsertVulnerabilityOnly(ctx context.Context, adv IntelAdvisoryRe
 			updated_at=excluded.updated_at
 	`, adv.ID, string(aliasesJSON), adv.Severity, adv.CVSSScore, adv.Summary, adv.Details, string(refsJSON),
 		adv.PublishedAt, firstNonEmpty(adv.Source, "intel-bundle"), isKEVInt, epssScore, epssPct, nowStr)
+	if err == nil {
+		s.MarkAllRollupsDirty(ctx)
+	}
 	return err
 }
 

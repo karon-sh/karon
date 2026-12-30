@@ -16,6 +16,13 @@ import (
 
 // ListApps returns all discovered applications with runtime, host, and CVE rollups.
 func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search string) ([]AppSummary, error) {
+	if s.RollupsEnabled {
+		return s.listAppsFromRollup(ctx, envFilter, teamFilter, search)
+	}
+	return s.listAppsDirect(ctx, envFilter, teamFilter, search)
+}
+
+func (s *Store) listAppsDirect(ctx context.Context, envFilter, teamFilter, search string) ([]AppSummary, error) {
 	tenantID := TenantFromContext(ctx)
 	query, args := buildListAppsQuery(tenantID, envFilter, teamFilter, search)
 

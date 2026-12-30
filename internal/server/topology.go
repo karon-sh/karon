@@ -4,26 +4,33 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
+	"time"
 )
 
 // TopologyNode represents either a monitored application or a discovered downstream datastore/external service.
 type TopologyNode struct {
-	ID           string   `json:"id"`
-	Label        string   `json:"label"`
-	Kind         string   `json:"kind"` // app, datastore, external
-	Environment  string   `json:"environment,omitempty"`
-	Team         string   `json:"team,omitempty"`
-	BusinessUnit string   `json:"business_unit,omitempty"`
-	Criticality  string   `json:"criticality,omitempty"`
-	Exposure     string   `json:"exposure,omitempty"` // internet-exposed, network-exposed, local-only
-	Runtimes     []string `json:"runtimes,omitempty"`
-	CriticalCVEs int      `json:"critical_cves"`
-	KEVCount     int      `json:"kev_count"`
-	PostureCount int      `json:"posture_count"`
-	HasEOL       bool     `json:"has_eol"`
-	RiskTier     string   `json:"risk_tier"` // critical, high, medium, clean
+	ID              string   `json:"id"`
+	Label           string   `json:"label"`
+	Kind            string   `json:"kind"` // app, datastore, external
+	Environment     string   `json:"environment,omitempty"`
+	Team            string   `json:"team,omitempty"`
+	BusinessUnit    string   `json:"business_unit,omitempty"`
+	Criticality     string   `json:"criticality,omitempty"`
+	Exposure        string   `json:"exposure,omitempty"` // internet-exposed, network-exposed, local-only
+	Runtimes        []string `json:"runtimes,omitempty"`
+	CriticalCVEs    int      `json:"critical_cves"`
+	KEVCount        int      `json:"kev_count"`
+	PostureCount    int      `json:"posture_count"`
+	HasEOL          bool     `json:"has_eol"`
+	RiskTier        string   `json:"risk_tier"` // critical, high, medium, clean
+	OTelServiceName string   `json:"otel_service_name,omitempty"`
+	RequestRateRPS  float64  `json:"request_rate_rps,omitempty"`
+	ErrorRatePct    float64  `json:"error_rate_pct,omitempty"`
+	P95LatencyMS    float64  `json:"p95_latency_ms,omitempty"`
+	TrafficTier     string   `json:"traffic_tier,omitempty"` // high, active, idle
 }
 
 // TopologyEdge represents a live observed TCP dependency between two nodes.
@@ -38,38 +45,68 @@ type TopologyEdge struct {
 
 // AttackPath describes an active blast-radius chain from an exposed or KEV-affected entry point to a Tier-1 service or datastore.
 type AttackPath struct {
-	ID          string   `json:"id"`
-	Severity    string   `json:"severity"` // CRITICAL, HIGH
-	EntryAppID  string   `json:"entry_app_id"`
-	EntryLabel  string   `json:"entry_label"`
-	TargetLabel string   `json:"target_label"`
-	NodeIDs     []string `json:"node_ids"`
-	Summary     string   `json:"summary"`
-	Reason      string   `json:"reason"`
+	ID                string   `json:"id"`
+	Severity          string   `json:"severity"` // CRITICAL, HIGH
+	EntryAppID        string   `json:"entry_app_id"`
+	EntryLabel        string   `json:"entry_label"`
+	TargetLabel       string   `json:"target_label"`
+	NodeIDs           []string `json:"node_ids"`
+	Summary           string   `json:"summary"`
+	Reason            string   `json:"reason"`
+	EntryRPS          float64  `json:"entry_rps,omitempty"`
+	EntryErrorRatePct float64  `json:"entry_error_rate_pct,omitempty"`
+	EntryTrafficTier  string   `json:"entry_traffic_tier,omitempty"`
+	TrafficRankScore  float64  `json:"traffic_rank_score,omitempty"`
 }
 
 // ServiceTopologyResponse powers the interactive Live Dependency & Attack-Path Graph.
 type ServiceTopologyResponse struct {
-	Nodes          []TopologyNode `json:"nodes"`
-	Edges          []TopologyEdge `json:"edges"`
-	AttackPaths    []AttackPath   `json:"attack_paths"`
-	TotalServices  int            `json:"total_services"`
-	TotalEdges     int            `json:"total_edges"`
-	DatastoreCount int            `json:"datastore_count"`
+	Nodes               []TopologyNode `json:"nodes"`
+	Edges               []TopologyEdge `json:"edges"`
+	AttackPaths         []AttackPath   `json:"attack_paths"`
+	TotalServices       int            `json:"total_services"`
+	TotalEdges          int            `json:"total_edges"`
+	DatastoreCount      int            `json:"datastore_count"`
+	OTelCorrelatedCount int            `json:"otel_correlated_count"`
 }
 
 // GetServiceTopology builds the live service-to-service & datastore dependency graph plus blast-radius attack paths.
 func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyResponse, error) {
-	apps, err := s.ListApps(ctx, "", "", "")
+	if s.RollupsEnabled {
+		return s.getServiceTopologyFromRollup(ctx)
+	}
+	return s.getServiceTopologyDirect(ctx)
+}
+
+func (s *Store) getServiceTopologyDirect(ctx context.Context) (*ServiceTopologyResponse, error) {
+	apps, err := s.listAppsDirect(ctx, "", "", "")
 	if err != nil {
 		return nil, err
 	}
+	topo, _, err := s.getServiceTopologyDirectWithApps(ctx, apps)
+	return topo, err
+}
+
+func (s *Store) getServiceTopologyDirectWithApps(ctx context.Context, apps []AppSummary) (*ServiceTopologyResponse, time.Time, error) {
 	vulns, _ := s.ListVulnerabilities(ctx, "", "", "")
 	posture, _ := s.GetPostureSummary(ctx, "", "")
 
 	tenantID := TenantFromContext(ctx)
 	ipToApp, hostToApp := s.loadHostToAppMaps(ctx, tenantID)
 	nodeMap := indexTopologyNodes(apps, vulns, posture)
+
+	otelByApp, earliestOTel := s.loadActiveOTelByApp(ctx, tenantID)
+	otelCorrelated := 0
+	for appID, agg := range otelByApp {
+		if n, ok := nodeMap[appID]; ok {
+			n.OTelServiceName = agg.serviceName
+			n.RequestRateRPS = agg.rps
+			n.ErrorRatePct = agg.errorRatePct
+			n.P95LatencyMS = agg.p95LatencyMS
+			n.TrafficTier = agg.trafficTier
+			otelCorrelated++
+		}
+	}
 
 	edges, adj := s.mergeObservedEdges(ctx, tenantID, apps, nodeMap, ipToApp, hostToApp)
 	attackPaths, attackEdgeIDs := findAttackPathsBFS(nodeMap, adj)
@@ -84,13 +121,14 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 	finalizeAttackPaths(attackPaths)
 
 	return &ServiceTopologyResponse{
-		Nodes:          nodes,
-		Edges:          edges,
-		AttackPaths:    attackPaths,
-		TotalServices:  len(apps),
-		TotalEdges:     len(edges),
-		DatastoreCount: datastores,
-	}, nil
+		Nodes:               nodes,
+		Edges:               edges,
+		AttackPaths:         attackPaths,
+		TotalServices:       len(apps),
+		TotalEdges:          len(edges),
+		DatastoreCount:      datastores,
+		OTelCorrelatedCount: otelCorrelated,
+	}, earliestOTel, nil
 }
 
 func (s *Store) loadHostToAppMaps(ctx context.Context, tenantID string) (map[string]string, map[string]string) {
@@ -391,6 +429,10 @@ func recordAttackPathIfSensitive(start, tgt *TopologyNode, nextPath, nextEdges [
 		sev = "CRITICAL"
 		reason = fmt.Sprintf("Actively exploited CISA KEV (%d) on entry workload with live path to %s", start.KEVCount, tgt.Label)
 	}
+	if start.RequestRateRPS > 0 {
+		reason = fmt.Sprintf("%s (live OTel: %.1f req/s, %.1f%% err)", reason, start.RequestRateRPS, start.ErrorRatePct)
+	}
+	rankScore := computeAttackPathTrafficScore(start)
 	labels := make([]string, 0, len(nextPath))
 	for _, nid := range nextPath {
 		if n := nodeMap[nid]; n != nil {
@@ -398,15 +440,38 @@ func recordAttackPathIfSensitive(start, tgt *TopologyNode, nextPath, nextEdges [
 		}
 	}
 	*out = append(*out, AttackPath{
-		ID:          fmt.Sprintf("ap-%d", len(*out)+1),
-		Severity:    sev,
-		EntryAppID:  start.ID,
-		EntryLabel:  start.Label,
-		TargetLabel: tgt.Label,
-		NodeIDs:     nextPath,
-		Summary:     strings.Join(labels, " → "),
-		Reason:      reason,
+		ID:                fmt.Sprintf("ap-%d", len(*out)+1),
+		Severity:          sev,
+		EntryAppID:        start.ID,
+		EntryLabel:        start.Label,
+		TargetLabel:       tgt.Label,
+		NodeIDs:           nextPath,
+		Summary:           strings.Join(labels, " → "),
+		Reason:            reason,
+		EntryRPS:          start.RequestRateRPS,
+		EntryErrorRatePct: start.ErrorRatePct,
+		EntryTrafficTier:  start.TrafficTier,
+		TrafficRankScore:  rankScore,
 	})
+}
+
+func computeAttackPathTrafficScore(start *TopologyNode) float64 {
+	if start == nil {
+		return 0
+	}
+	score := 0.0
+	switch start.Exposure {
+	case "internet-exposed":
+		score += 50.0
+	case "network-exposed":
+		score += 20.0
+	}
+	score += float64(start.KEVCount) * 40.0
+	score += float64(start.CriticalCVEs) * 10.0
+	if start.RequestRateRPS > 0 {
+		score += math.Log10(1.0+start.RequestRateRPS)*25.0 + start.ErrorRatePct*2.0
+	}
+	return math.Round(score*100) / 100
 }
 
 func finalizeTopologyNodes(nodeMap map[string]*TopologyNode) ([]TopologyNode, int) {
@@ -432,7 +497,13 @@ func finalizeAttackPaths(attackPaths []AttackPath) {
 		if attackPaths[i].Severity != attackPaths[j].Severity {
 			return attackPaths[i].Severity < attackPaths[j].Severity // CRITICAL before HIGH
 		}
-		return attackPaths[i].Summary < attackPaths[j].Summary
+		if attackPaths[i].TrafficRankScore != attackPaths[j].TrafficRankScore {
+			return attackPaths[i].TrafficRankScore > attackPaths[j].TrafficRankScore
+		}
+		if attackPaths[i].Summary != attackPaths[j].Summary {
+			return attackPaths[i].Summary < attackPaths[j].Summary
+		}
+		return attackPaths[i].ID < attackPaths[j].ID
 	})
 	for i := range attackPaths {
 		attackPaths[i].ID = fmt.Sprintf("ap-%d", i+1)

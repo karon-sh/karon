@@ -54,7 +54,7 @@ const SHOWCASE_VIEWS = [
     label: 'Attack Paths',
     image: '/showcase/attack-paths.webp',
     alt: 'Live service-to-datastore TCP attack path graph',
-    caption: 'Passive TCP socket correlation traces internet-exposed workloads directly to datastores and queues.',
+    caption: 'Passive TCP socket correlation traces internet-exposed workloads directly to datastores and queues, ranked by live OpenTelemetry RPS.',
     demoTab: 'map',
   },
   {
@@ -102,17 +102,18 @@ tls:    checkout.corp.internal expires in 9 days`,
     heading: 'Cut 500 alerts down to the three that matter.',
     body: [
       'Disk scanners flag unused build artifacts and dead JARs. Karon checks /proc/<pid>/maps to mark packages as CONFIRMED LOADED before ranking blast radius.',
-      'Combining memory reachability with CISA KEV, EPSS, and live TCP edges isolates internet-reachable attack paths automatically.',
+      'Combining memory reachability with CISA KEV, EPSS, live TCP edges, and OpenTelemetry RPS (POST /api/v1/otel/metrics) ranks high-traffic internet-exposed attack paths ahead of idle endpoints — served under <1 ms p99 across 10,000 hosts via PostgreSQL 16 RLS materialized rollups.',
     ],
     insightSlug: 'in-memory-reachability',
     insightLabel: 'How passive /proc/<pid>/maps reachability works',
     snippetTitle: 'GET /api/v1/remediation/impact?limit=3',
     snippet: `#1  log4j-core 2.14.1 -> 2.17.1
     Eliminates 2 CISA KEVs · 3 attack paths broken
-    Status: CONFIRMED LOADED on 2 internet-exposed hosts
+    Status: CONFIRMED LOADED · OTel RPS-ranked (POST /api/v1/otel/metrics)
 
 #2  spring-beans 5.3.17 -> 5.3.18
-    Eliminates 1 CISA KEV · 1 attack path broken`,
+    Eliminates 1 CISA KEV · 1 attack path broken
+    Scale:  60.6 µs overview · 0.93 ms apps · 0.74 ms topology (10k hosts)`,
   },
   {
     id: 'prove',
@@ -125,8 +126,10 @@ tls:    checkout.corp.internal expires in 9 days`,
     ],
     insightSlug: 'dora-pci-runtime-evidence',
     insightLabel: 'Field guide to EU DORA & PCI-DSS 4.0 evidence',
-    snippetTitle: 'karon-server · v2.1 guardrailed remediation & CBOM',
-    snippet: `Fix PR Bot:      POST /api/v1/remediation/pr (GitHub/GitLab)
+    snippetTitle: 'karon-server · v2.2 scale, telemetry, bots & CBOM',
+    snippet: `Rollups + HA:    --enable-materialized-rollups (<1 ms p99 @ 10k hosts)
+OTel RPS API:    POST /api/v1/otel/metrics (OTLP/HTTP & concise JSON)
+Fix PR Bot:      POST /api/v1/remediation/pr (GitHub/GitLab)
 SOC Bot:         /karon cve <CVE> (Slack & MS Teams · HMAC)
 OpenVEX guard:   409 Conflict if CVE is CONFIRMED LOADED
 Read-only MCP:   POST /api/v1/mcp (RBAC-scoped, 14 tools)
@@ -185,7 +188,7 @@ export function LandingPage({
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '2.1.0'
+    '2.2.0'
   ).replace(/^v/, '');
 
   const featuredInsights = INSIGHT_ARTICLES.slice(0, 3);
@@ -229,8 +232,9 @@ export function LandingPage({
             </h1>
 
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
-              Read-only runtime discovery, CycloneDX 1.5/1.6 SBOMs &amp; Post-Quantum CBOMs, reachable CVE attack paths,
-              and deterministic Fix PR bots across Kubernetes, Linux, Windows, cloud PaaS, and IBM Z.
+              Read-only runtime discovery, CycloneDX 1.5/1.6 SBOMs &amp; Post-Quantum CBOMs, OpenTelemetry RPS-ranked
+              CVE attack paths, &lt;1 ms 10k-host rollups, and deterministic Fix PR bots across Kubernetes, Linux,
+              Windows, cloud PaaS, and IBM Z.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -258,7 +262,7 @@ export function LandingPage({
                 onClick={openPlatform}
                 className="inline-flex items-center gap-1.5 px-2.5 py-2 text-sm font-medium text-zinc-400 transition hover:text-white"
               >
-                Architecture <ArrowRight className="h-3.5 w-3.5" />
+                Explore Architecture Diagram <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -323,10 +327,10 @@ export function LandingPage({
         <section className="border-y border-white/[0.08] bg-white/[0.015]">
           <div className="mx-auto grid max-w-6xl grid-cols-2 divide-y divide-white/[0.08] px-6 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
-              { value: '8.7 MB', label: 'Static zero-CGO binary · <10 MiB RAM' },
-              { value: 'Read-only', label: 'Never writes · IIS & sshd/systemd checks' },
-              { value: '21+ runtimes', label: 'K8s, VMs, IIS, AIX, IBM Z & Shadow AI' },
-              { value: '0 cycles', label: 'Archify v3.5.0 clean · 52,481 fuzz execs' },
+              { value: '8.7 MB', label: 'Static zero-CGO binary · <10 MiB RAM · 0.00 MB heap delta' },
+              { value: '< 1 ms p99', label: '10k hosts / 250k SBOMs · 60.6 µs overview · 0.93 ms apps' },
+              { value: '21+ runtimes', label: 'Read-only across K8s, VMs, IIS, AIX, IBM Z & Shadow AI' },
+              { value: '14 MCP tools', label: 'RBAC-scoped read-only · 52,481 fuzz execs / 0 panics' },
             ].map((stat, idx) => (
               <div
                 key={stat.value}
@@ -352,7 +356,7 @@ export function LandingPage({
               onClick={openPlatform}
               className="inline-flex items-center gap-1.5 text-sm font-medium text-zinc-300 transition hover:text-white"
             >
-              Full platform specifications <ArrowRight className="h-4 w-4" />
+              Explore Architecture Diagram &amp; Specs <ArrowRight className="h-4 w-4" />
             </button>
           </div>
 
@@ -592,7 +596,7 @@ export function LandingPage({
                     {
                       name: 'Community',
                       tag: 'Apache-2.0 · $0 Forever',
-                      desc: 'Full self-hosted agent, Fix PR & Slack/Teams SOC bots, CycloneDX 1.6 CBOM, Renovate, and 14 read-only MCP tools.',
+                      desc: 'Full self-hosted agent, 10k-host <1 ms materialized rollups, OTel RPS attack paths, Fix PR & Slack/Teams SOC bots, CycloneDX 1.6 CBOM, Renovate, and 14 read-only MCP tools.',
                       actionLabel: 'Install docs',
                       onClick: () => openDocs('getting-started'),
                     },

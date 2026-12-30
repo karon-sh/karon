@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Building2, Database, GitFork } from 'lucide-react';
+import { Activity, AlertTriangle, Building2, Database, GitFork } from 'lucide-react';
 import { api } from '../../lib';
 import type { AppSummary, ServiceTopologyResponse } from '../../lib';
 import { DependencyGraph } from './landscape/DependencyGraph';
@@ -83,6 +83,11 @@ export function LandscapeMapPage({ apps, onSelectApp }: Props) {
         <div className="flex flex-wrap items-center gap-3">
           {topo && (
             <>
+              {(topo.otel_correlated_count ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-emerald-300">
+                  <Activity className="h-3.5 w-3.5" /> {topo.otel_correlated_count} OTel Traffic Correlated
+                </span>
+              )}
               <span className="inline-flex items-center gap-1 font-mono text-cyan-300">
                 <Database className="h-3.5 w-3.5" /> {topo.datastore_count} datastores
               </span>

@@ -85,6 +85,9 @@ func TestRBACCompleteIsolationAcrossAllEndpointsAndMCP(t *testing.T) {
 		{http.MethodPost, "/api/v1/vex/drafts/generate", `{}`},
 		{http.MethodPost, "/api/v1/vex/drafts/1/approve", `{}`},
 		{http.MethodPost, "/api/v1/vex/drafts/1/reject", `{}`},
+		{http.MethodGet, "/api/v1/admin/rollups/status", ""},
+		{http.MethodPost, "/api/v1/admin/rollups/refresh", ""},
+		{http.MethodPost, "/api/v1/otel/metrics", `{"services":[{"service_name":"order-fulfilment-api","rps":500}]}`},
 	} {
 		rec := doReq(tc.method, tc.path, "security_auditor", tc.body)
 		if rec.Code != http.StatusForbidden {
@@ -256,6 +259,9 @@ func TestRBACCompleteIsolationAcrossAllEndpointsAndMCP(t *testing.T) {
 		{http.MethodPost, "/api/v1/bots/slack/test-alert"},
 		{http.MethodPost, "/api/v1/vex/drafts/1/approve"},
 		{http.MethodPost, "/api/v1/vex/drafts/1/reject"},
+		{http.MethodGet, "/api/v1/admin/rollups/status"},
+		{http.MethodPost, "/api/v1/admin/rollups/refresh"},
+		{http.MethodPost, "/api/v1/otel/metrics"},
 	} {
 		rec := doReq(tc.method, tc.path, teamRole, "")
 		if rec.Code != http.StatusForbidden {

@@ -130,8 +130,10 @@ type ServerOptions struct {
 	BotLLM               BotLLMConfig         // Optional opt-in BYO-LLM / local Ollama config (disabled by default)
 	PRBot                PRBotConfig          // Guardrails for Workflow A (Autonomous Remediation PR Bot)
 	SOCBot               SOCBotConfig         // Config for Workflow B (Interactive Slack & MS Teams SOC Responder Bot)
-	VEXDraftMinDays      int                  // Minimum continuous unloaded observation window in days before drafting OpenVEX (default 7)
-	VEXDraftMinSnapshots int                  // Minimum consecutive unloaded snapshots before drafting OpenVEX (default 3)
+	VEXDraftMinDays            int           // Minimum continuous unloaded observation window in days before drafting OpenVEX (default 7)
+	VEXDraftMinSnapshots       int           // Minimum consecutive unloaded snapshots before drafting OpenVEX (default 3)
+	DisableMaterializedRollups bool          // Opt-out flag to disable materialized rollup caching (rollups enabled by default)
+	OTelMetricsTTL             time.Duration // Optional staleness TTL for ingested OpenTelemetry service metrics (default 1h)
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -231,6 +233,14 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 	}
 	if opts.OfflineMode && enricher != nil {
 		enricher.SetOfflineMode(true)
+	}
+	if store != nil {
+		if opts.DisableMaterializedRollups {
+			store.RollupsEnabled = false
+		}
+		if opts.OTelMetricsTTL > 0 {
+			store.OTelMetricsTTL = opts.OTelMetricsTTL
+		}
 	}
 	botLLM := NewBotLLMClient(opts.BotLLM)
 	prBotCfg := opts.PRBot
@@ -481,6 +491,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/admin/intel-bundle/status", s.withReadAuth(s.handleIntelBundleStatus))
 	s.mux.HandleFunc("POST /api/v1/admin/intel-bundle/import", s.withReadAuth(s.handleIntelBundleImport))
 	s.mux.HandleFunc("GET /api/v1/admin/intel-bundle/export", s.withReadAuth(s.handleIntelBundleExport))
+
+	// Materialized Fleet Rollups (Admin-only)
+	s.mux.HandleFunc("GET /api/v1/admin/rollups/status", s.withReadAuth(s.handleAdminRollupsStatus))
+	s.mux.HandleFunc("POST /api/v1/admin/rollups/refresh", s.withReadAuth(s.handleAdminRollupsRefresh))
+
+	// OpenTelemetry Service & Request-Rate Correlation
+	s.mux.HandleFunc("POST /api/v1/otel/metrics", s.withRateLimit(s.queryLimiter, s.handleIngestOTelMetrics))
+	s.mux.HandleFunc("GET /api/v1/otel/services", s.withReadAuth(s.handleListOTelServices))
 
 	// Closed-Loop Remediation Campaigns & Hybrid Git PRs
 	s.mux.HandleFunc("GET /api/v1/campaigns", s.withReadAuth(s.handleListCampaigns))

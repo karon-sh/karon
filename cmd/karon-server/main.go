@@ -75,8 +75,10 @@ type serverConfig struct {
 	podTTL            time.Duration
 	hostTTL           time.Duration
 	snapshotRetention time.Duration
-	vexDraftMinDays   int
-	vexDraftMinSnaps  int
+	vexDraftMinDays           int
+	vexDraftMinSnaps          int
+	enableMaterializedRollups bool
+	otelMetricsTTL            time.Duration
 }
 
 func envIntFrom(getenv func(string) string, key string, fallback int) int {
@@ -176,6 +178,10 @@ func parseServerConfig(args []string, getenv func(string) string) (*serverConfig
 	if v := getenv("KARON_ENABLE_GRYPE"); v == "false" || v == "0" {
 		defaultGrype = false
 	}
+	defaultMaterializedRollups := true
+	if v := strings.ToLower(strings.TrimSpace(getenv("KARON_ENABLE_MATERIALIZED_ROLLUPS"))); v == "false" || v == "0" || v == "no" {
+		defaultMaterializedRollups = false
+	}
 
 	defaultPodTTL := 2 * time.Hour
 	defaultHostTTL := 72 * time.Hour
@@ -246,6 +252,8 @@ func parseServerConfig(args []string, getenv func(string) string) (*serverConfig
 	fs.DurationVar(&cfg.snapshotRetention, "snapshot-retention", envDurationFrom(getenv, "KARON_SNAPSHOT_RETENTION", 168*time.Hour), "Retention duration for historical snapshots (always keeps latest per app/host)")
 	fs.IntVar(&cfg.vexDraftMinDays, "vex-draft-min-days", envIntFrom(getenv, "KARON_VEX_DRAFT_MIN_DAYS", 7), "Minimum continuous unloaded observation days before proposing an OpenVEX draft")
 	fs.IntVar(&cfg.vexDraftMinSnaps, "vex-draft-min-snapshots", envIntFrom(getenv, "KARON_VEX_DRAFT_MIN_SNAPSHOTS", 3), "Minimum consecutive unloaded snapshots before proposing an OpenVEX draft")
+	fs.BoolVar(&cfg.enableMaterializedRollups, "enable-materialized-rollups", defaultMaterializedRollups, "Enable materialized fleet/app/topology summary rollup tables for 10,000+ host scale")
+	fs.DurationVar(&cfg.otelMetricsTTL, "otel-metrics-ttl", envDurationFrom(getenv, "KARON_OTEL_METRICS_TTL", time.Hour), "Staleness TTL for ingested OpenTelemetry service request-rate metrics (default 1h)")
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -352,6 +360,10 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 	store, err := server.OpenStore(cfg.dbPath)
 	if err != nil {
 		return nil, err
+	}
+	store.RollupsEnabled = cfg.enableMaterializedRollups
+	if cfg.otelMetricsTTL > 0 {
+		store.OTelMetricsTTL = cfg.otelMetricsTTL
 	}
 
 	cleanup := true
@@ -498,8 +510,10 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 		BotLLM:               botLLMCfg,
 		PRBot:                prBotCfg,
 		SOCBot:               socBotCfg,
-		VEXDraftMinDays:      cfg.vexDraftMinDays,
-		VEXDraftMinSnapshots: cfg.vexDraftMinSnaps,
+		VEXDraftMinDays:            cfg.vexDraftMinDays,
+		VEXDraftMinSnapshots:       cfg.vexDraftMinSnaps,
+		DisableMaterializedRollups: !cfg.enableMaterializedRollups,
+		OTelMetricsTTL:             cfg.otelMetricsTTL,
 	})
 
 	httpServer := &http.Server{

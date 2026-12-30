@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,11 +17,19 @@ import (
 
 // Store wraps SQLite or PostgreSQL persistence for Karon's tech landscape & CVE inventory.
 type Store struct {
-	db            *sql.DB
-	dialect       dbDialect
-	kev           *KEVCatalog
-	epss          *EPSSClient
-	lastMetricsAt atomic.Int64 // Unix seconds of last automatic post-ingest daily_metrics roll-up
+	db               *sql.DB
+	dialect          dbDialect
+	kev              *KEVCatalog
+	epss             *EPSSClient
+	lastMetricsAt    atomic.Int64 // Unix seconds of last automatic post-ingest daily_metrics roll-up
+	RollupsEnabled   bool
+	OTelMetricsTTL   time.Duration
+	rollupRefreshMu  sync.Mutex
+	rollupStateMu    sync.Mutex
+	rollupGlobalGen  uint64
+	rollupGen        map[string]uint64
+	rollupDirtyKnown map[string]bool
+	rollupMeta       map[string]rollupCacheMeta
 }
 
 // OpenStore opens either a PostgreSQL database (when dbPathOrDSN starts with postgres:// or postgresql://)
@@ -61,7 +70,17 @@ func OpenStore(dbPathOrDSN string) (*Store, error) {
 		db.SetMaxOpenConns(1) // SQLite serializes writes cleanly with single writer conn
 	}
 
-	s := &Store{db: db, dialect: dialect, kev: NewKEVCatalog(), epss: NewEPSSClient()}
+	s := &Store{
+		db:               db,
+		dialect:          dialect,
+		kev:              NewKEVCatalog(),
+		epss:             NewEPSSClient(),
+		RollupsEnabled:   true,
+		OTelMetricsTTL:   defaultOTelMetricsTTL,
+		rollupGen:        make(map[string]uint64),
+		rollupDirtyKnown: make(map[string]bool),
+		rollupMeta:       make(map[string]rollupCacheMeta),
+	}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -324,7 +343,7 @@ func (s *Store) migrate() error {
 		INSERT INTO schema_migrations (version, name, applied_at)
 		VALUES (?, ?, ?)
 		ON CONFLICT(version) DO NOTHING
-	`, CurrentSchemaVersion, "v2.1.0_ai_bots_vex_drafts", nowStr)
+	`, CurrentSchemaVersion, "v2.2.0_materialized_rollups_otel", nowStr)
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("migrate commit (%s): %w", s.dialect, err)
 	}
@@ -553,6 +572,21 @@ type AppDetailResponse struct {
 
 // GetOverview returns org-wide landscape KPIs and charts.
 func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
+	if s.RollupsEnabled {
+		return s.getOverviewFromRollup(ctx)
+	}
+	return s.getOverviewDirect(ctx)
+}
+
+func (s *Store) getOverviewDirect(ctx context.Context) (*OverviewResponse, error) {
+	allApps, err := s.listAppsDirect(ctx, "", "", "")
+	if err != nil {
+		return nil, err
+	}
+	return s.getOverviewDirectWithApps(ctx, allApps)
+}
+
+func (s *Store) getOverviewDirectWithApps(ctx context.Context, allApps []AppSummary) (*OverviewResponse, error) {
 	tenantID := TenantFromContext(ctx)
 	ov := &OverviewResponse{
 		ServerVersion:  version.Normalized(),
@@ -662,29 +696,26 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		}
 	}
 
-	allApps, appsErr := s.ListApps(ctx, "", "", "")
-	if appsErr == nil {
-		topApps := make([]AppSummary, len(allApps))
-		copy(topApps, allApps)
-		sort.Slice(topApps, func(i, j int) bool {
-			si := topApps[i].VulnCounts["CRITICAL"]*100 + topApps[i].VulnCounts["HIGH"]*10 + topApps[i].VulnCounts["MEDIUM"]
-			if topApps[i].HasEOL {
-				si += 5
-			}
-			sj := topApps[j].VulnCounts["CRITICAL"]*100 + topApps[j].VulnCounts["HIGH"]*10 + topApps[j].VulnCounts["MEDIUM"]
-			if topApps[j].HasEOL {
-				sj += 5
-			}
-			if si != sj {
-				return si > sj
-			}
-			return topApps[i].Name < topApps[j].Name
-		})
-		if len(topApps) > 6 {
-			topApps = topApps[:6]
+	topApps := make([]AppSummary, len(allApps))
+	copy(topApps, allApps)
+	sort.Slice(topApps, func(i, j int) bool {
+		si := topApps[i].VulnCounts["CRITICAL"]*100 + topApps[i].VulnCounts["HIGH"]*10 + topApps[i].VulnCounts["MEDIUM"]
+		if topApps[i].HasEOL {
+			si += 5
 		}
-		ov.TopVulnerableApps = topApps
+		sj := topApps[j].VulnCounts["CRITICAL"]*100 + topApps[j].VulnCounts["HIGH"]*10 + topApps[j].VulnCounts["MEDIUM"]
+		if topApps[j].HasEOL {
+			sj += 5
+		}
+		if si != sj {
+			return si > sj
+		}
+		return topApps[i].Name < topApps[j].Name
+	})
+	if len(topApps) > 6 {
+		topApps = topApps[:6]
 	}
+	ov.TopVulnerableApps = topApps
 
 	if cbom, err := s.getCBOMReportWithData(ctx, AccessContext{}, allApps, allProcs, allHosts); err == nil && cbom != nil {
 		ov.QuantumVulnerableAssets = cbom.Summary.QuantumVulnerableCount

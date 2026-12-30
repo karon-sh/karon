@@ -6,6 +6,13 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
+## Shipped (`v2.2.0` — 10k-Host Enterprise Scale Rollups & OpenTelemetry Traffic Correlation)
+
+- [x] **10,000-Host Live PostgreSQL 16 Stress & Materialized Rollups**: Materialized tenant-scoped summary rollups (`fleet_overview_rollups`, `app_summary_rollups`, `topology_rollups`, enabled by default via `--enable-materialized-rollups` / `KARON_ENABLE_MATERIALIZED_ROLLUPS=true`), admin controls (`GET/POST /api/v1/admin/rollups/{status,refresh}`), composite tenant-scoped indexes, PgBouncer transaction-pooling bundle (`deploy/pgbouncer/pgbouncer.ini` + `deploy/pgbouncer/README.md`, compatible with PostgreSQL 16 RLS `SET LOCAL app.current_tenant`), and `make bench-scale` (`KARON_RUN_10K_SCALE_TEST=1`) verifying 10,000-host / 250,000-SBOM-component latency far below the `< 150 ms` p99 SLA (`GetOverview` `p99 = 71.9 µs`, `ListApps` `p99 = 1.29 ms`, `GetServiceTopology` `p99 = 901.6 µs`).
+- [x] **OpenTelemetry Service & Request-Rate Correlation**: Optional lightweight OTel telemetry ingestion (`POST /api/v1/otel/metrics` accepting standard OTLP/HTTP JSON `resourceMetrics` or concise Karon JSON batches, plus RBAC-scoped `GET /api/v1/otel/services` with `--otel-metrics-ttl=1h`) correlating live RPS, error rate, and p95 latency onto `TopologyNode` / `AttackPath` so internet-exposed high-traffic services automatically rank ahead of idle endpoints, surfaced with live Topology UI traffic badges and verified via `./scripts/test-otel-correlation.sh`.
+
+---
+
 ## Shipped (`v2.1.0` — Air-Gapped Intel, Guardrailed AI Bots, Deep Hardening & Time-Travel)
 
 - **Air-Gapped Offline Vulnerability & EOL Intel Bundles**: Ed25519-signed gzipped offline intel bundles (`--intel-keygen`, `--export-intel-bundle`, `--import-intel-bundle`, `--import-intel-only`, `--offline`, plus admin APIs `/api/v1/admin/intel-bundle/{status,import,export}`) packaging OSV advisories, CISA KEV, EPSS baselines, and `endoflife.date` lifecycles for zero-internet banking CDE, defense, and mainframe enclaves.
@@ -39,13 +46,9 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Prioritized Backlog (`v2.2.0` — Enterprise Fleet Scale, OTel & Karon Cloud)
+## Prioritized Backlog (Karon Cloud — Founder Gate Required)
 
-1. **10,000-Host Live PostgreSQL 16 Stress & Materialized Rollups**
-   - Optimize `GetOverview`, `ListApps`, and `GetServiceTopology` with optional indexed summary views / PgBouncer guidance and verify `< 150 ms` p99 at 10,000 live hosts & 250,000 SBOM components in nightly CI.
-2. **OpenTelemetry Service & Request-Rate Correlation (Optional)**
-   - Ingest lightweight OTel service names and RPS/error metrics alongside TCP/conntrack topology so Attack Paths rank internet-exposed high-traffic services ahead of idle endpoints.
-3. **Karon Cloud Private SaaS Control Plane (`karon-sh/karon-cloud` — Founder Gate Required)**
+1. **Karon Cloud Private SaaS Control Plane (`karon-sh/karon-cloud` — Founder Gate Required)**
    - Thin commercial SaaS control plane importing `github.com/karon-sh/karon/internal/server` with PostgreSQL 16 RLS tenant isolation, KMS-backed per-tenant PKI, org onboarding, and Stripe metering (zero OSS forks).
-4. **Managed Autonomous Remediation & Continuous Triage Workers (`karon-sh/karon-cloud` — Founder Gate Required)**
+2. **Managed Autonomous Remediation & Continuous Triage Workers (`karon-sh/karon-cloud` — Founder Gate Required)**
    - Multi-repo PR orchestration with automated CI/test verification loops, org-wide bot budgets & approval policies, and scheduled continuous OpenVEX/compliance drafting backed by tamper-evident WORM evidence vaults (see [`docs/specs/ai-remediation-bots.md`](./specs/ai-remediation-bots.md)).

@@ -61,6 +61,9 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 	if err := tx.Commit(); err != nil {
 		return res, err
 	}
+	if res.PrunedHosts > 0 || res.PrunedApps > 0 {
+		s.MarkAllRollupsDirty(ctx)
+	}
 	if s.dialect == dialectSQLite && (res.PrunedSnapshots > 0 || res.PrunedHosts > 0) {
 		_, _ = s.exec(ctx, `PRAGMA incremental_vacuum(200)`)
 	}

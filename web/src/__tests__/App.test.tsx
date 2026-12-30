@@ -300,11 +300,38 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Attack Paths' }));
     expect(screen.getByText(/Passive TCP socket correlation/i)).toBeInTheDocument();
 
-    // Open Platform & Architecture page
-    fireEvent.click(screen.getAllByRole('button', { name: 'Platform' })[0]);
+    // Open Platform & Architecture page via Landing CTA and verify v2.2.0 architecture showcase
+    fireEvent.click(screen.getByRole('button', { name: 'Explore Architecture Diagram' }));
     await waitFor(() => {
       expect(screen.getByText('Architecture and technical specifications.')).toBeInTheDocument();
       expect(window.location.pathname).toBe('/platform');
+    });
+    expect(screen.getByText('System Architecture & Trust Boundaries')).toBeInTheDocument();
+    const archImg = screen.getByAltText(
+      'Karon v2.2.0 Runtime Architecture — Discovery, Ingestion, Enrichment & Trust Boundaries'
+    );
+    expect(archImg).toHaveAttribute('src', '/architecture/karon-runtime-architecture.dark.svg');
+    expect(screen.getByRole('link', { name: /Open Interactive Diagram/i })).toHaveAttribute(
+      'href',
+      '/architecture/karon-runtime-architecture.html'
+    );
+    expect(screen.getByRole('link', { name: /Download Dark SVG/i })).toHaveAttribute(
+      'href',
+      '/architecture/karon-runtime-architecture.dark.svg'
+    );
+    expect(screen.getByRole('link', { name: /Light SVG/i })).toHaveAttribute(
+      'href',
+      '/architecture/karon-runtime-architecture.light.svg'
+    );
+    expect(screen.getAllByText(/60\.6 µs/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/POST \/api\/v1\/otel\/metrics/i).length).toBeGreaterThanOrEqual(1);
+
+    // Open Pricing and confirm v2.2.0 capabilities are included across tiers without changing pricing
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pricing' })[0]);
+    await waitFor(() => {
+      expect(screen.getAllByText(/10k-Host Materialized Rollups & PgBouncer HA/i).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText(/OpenTelemetry RPS Attack-Path Correlation \(OTLP\/HTTP\)/i).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText('$49')).toBeInTheDocument();
     });
 
     // Open Insights index and drill into an engineering article

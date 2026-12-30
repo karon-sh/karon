@@ -97,6 +97,14 @@ type (
 	ExecutiveDiffSnapshot        = server.ExecutiveDiffSnapshot
 	ExecutiveDiffDeltas          = server.ExecutiveDiffDeltas
 	ExecutiveDiffMetric          = server.ExecutiveDiffMetric
+	RollupStatusResponse         = server.RollupStatusResponse
+	OTelServiceMetric            = server.OTelServiceMetric
+	OTelIngestResponse           = server.OTelIngestResponse
+	OTelServicesResponse         = server.OTelServicesResponse
+	ServiceTopologyResponse      = server.ServiceTopologyResponse
+	TopologyNode                 = server.TopologyNode
+	TopologyEdge                 = server.TopologyEdge
+	AttackPath                   = server.AttackPath
 )
 
 func OpenStore(dbPathOrDSN string) (*Store, error) {

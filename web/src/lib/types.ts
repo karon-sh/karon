@@ -546,6 +546,11 @@ export interface TopologyNode {
   posture_count: number;
   has_eol: boolean;
   risk_tier: 'critical' | 'high' | 'medium' | 'clean' | string;
+  otel_service_name?: string;
+  request_rate_rps?: number;
+  error_rate_pct?: number;
+  p95_latency_ms?: number;
+  traffic_tier?: 'high' | 'active' | 'idle' | string;
 }
 
 export interface TopologyEdge {
@@ -566,6 +571,10 @@ export interface AttackPath {
   node_ids: string[];
   summary: string;
   reason: string;
+  entry_rps?: number;
+  entry_error_rate_pct?: number;
+  entry_traffic_tier?: 'high' | 'active' | 'idle' | string;
+  traffic_rank_score?: number;
 }
 
 export interface ServiceTopologyResponse {
@@ -575,6 +584,39 @@ export interface ServiceTopologyResponse {
   total_services: number;
   total_edges: number;
   datastore_count: number;
+  otel_correlated_count?: number;
+}
+
+export interface OTelServiceMetric {
+  service_name: string;
+  app_id?: string;
+  app_name?: string;
+  team?: string;
+  environment?: string;
+  rps: number;
+  error_rate_pct: number;
+  p95_latency_ms: number;
+  traffic_tier: 'high' | 'active' | 'idle' | string;
+  source: string;
+  updated_at: string;
+}
+
+export interface OTelServicesResponse {
+  services: OTelServiceMetric[];
+  total: number;
+  correlated_count: number;
+  high_traffic_count: number;
+  ttl_seconds: number;
+}
+
+export interface RollupStatusResponse {
+  enabled: boolean;
+  dirty: boolean;
+  refreshed_at: string;
+  app_rollup_count: number;
+  overview_cached: boolean;
+  topology_cached: boolean;
+  refresh_duration_ms?: number;
 }
 
 export interface SecurityFindingView {

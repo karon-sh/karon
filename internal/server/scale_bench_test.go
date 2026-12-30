@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"math"
 	"os"
+	"sort"
 	"testing"
 	"time"
 
@@ -225,4 +228,338 @@ func TestEnterpriseScale10000HostsOptional(t *testing.T) {
 		t.Fatalf("GetOverview at 10k hosts: %v", err)
 	}
 	t.Logf("[10k-host scale] GetOverview (hosts=%d apps=%d) completed in %s", ov.TotalHosts, ov.TotalApps, time.Since(startOv))
+}
+
+func seedBulkEnterpriseFleet(tb testing.TB, store *Store, ctx context.Context, hostCount, compsPerHost int) {
+	tb.Helper()
+	tenantID := TenantFromContext(ctx)
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	appCount := 200
+	if hostCount < appCount {
+		appCount = hostCount
+	}
+	platforms := []string{"kubernetes", "vmware", "bare-metal", "aws-lambda", "ibm-z"}
+	runtimes := []struct{ rt, ver string }{
+		{"java", "17.0.9"},
+		{"nodejs", "18.20.8"},
+		{"python", "3.9.25"},
+		{"go", "1.26.0"},
+		{"dotnet", "8.0.4"},
+	}
+
+	// 1. Seed apps in one transaction
+	err := store.WithTenantTx(ctx, func(tx *sql.Tx) error {
+		appStmt, err := tx.PrepareContext(ctx, rebindSQL(store.dialect, `
+			INSERT INTO apps (tenant_id, id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at)
+			VALUES (?, ?, ?, 'prod', ?, 'platform-eng@example.org', 'Enterprise Core', ?, ?, ?)
+			ON CONFLICT(tenant_id, id) DO UPDATE SET last_seen_at = excluded.last_seen_at
+		`))
+		if err != nil {
+			return err
+		}
+		defer appStmt.Close()
+		for a := 0; a < appCount; a++ {
+			name := fmt.Sprintf("service-%04d", a)
+			aid := makeAppID(name, "prod")
+			team := fmt.Sprintf("team-%02d", a%12)
+			crit := "tier-2"
+			tags := "{}"
+			if a%5 == 0 {
+				crit = "tier-1"
+				tags = `{"internet-facing":"true"}`
+			}
+			if _, err := appStmt.ExecContext(ctx, tenantID, aid, name, team, crit, tags, nowStr); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		tb.Fatalf("seed apps: %v", err)
+	}
+
+	// 2. Seed hosts, processes, service edges, and 250,000 components in chunked transactions
+	const chunkSize = 500
+	for base := 0; base < hostCount; base += chunkSize {
+		end := base + chunkSize
+		if end > hostCount {
+			end = hostCount
+		}
+		err := store.WithTenantTx(ctx, func(tx *sql.Tx) error {
+			hostStmt, err := tx.PrepareContext(ctx, rebindSQL(store.dialect, `
+				INSERT INTO hosts (tenant_id, id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform, ip_addresses_json, cpus, memory_mb, last_seen_at)
+				VALUES (?, ?, ?, 'linux', 'Red Hat Enterprise Linux', '8.10', 'rhel', '4.18.0', 'amd64', ?, '[]', 4, 8192, ?)
+				ON CONFLICT(tenant_id, id) DO UPDATE SET last_seen_at = excluded.last_seen_at
+			`))
+			if err != nil {
+				return err
+			}
+			defer hostStmt.Close()
+
+			procStmt, err := tx.PrepareContext(ctx, rebindSQL(store.dialect, `
+				INSERT INTO processes (tenant_id, app_id, host_id, pid, name, served_dir, runtime, runtime_version, listening_ports_json, exposure, last_seen_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[8080]', 'network', ?)
+			`))
+			if err != nil {
+				return err
+			}
+			defer procStmt.Close()
+
+			compStmt, err := tx.PrepareContext(ctx, rebindSQL(store.dialect, `
+				INSERT INTO components (tenant_id, app_id, host_id, type, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, loaded_in_memory, last_seen_at)
+				VALUES (?, ?, ?, 'library', ?, ?, ?, ?, ?, 'syft', 'Apache-2.0', 'low', ?, ?)
+			`))
+			if err != nil {
+				return err
+			}
+			defer compStmt.Close()
+
+			edgeStmt, err := tx.PrepareContext(ctx, rebindSQL(store.dialect, `
+				INSERT INTO service_edges (tenant_id, source_app_id, source_host_id, target_app_id, target_ip, target_host, target_port, protocol, last_seen_at)
+				VALUES (?, ?, ?, '', '10.20.0.10', ?, 5432, 'postgres', ?)
+			`))
+			if err != nil {
+				return err
+			}
+			defer edgeStmt.Close()
+
+			for i := base; i < end; i++ {
+				appIdx := i % appCount
+				aid := makeAppID(fmt.Sprintf("service-%04d", appIdx), "prod")
+				hid := fmt.Sprintf("mid10k-%05d", i)
+				hname := fmt.Sprintf("node-%05d.prod.internal", i)
+				rt := runtimes[i%len(runtimes)]
+				srcDir := fmt.Sprintf("/srv/service-%04d", appIdx)
+
+				if _, err := hostStmt.ExecContext(ctx, tenantID, hid, hname, platforms[i%len(platforms)], nowStr); err != nil {
+					return err
+				}
+				if _, err := procStmt.ExecContext(ctx, tenantID, aid, hid, 1000+(i%5000), rt.rt, srcDir, rt.rt, rt.ver, nowStr); err != nil {
+					return err
+				}
+				if i < appCount {
+					dbHost := fmt.Sprintf("pg-cluster-%02d.db.internal", appIdx%10)
+					if _, err := edgeStmt.ExecContext(ctx, tenantID, aid, hid, dbHost, nowStr); err != nil {
+						return err
+					}
+				}
+				for j := 0; j < compsPerHost; j++ {
+					pkgName := fmt.Sprintf("lib-%02d", j)
+					pkgVer := fmt.Sprintf("1.%d.0", i%5)
+					purl := fmt.Sprintf("pkg:npm/%s@%s", pkgName, pkgVer)
+					eco := "npm"
+					loaded := 0
+					if j == 0 && i%20 == 0 {
+						pkgName = "log4j-core"
+						pkgVer = "2.14.1"
+						purl = "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"
+						eco = "Maven"
+						loaded = 1
+					}
+					if _, err := compStmt.ExecContext(ctx, tenantID, aid, hid, pkgName, pkgVer, purl, eco, srcDir, loaded, nowStr); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			tb.Fatalf("seed chunk [%d..%d): %v", base, end, err)
+		}
+	}
+
+	if err := store.UpsertVulnerability(ctx, model.VulnerabilityRecord{
+		ID:               "CVE-2021-44228",
+		Severity:         "CRITICAL",
+		CVSSScore:        10.0,
+		Summary:          "Log4Shell",
+		FixedVersion:     "2.17.1",
+		PackageName:      "log4j-core",
+		InstalledVersion: "2.14.1",
+		PURL:             "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+		Source:           "osv.dev",
+		IsKEV:            true,
+	}); err != nil {
+		tb.Fatalf("UpsertVulnerability: %v", err)
+	}
+
+	// Seed OTel request rates for top 20 services
+	otelCands := make([]parsedOTelCandidate, 0, 20)
+	for a := 0; a < 20 && a < appCount; a++ {
+		otelCands = append(otelCands, parsedOTelCandidate{
+			metric: OTelServiceMetric{
+				ServiceName:  fmt.Sprintf("service-%04d", a),
+				Environment:  "prod",
+				RPS:          float64((20 - a) * 125),
+				ErrorRatePct: float64(a%5) * 0.4,
+				P95LatencyMS: float64(25 + a*5),
+				Source:       "otlp",
+			},
+		})
+	}
+	if _, err := store.UpsertOTelServiceMetrics(ctx, otelCands); err != nil {
+		tb.Fatalf("UpsertOTelServiceMetrics: %v", err)
+	}
+	store.MarkRollupsDirty(ctx)
+}
+
+func percentileDuration(samples []time.Duration, pct float64) time.Duration {
+	if len(samples) == 0 {
+		return 0
+	}
+	cp := make([]time.Duration, len(samples))
+	copy(cp, samples)
+	sort.Slice(cp, func(i, j int) bool { return cp[i] < cp[j] })
+	rank := int(math.Ceil((pct/100.0)*float64(len(cp)))) - 1
+	if rank < 0 {
+		rank = 0
+	}
+	if rank >= len(cp) {
+		rank = len(cp) - 1
+	}
+	return cp[rank]
+}
+
+// TestEnterpriseScale10kHostsLatencyBudget seeds 10,000 hosts & 250,000 SBOM components (25/host),
+// warms materialized rollups, runs 20 iterations of GetOverview, ListApps, and GetServiceTopology,
+// computes exact p50/p95/p99 latencies, and asserts p99 < 150ms on both SQLite and live PostgreSQL 16.
+func TestEnterpriseScale10kHostsLatencyBudget(t *testing.T) {
+	if os.Getenv("KARON_RUN_10K_SCALE_TEST") != "1" {
+		t.Skip("set KARON_RUN_10K_SCALE_TEST=1 to run the 10,000-host / 250,000-component latency budget test")
+	}
+	dsn := os.Getenv("KARON_TEST_POSTGRES_DSN")
+	var (
+		store *Store
+		err   error
+		ctx   = context.Background()
+	)
+	if dsn != "" {
+		store, err = OpenStore(dsn)
+		ctx = WithTenant(ctx, fmt.Sprintf("scale10k_%d", time.Now().UTC().UnixNano()))
+	} else {
+		store, err = OpenStore(":memory:")
+	}
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	const (
+		hostCount    = 10000
+		compsPerHost = 25
+		iterations   = 20
+		p99Budget    = 150 * time.Millisecond
+	)
+
+	seedStart := time.Now()
+	seedBulkEnterpriseFleet(t, store, ctx, hostCount, compsPerHost)
+	t.Logf("[10k-host / 250k-comp | %s] seeded %d hosts & %d components in %s",
+		store.Dialect(), hostCount, hostCount*compsPerHost, time.Since(seedStart))
+
+	warmStart := time.Now()
+	st, err := store.RefreshRollups(ctx)
+	if err != nil {
+		t.Fatalf("RefreshRollups: %v", err)
+	}
+	t.Logf("[10k-host / 250k-comp | %s] warmed materialized rollups (apps=%d) in %s",
+		store.Dialect(), st.AppRollupCount, time.Since(warmStart))
+
+	measure := func(name string, fn func() error) {
+		samples := make([]time.Duration, 0, iterations)
+		for i := 0; i < iterations; i++ {
+			t0 := time.Now()
+			if err := fn(); err != nil {
+				t.Fatalf("%s iter %d failed: %v", name, i, err)
+			}
+			samples = append(samples, time.Since(t0))
+		}
+		p50 := percentileDuration(samples, 50)
+		p95 := percentileDuration(samples, 95)
+		p99 := percentileDuration(samples, 99)
+		t.Logf("[10k-host / 250k-comp | %s] %s (%d iters): p50=%s p95=%s p99=%s (budget=%s)",
+			store.Dialect(), name, iterations, p50, p95, p99, p99Budget)
+		if p99 >= p99Budget {
+			t.Fatalf("%s p99=%s exceeded strict budget %s", name, p99, p99Budget)
+		}
+	}
+
+	measure("GetOverview", func() error {
+		ov, err := store.GetOverview(ctx)
+		if err != nil {
+			return err
+		}
+		if ov.TotalHosts != hostCount || ov.TotalComponents != hostCount*compsPerHost {
+			return fmt.Errorf("unexpected counts hosts=%d comps=%d", ov.TotalHosts, ov.TotalComponents)
+		}
+		return nil
+	})
+	measure("ListApps", func() error {
+		apps, err := store.ListApps(ctx, "", "", "")
+		if err != nil {
+			return err
+		}
+		if len(apps) != 200 {
+			return fmt.Errorf("expected 200 apps, got %d", len(apps))
+		}
+		return nil
+	})
+	measure("GetServiceTopology", func() error {
+		topo, err := store.GetServiceTopology(ctx)
+		if err != nil {
+			return err
+		}
+		if topo.TotalServices != 200 || topo.OTelCorrelatedCount != 20 {
+			return fmt.Errorf("unexpected topology services=%d otel=%d", topo.TotalServices, topo.OTelCorrelatedCount)
+		}
+		return nil
+	})
+}
+
+func BenchmarkEnterprise10kHostsRollups(b *testing.B) {
+	dsn := os.Getenv("KARON_TEST_POSTGRES_DSN")
+	var (
+		store *Store
+		err   error
+		ctx   = context.Background()
+	)
+	if dsn != "" {
+		store, err = OpenStore(dsn)
+		ctx = WithTenant(ctx, fmt.Sprintf("bench10k_%d", time.Now().UTC().UnixNano()))
+	} else {
+		store, err = OpenStore(":memory:")
+	}
+	if err != nil {
+		b.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	seedBulkEnterpriseFleet(b, store, ctx, 10000, 25)
+	if _, err := store.RefreshRollups(ctx); err != nil {
+		b.Fatalf("RefreshRollups: %v", err)
+	}
+
+	b.Run("GetOverview", func(b *testing.B) {
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := store.GetOverview(ctx); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("ListApps", func(b *testing.B) {
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := store.ListApps(ctx, "", "", ""); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("GetServiceTopology", func(b *testing.B) {
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := store.GetServiceTopology(ctx); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

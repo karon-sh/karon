@@ -49,6 +49,10 @@ var TenantScopedTables = []string{
 	"campaign_targets",
 	"bot_actions",
 	"vex_drafts",
+	"fleet_overview_rollups",
+	"app_summary_rollups",
+	"topology_rollups",
+	"otel_service_metrics",
 }
 
 // TenantUsageSummary reports live billable/quota resource counts for a single tenant workspace.
@@ -362,6 +366,9 @@ func (s *Store) PruneStaleDataForTenant(ctx context.Context, tenantID string, ho
 		}
 		return nil
 	})
+	if err == nil && (res.PrunedHosts > 0 || res.PrunedApps > 0) {
+		s.MarkRollupsDirty(WithTenant(ctx, tid))
+	}
 	return res, err
 }
 

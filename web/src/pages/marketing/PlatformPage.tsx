@@ -1,4 +1,5 @@
-import { ArrowRight, ArrowUpRight, Check, Play } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Download, Play } from 'lucide-react';
+import { withBase } from '../../lib';
 import { SiteHeader } from '../../components/ui';
 import { SiteFooter } from '../../components/ui';
 
@@ -47,8 +48,8 @@ const PLATFORM_TARGETS = [
 ];
 
 const SECURITY_GUARANTEES = [
-  { metric: '8.7 MB / <10 MiB', label: 'Agent Footprint & Archify Clean', detail: 'Static zero-CGO binary, GOMAXPROCS(1), 0.00 MB retained heap delta on 500-process benchmark, 0 Archify v3.5.0 cycles/warnings.' },
-  { metric: 'Zero Writes', label: 'Strictly Read-Only', detail: 'Inspects /proc, Windows IIS web.config/SCHANNEL, Linux sshd/systemd, and served dirs read-only; never mutates files or signals workloads.' },
+  { metric: '8.7 MB / <10 MiB', label: 'Strictly Read-Only Agent', detail: 'Static zero-CGO binary, GOMAXPROCS(1), 0.00 MB retained heap delta over 500 procs. Inspects /proc, IIS web.config/SCHANNEL, and sshd/systemd read-only without mutating files or signaling workloads.' },
+  { metric: '< 1 ms p99', label: '10k-Host Materialized Rollups', detail: 'PostgreSQL 16 RLS materialized rollups (--enable-materialized-rollups) + PgBouncer HA verified at 10,000 hosts & 250,000 SBOM components: 60.6 µs Overview, 0.93 ms List Apps, 0.74 ms Service Topology (vs <150 ms SLA).' },
   { metric: 'On-Host Redaction', label: 'Fuzz-Verified Scrubbing', detail: 'Tokens, passwords, and private keys in process command lines are scrubbed on-host (52,481 fuzz execs / 0 panics) before export.' },
   { metric: 'Zero Standing Access', label: 'Cloud RLS & Break-Glass', detail: 'Per-tenant KMS mTLS CAs, Postgres 16 FORCE RLS, karon_operator_ro (NOBYPASSRLS; 17 tables & 9 secret cols revoked), and Owner Break-Glass (<1s revoke).' },
 ];
@@ -101,8 +102,8 @@ export function PlatformPage({
               },
               {
                 step: '02 · Correlate',
-                title: 'karon-server (SQLite or Postgres 16)',
-                desc: 'Ingests snapshots at 1,000+ snaps/sec, enriches PURLs against OSV.dev, Anchore Grype, CISA KEV, FIRST EPSS, and live endoflife.date cycles, computes service-to-datastore attack paths, tracks closed-loop Remediation Campaigns (stale_deploy drift), and computes SBOM drift diffs.',
+                title: 'karon-server (SQLite or Postgres 16 + PgBouncer HA)',
+                desc: 'Enriches PURLs against OSV.dev, Anchore Grype, CISA KEV, FIRST EPSS, and live endoflife.date cycles. Serves 10,000 hosts & 250,000 SBOM components under <1 ms p99 (60.6 µs overview, 0.93 ms apps, 0.74 ms topology) via PostgreSQL 16 RLS materialized rollups, correlates OpenTelemetry RPS (POST /api/v1/otel/metrics) to rank high-traffic internet-exposed attack paths ahead of idle endpoints, and tracks Remediation Campaigns (stale_deploy drift) & SBOM diffs.',
               },
               {
                 step: '03 · Act & Prove',
@@ -119,18 +120,89 @@ export function PlatformPage({
           </div>
         </section>
 
-        {/* v2.1 Guardrailed Remediation, Post-Quantum CBOM & Verified Architecture */}
+        {/* System Architecture & Trust Boundaries Diagram Showcase */}
+        <section id="architecture" className="mt-16 border-t border-white/[0.08] pt-12">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="max-w-2xl">
+              <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">
+                Reference Blueprint · v{version}
+              </div>
+              <h2 className="mt-2 text-lg font-semibold text-white">System Architecture &amp; Trust Boundaries</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={withBase('/architecture/karon-runtime-architecture.html')}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-md bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-zinc-200"
+              >
+                Open Interactive Diagram <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+              <a
+                href={withBase('/architecture/karon-runtime-architecture.dark.svg')}
+                download
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.1] hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5" /> Download Dark SVG
+              </a>
+              <a
+                href={withBase('/architecture/karon-runtime-architecture.light.svg')}
+                download
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5" /> Light SVG
+              </a>
+            </div>
+          </div>
+
+          <div className="mt-6 overflow-hidden rounded-xl border border-white/[0.1] bg-[#0b0d12] shadow-2xl shadow-black/50">
+            <div className="w-full overflow-x-auto p-3 sm:p-5">
+              <img
+                src={withBase('/architecture/karon-runtime-architecture.dark.svg')}
+                alt="Karon v2.2.0 Runtime Architecture — Discovery, Ingestion, Enrichment & Trust Boundaries"
+                className="block h-auto w-full rounded-lg"
+              />
+            </div>
+            <div className="border-t border-white/[0.08] bg-white/[0.02] px-5 py-3.5 text-xs leading-relaxed text-zinc-400">
+              End-to-end runtime topology illustrating the strictly read-only <span className="font-mono text-zinc-200">&lt;10 MiB</span> agent isolation boundary, the <span className="font-mono text-zinc-200">karon-server</span> trust boundary (mTLS/OIDC/RBAC, PostgreSQL 16 RLS materialized rollups, guardrailed PR/SOC/OpenVEX bots, and SHA-256 SIEM audit trails), and external human-in-the-loop surfaces.
+            </div>
+          </div>
+        </section>
+
+        {/* v2.2 Scale, Telemetry, Guardrailed Remediation & Post-Quantum CBOM Plane */}
         <section className="mt-16 border-t border-white/[0.08] pt-12">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">v2.1 Remediation &amp; Cryptography Plane</div>
-              <h2 className="mt-2 text-lg font-semibold text-white">Deterministic bots, Post-Quantum CBOM, and verified architecture</h2>
+              <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">v2.2 Scale, Telemetry &amp; Remediation Plane</div>
+              <h2 className="mt-2 text-lg font-semibold text-white">10k-host &lt;1 ms rollups, OpenTelemetry RPS attack paths, deterministic bots, and CBOM</h2>
             </div>
             <span className="font-mono text-xs text-zinc-400">
-              Archify v3.5.0: 0 cycles · 0 complexity warnings · 52,481 fuzz execs / 0 panics
+              10k hosts / 250k SBOMs: 60.6 µs overview · 0.93 ms apps · 0.74 ms topology · 52,481 fuzz execs / 0 panics
             </span>
           </div>
-          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-3">
+
+          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
+            {[
+              {
+                badge: 'v2.2 · Fleet Scale',
+                title: '10,000-Host Materialized Rollups & PgBouncer HA',
+                body: 'PostgreSQL 16 RLS materialized rollups (--enable-materialized-rollups) paired with PgBouncer transaction pooling deliver < 1 ms p99 latency at 10,000 hosts and 250,000 SBOM components — verified at 60.6 µs Overview, 0.93 ms List Apps, and 0.74 ms Service Topology (vs <150 ms SLA).',
+              },
+              {
+                badge: 'v2.2 · Traffic Correlation',
+                title: 'OpenTelemetry Service & Request-Rate Correlation',
+                body: 'Ingests live service traffic through POST /api/v1/otel/metrics (supporting both standard OTLP/HTTP JSON and concise JSON payloads) and correlates request rate (RPS) with passive TCP topology and /proc/<pid>/maps reachability — ranking internet-exposed high-traffic Attack Paths ahead of idle endpoints.',
+              },
+            ].map((card) => (
+              <div key={card.title} className="rounded-xl border border-white/[0.12] bg-white/[0.03] p-6">
+                <div className="font-mono text-[11px] text-emerald-400">{card.badge}</div>
+                <h3 className="mt-1.5 text-sm font-semibold text-white">{card.title}</h3>
+                <p className="mt-2.5 text-xs leading-relaxed text-zinc-300">{card.body}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-3">
             {[
               {
                 title: 'Deterministic Fix PR & SOC Responder Bots',
@@ -225,7 +297,8 @@ export function PlatformPage({
                 tag: 'Apache-2.0 · $0 Forever',
                 features: [
                   'Unlimited hosts across K8s, VMs, IIS, AIX, and IBM Z',
-                  'SQLite or multi-replica PostgreSQL 16 HA',
+                  'SQLite or PostgreSQL 16 HA + PgBouncer 10k-host materialized rollups (<1 ms p99)',
+                  'OpenTelemetry RPS attack-path correlation (POST /api/v1/otel/metrics)',
                   'CycloneDX 1.5/1.6 SBOM, ML-BOM & Post-Quantum CBOM',
                   'Fix PR Bot, Slack/Teams SOC Bot, Fail-Closed OpenVEX & 14 MCP tools',
                   'EU DORA, PCI-DSS 4.0, ISO 27001, and NIS2 evidence exports',

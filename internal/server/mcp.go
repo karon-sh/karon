@@ -527,7 +527,10 @@ func (s *Server) mcpToolGetAttackPaths(ctx context.Context, _ map[string]any, ac
 	}
 	topo = FilterTopologyForAccess(topo, acc)
 	return marshalSanitizedJSON(map[string]any{
-		"attack_paths": topo.AttackPaths, "edge_count": len(topo.Edges), "node_count": len(topo.Nodes),
+		"attack_paths":          topo.AttackPaths,
+		"edge_count":            len(topo.Edges),
+		"node_count":            len(topo.Nodes),
+		"otel_correlated_count": topo.OTelCorrelatedCount,
 	}), false
 }
 

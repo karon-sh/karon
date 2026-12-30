@@ -96,6 +96,7 @@ func (s *Store) UpsertVEXStatement(ctx context.Context, in VEXStatement) (*VEXSt
 	if err != nil {
 		return nil, err
 	}
+	s.MarkRollupsDirty(ctx)
 
 	items, err := s.ListVEXStatements(ctx, in.AppID)
 	if err != nil {
@@ -134,6 +135,9 @@ func (s *Store) GetVEXStatement(ctx context.Context, id int64) (*VEXStatement, e
 func (s *Store) DeleteVEXStatement(ctx context.Context, id int64) error {
 	tenantID := TenantFromContext(ctx)
 	_, err := s.exec(ctx, `DELETE FROM vex_statements WHERE tenant_id = ? AND id = ?`, tenantID, id)
+	if err == nil {
+		s.MarkRollupsDirty(ctx)
+	}
 	return err
 }
 

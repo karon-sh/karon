@@ -34,11 +34,18 @@ export function computeProtocolCounts(allEdges: TopologyEdge[]): [string, number
 export function filterTopologyEdges(
   allEdges: TopologyEdge[],
   protoFilter: string,
-  attackOnly: boolean
+  attackOnly: boolean,
+  highTrafficOnly = false,
+  nodeById?: Map<string, TopologyNode>
 ): TopologyEdge[] {
   return allEdges.filter((e) => {
     if (protoFilter !== 'all' && (e.protocol || 'tcp').toLowerCase() !== protoFilter) return false;
     if (attackOnly && !e.is_attack_path) return false;
+    if (highTrafficOnly && nodeById) {
+      const srcRps = nodeById.get(e.source_id)?.request_rate_rps ?? 0;
+      const tgtRps = nodeById.get(e.target_id)?.request_rate_rps ?? 0;
+      if (srcRps <= 0 && tgtRps <= 0) return false;
+    }
     return true;
   });
 }
