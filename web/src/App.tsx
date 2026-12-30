@@ -10,8 +10,13 @@ import {
   resolveTabTitle,
   SsoGateView,
 } from './components/layout';
-import { useKaronNavigation, VALID_TABS, type Tab } from './hooks/useKaronNavigation';
-import { useKaronInventory, type KaronInventoryState } from './hooks/useKaronInventory';
+import {
+  useKaronInventory,
+  useKaronNavigation,
+  VALID_TABS,
+  type KaronInventoryState,
+  type Tab,
+} from './hooks';
 import type { AppView } from './lib';
 
 // Route-level & tab-level code splitting keeps initial JS chunk lean (<250 KB gzipped)

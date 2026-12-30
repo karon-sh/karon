@@ -366,6 +366,18 @@ func (s *Store) ListVEXDrafts(ctx context.Context, statusFilter, appFilter strin
 	return out, rows.Err()
 }
 
+type unloadedVEXCandidate struct {
+	appID     string
+	appName   string
+	team      string
+	cveID     string
+	purl      string
+	pkgName   string
+	anyLoaded bool
+	anyLinux  bool
+	platforms map[string]bool
+}
+
 // GenerateUnloadedVEXDrafts scans unloaded CVEs on /proc/<pid>/maps-capable Linux hosts where
 // karon:loaded_in_memory == false continuously across >= minDays and >= minSnapshots with zero
 // active CONFIRMED LOADED instances, creating fail-closed draft proposals.
@@ -379,13 +391,46 @@ func (s *Store) GenerateUnloadedVEXDrafts(ctx context.Context, acc AccessContext
 
 	tid := TenantFromContext(ctx)
 	activeVEX, _ := s.ActiveVEXMap(ctx)
-	existingDrafts, _ := s.ListVEXDrafts(ctx, "", appFilter, AccessContext{})
-	existingDraftKey := map[string]bool{}
-	for _, ed := range existingDrafts {
-		existingDraftKey[ed.CVEID+"|"+ed.AppID] = true
+	existingDraftKey := s.loadExistingVEXDraftKeys(ctx, appFilter)
+
+	cands, err := s.loadUnloadedVEXCandidates(ctx, tid, appFilter, acc)
+	if err != nil {
+		return nil, err
 	}
 
-	// Query candidate (app_id, vuln_id) pairs on Linux (/proc/<pid>/maps-capable) hosts.
+	keys := make([]string, 0, len(cands))
+	for k := range cands {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	created := make([]VEXDraft, 0)
+	for _, k := range keys {
+		c := cands[k]
+		// Strict AC-VEX-02: never propose not_affected if ANY active instance is CONFIRMED LOADED or host cannot verify /proc/<pid>/maps.
+		if c.anyLoaded || !c.anyLinux || existingDraftKey[k] {
+			continue
+		}
+		if _, hasVEX := activeVEX[k]; hasVEX {
+			continue
+		}
+		if draft, ok := s.createUnloadedVEXDraftIfEligible(ctx, tid, c, minDays, minSnapshots); ok {
+			created = append(created, *draft)
+		}
+	}
+	return created, nil
+}
+
+func (s *Store) loadExistingVEXDraftKeys(ctx context.Context, appFilter string) map[string]bool {
+	existingDrafts, _ := s.ListVEXDrafts(ctx, "", appFilter, AccessContext{})
+	keys := make(map[string]bool, len(existingDrafts))
+	for _, ed := range existingDrafts {
+		keys[ed.CVEID+"|"+ed.AppID] = true
+	}
+	return keys
+}
+
+func (s *Store) loadUnloadedVEXCandidates(ctx context.Context, tid, appFilter string, acc AccessContext) (map[string]*unloadedVEXCandidate, error) {
 	where := `WHERE c.tenant_id = ? AND c.purl != ''`
 	args := []any{tid}
 	if aid := strings.TrimSpace(appFilter); aid != "" {
@@ -404,18 +449,7 @@ func (s *Store) GenerateUnloadedVEXDrafts(ctx context.Context, acc AccessContext
 	}
 	defer rows.Close()
 
-	type candidate struct {
-		appID      string
-		appName    string
-		team       string
-		cveID      string
-		purl       string
-		pkgName    string
-		anyLoaded  bool
-		anyLinux   bool
-		platforms  map[string]bool
-	}
-	cands := map[string]*candidate{}
+	cands := map[string]*unloadedVEXCandidate{}
 	for rows.Next() {
 		var appID, appName, team, cveID, purl, pkgName, hostOS, platform string
 		var loaded int
@@ -425,115 +459,92 @@ func (s *Store) GenerateUnloadedVEXDrafts(ctx context.Context, acc AccessContext
 		if acc.IsTeamScoped() && !acc.CanAccessTeam(team) {
 			continue
 		}
-		key := strings.ToUpper(cveID) + "|" + appID
-		c, ok := cands[key]
-		if !ok {
-			c = &candidate{
-				appID:     appID,
-				appName:   appName,
-				team:      team,
-				cveID:     strings.ToUpper(cveID),
-				purl:      purl,
-				pkgName:   pkgName,
-				platforms: map[string]bool{},
-			}
-			cands[key] = c
+		recordUnloadedVEXCandidateRow(cands, appID, appName, team, cveID, purl, pkgName, loaded == 1, hostOS == "linux", platform)
+	}
+	return cands, nil
+}
+
+func recordUnloadedVEXCandidateRow(cands map[string]*unloadedVEXCandidate, appID, appName, team, cveID, purl, pkgName string, loaded, isLinux bool, platform string) {
+	upperCVE := strings.ToUpper(cveID)
+	key := upperCVE + "|" + appID
+	c, ok := cands[key]
+	if !ok {
+		c = &unloadedVEXCandidate{
+			appID:     appID,
+			appName:   appName,
+			team:      team,
+			cveID:     upperCVE,
+			purl:      purl,
+			pkgName:   pkgName,
+			platforms: map[string]bool{},
 		}
-		if loaded == 1 {
-			c.anyLoaded = true
-		}
-		if hostOS == "linux" {
-			c.anyLinux = true
-		}
-		if platform != "" {
-			c.platforms[platform] = true
-		}
+		cands[key] = c
+	}
+	if loaded {
+		c.anyLoaded = true
+	}
+	if isLinux {
+		c.anyLinux = true
+	}
+	if platform != "" {
+		c.platforms[platform] = true
+	}
+}
+
+func (s *Store) createUnloadedVEXDraftIfEligible(ctx context.Context, tid string, c *unloadedVEXCandidate, minDays, minSnapshots int) (*VEXDraft, bool) {
+	var snapCnt int
+	var winStart, winEnd string
+	_ = s.queryRow(ctx, `
+		SELECT COUNT(*), COALESCE(MIN(collected_at), ''), COALESCE(MAX(collected_at), '')
+		FROM snapshots
+		WHERE tenant_id = ? AND (app_id = ? OR host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?))
+	`, tid, c.appID, tid, c.appID).Scan(&snapCnt, &winStart, &winEnd)
+	if snapCnt < minSnapshots {
+		return nil, false
+	}
+	obsDays := computeObservationDays(winStart, winEnd)
+	if obsDays < minDays {
+		return nil, false
+	}
+	// Check historical snapshots did not record loaded_in_memory=true for this PURL during the window.
+	if s.wasPURLConfirmedLoadedInSnapshots(ctx, c.appID, c.purl) {
+		return nil, false
 	}
 
-	keys := make([]string, 0, len(cands))
-	for k := range cands {
-		keys = append(keys, k)
+	var procCnt int
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM processes WHERE tenant_id = ? AND app_id = ?`, tid, c.appID).Scan(&procCnt)
+
+	ev := VEXDraftEvidence{
+		ReachabilityVerified: true,
+		LoadedInMemory:       false,
+		ObservedProcessCount: procCnt,
+		SnapshotCount:        snapCnt,
+		ObservationDays:      obsDays,
+		WindowStart:          winStart,
+		WindowEnd:            winEnd,
+		PURL:                 c.purl,
+		HostPlatforms:        sortedStringSetKeys(c.platforms),
 	}
-	sort.Strings(keys)
+	evJSON, _ := json.Marshal(ev)
+	impact := fmt.Sprintf("Passive /proc/<pid>/maps inspection confirmed %s (%s) remained unloaded (karon:loaded_in_memory=false) across %d snapshot(s) over %d day(s) (%d active process(es)). Pending human AppSec approval.",
+		c.pkgName, c.cveID, snapCnt, obsDays, procCnt)
+	nowStr := time.Now().UTC().Format(time.RFC3339)
 
-	created := make([]VEXDraft, 0)
-	for _, k := range keys {
-		c := cands[k]
-		// Strict AC-VEX-02: never propose not_affected if ANY active instance is CONFIRMED LOADED or host cannot verify /proc/<pid>/maps.
-		if c.anyLoaded || !c.anyLinux {
-			continue
-		}
-		if _, hasVEX := activeVEX[k]; hasVEX {
-			continue
-		}
-		if existingDraftKey[k] {
-			continue
-		}
-
-		// Verify snapshot count & continuous unloaded observation window.
-		var snapCnt int
-		var winStart, winEnd string
-		_ = s.queryRow(ctx, `
-			SELECT COUNT(*), COALESCE(MIN(collected_at), ''), COALESCE(MAX(collected_at), '')
-			FROM snapshots
-			WHERE tenant_id = ? AND (app_id = ? OR host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?))
-		`, tid, c.appID, tid, c.appID).Scan(&snapCnt, &winStart, &winEnd)
-		if snapCnt < minSnapshots {
-			continue
-		}
-		obsDays := computeObservationDays(winStart, winEnd)
-		if obsDays < minDays {
-			continue
-		}
-
-		// Check historical snapshots did not record loaded_in_memory=true for this PURL during the window.
-		if s.wasPURLConfirmedLoadedInSnapshots(ctx, c.appID, c.purl) {
-			continue
-		}
-
-		var procCnt int
-		_ = s.queryRow(ctx, `SELECT COUNT(*) FROM processes WHERE tenant_id = ? AND app_id = ?`, tid, c.appID).Scan(&procCnt)
-
-		plats := make([]string, 0, len(c.platforms))
-		for p := range c.platforms {
-			plats = append(plats, p)
-		}
-		sort.Strings(plats)
-
-		ev := VEXDraftEvidence{
-			ReachabilityVerified: true,
-			LoadedInMemory:       false,
-			ObservedProcessCount: procCnt,
-			SnapshotCount:        snapCnt,
-			ObservationDays:      obsDays,
-			WindowStart:          winStart,
-			WindowEnd:            winEnd,
-			PURL:                 c.purl,
-			HostPlatforms:        plats,
-		}
-		evJSON, _ := json.Marshal(ev)
-		impact := fmt.Sprintf("Passive /proc/<pid>/maps inspection confirmed %s (%s) remained unloaded (karon:loaded_in_memory=false) across %d snapshot(s) over %d day(s) (%d active process(es)). Pending human AppSec approval.",
-			c.pkgName, c.cveID, snapCnt, obsDays, procCnt)
-		nowStr := time.Now().UTC().Format(time.RFC3339)
-
-		_, err := s.exec(ctx, `
-			INSERT INTO vex_drafts (
-				tenant_id, cve_id, app_id, app_name, team, purl, package_name,
-				proposed_vex_status, justification, impact_statement, approval_state,
-				evidence_json, observed_process_count, snapshot_count, window_start, window_end,
-				proposed_by, reviewed_by, reviewed_at, review_note, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, 'not_affected', 'vulnerable_code_not_in_execute_path', ?, 'draft', ?, ?, ?, ?, ?, 'karon-vex-assistant', '', '', '', ?, ?)
-			ON CONFLICT(tenant_id, cve_id, app_id) DO NOTHING
-		`, tid, c.cveID, c.appID, c.appName, c.team, c.purl, c.pkgName, impact,
-			string(evJSON), procCnt, snapCnt, winStart, winEnd, nowStr, nowStr)
-		if err != nil {
-			continue
-		}
-		if d, derr := s.getVEXDraftByKey(ctx, c.cveID, c.appID); derr == nil && d != nil {
-			created = append(created, *d)
-		}
+	_, err := s.exec(ctx, `
+		INSERT INTO vex_drafts (
+			tenant_id, cve_id, app_id, app_name, team, purl, package_name,
+			proposed_vex_status, justification, impact_statement, approval_state,
+			evidence_json, observed_process_count, snapshot_count, window_start, window_end,
+			proposed_by, reviewed_by, reviewed_at, review_note, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 'not_affected', 'vulnerable_code_not_in_execute_path', ?, 'draft', ?, ?, ?, ?, ?, 'karon-vex-assistant', '', '', '', ?, ?)
+		ON CONFLICT(tenant_id, cve_id, app_id) DO NOTHING
+	`, tid, c.cveID, c.appID, c.appName, c.team, c.purl, c.pkgName, impact,
+		string(evJSON), procCnt, snapCnt, winStart, winEnd, nowStr, nowStr)
+	if err != nil {
+		return nil, false
 	}
-	return created, nil
+	d, derr := s.getVEXDraftByKey(ctx, c.cveID, c.appID)
+	return d, derr == nil && d != nil
 }
 
 func (s *Store) wasPURLConfirmedLoadedInSnapshots(ctx context.Context, appID, purl string) bool {
@@ -948,10 +959,7 @@ func (s *Server) handleRejectVEXDraft(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleComplianceDraftNotes(w http.ResponseWriter, r *http.Request) {
 	acc := s.accessContext(r)
-	fw := strings.TrimSpace(r.URL.Query().Get("framework"))
-	if fw == "" {
-		fw = "dora"
-	}
+	fw := firstNonEmpty(strings.TrimSpace(r.URL.Query().Get("framework")), "dora")
 	report, err := s.store.EvaluateComplianceWithPacksForAccess(r.Context(), fw, s.customCompliancePacks, acc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -960,39 +968,65 @@ func (s *Server) handleComplianceDraftNotes(w http.ResponseWriter, r *http.Reque
 	sim, _ := s.store.SimulateRemediationImpact(r.Context(), acc, 5)
 	posture, _ := s.store.GetPostureSummary(r.Context(), "", "")
 
-	// Build scoped posture remediation suggestions.
-	var postureActions []string
-	if posture != nil {
-		seenCheck := map[string]bool{}
-		for _, f := range posture.Findings {
-			if acc.IsTeamScoped() && !acc.CanAccessTeam(f.Team) {
-				continue
-			}
-			key := f.CheckID + "|" + f.AppName
-			if seenCheck[key] {
-				continue
-			}
-			seenCheck[key] = true
-			postureActions = append(postureActions, sanitizeBotText(fmt.Sprintf("[%s] %s on %s: %s", f.Severity, f.CheckID, f.AppName, f.Remediation)))
-			if len(postureActions) >= 5 {
-				break
-			}
+	postureActions := collectScopedPostureActions(posture, acc)
+	topFixActions := collectTopFixActions(sim)
+	notes := buildComplianceDraftNotes(report.Controls, topFixActions, postureActions)
+
+	resp := ComplianceDraftNotesResponse{
+		Framework:      report.Framework,
+		Title:          sanitizeBotText(report.Title),
+		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
+		ScorePercent:   report.ScorePercent,
+		FailedControls: report.FailedControls,
+		WarnControls:   report.WarnControls,
+		Watermark:      "Deterministic Runtime Evidence — Human Compliance Review Required",
+		Notes:          notes,
+	}
+	s.maybeEnrichComplianceDraftNotes(r.Context(), r.URL.Query().Get("use_llm"), &resp)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func collectScopedPostureActions(posture *PostureSummaryResponse, acc AccessContext) []string {
+	if posture == nil {
+		return nil
+	}
+	var actions []string
+	seenCheck := map[string]bool{}
+	for _, f := range posture.Findings {
+		if acc.IsTeamScoped() && !acc.CanAccessTeam(f.Team) {
+			continue
+		}
+		key := f.CheckID + "|" + f.AppName
+		if seenCheck[key] {
+			continue
+		}
+		seenCheck[key] = true
+		actions = append(actions, sanitizeBotText(fmt.Sprintf("[%s] %s on %s: %s", f.Severity, f.CheckID, f.AppName, f.Remediation)))
+		if len(actions) >= 5 {
+			break
 		}
 	}
+	return actions
+}
 
-	var topFixActions []string
-	if sim != nil {
-		for i, fx := range sim.TopFixes {
-			if i >= 3 {
-				break
-			}
-			topFixActions = append(topFixActions, sanitizeBotText(fmt.Sprintf("Upgrade %s to %s (%s) — eliminates %d CVE(s), %d KEV(s), breaks %d attack path(s)",
-				fx.PackageName, firstNonEmpty(fx.RecommendedVersion, "latest"), fx.UpgradeCommand, fx.CVEsEliminated, fx.KEVEliminated, fx.AttackPathsBroken)))
-		}
+func collectTopFixActions(sim *RemediationImpactResponse) []string {
+	if sim == nil {
+		return nil
 	}
+	var actions []string
+	for i, fx := range sim.TopFixes {
+		if i >= 3 {
+			break
+		}
+		actions = append(actions, sanitizeBotText(fmt.Sprintf("Upgrade %s to %s (%s) — eliminates %d CVE(s), %d KEV(s), breaks %d attack path(s)",
+			fx.PackageName, firstNonEmpty(fx.RecommendedVersion, "latest"), fx.UpgradeCommand, fx.CVEsEliminated, fx.KEVEliminated, fx.AttackPathsBroken)))
+	}
+	return actions
+}
 
+func buildComplianceDraftNotes(controls []ComplianceControl, topFixActions, postureActions []string) []ComplianceDraftNote {
 	notes := make([]ComplianceDraftNote, 0)
-	for _, ctrl := range report.Controls {
+	for _, ctrl := range controls {
 		if ctrl.Status != "WARN" && ctrl.Status != "FAIL" {
 			continue
 		}
@@ -1016,73 +1050,90 @@ func (s *Server) handleComplianceDraftNotes(w http.ResponseWriter, r *http.Reque
 			DeterministicNote:  detNote,
 		})
 	}
+	return notes
+}
 
-	resp := ComplianceDraftNotesResponse{
-		Framework:      report.Framework,
-		Title:          sanitizeBotText(report.Title),
-		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
-		ScorePercent:   report.ScorePercent,
-		FailedControls: report.FailedControls,
-		WarnControls:   report.WarnControls,
-		Watermark:      "Deterministic Runtime Evidence — Human Compliance Review Required",
-		Notes:          notes,
+func (s *Server) maybeEnrichComplianceDraftNotes(ctx context.Context, useLLMParam string, resp *ComplianceDraftNotesResponse) {
+	if s.botLLM == nil || !s.botLLM.Enabled() || len(resp.Notes) == 0 || useLLMParam == "0" {
+		return
 	}
-
-	useLLM := r.URL.Query().Get("use_llm") == "1" || strings.EqualFold(r.URL.Query().Get("use_llm"), "true")
-	if (useLLM || (s.botLLM != nil && s.botLLM.Enabled() && r.URL.Query().Get("use_llm") != "0")) && s.botLLM != nil && s.botLLM.Enabled() && len(notes) > 0 {
-		var promptBuf strings.Builder
-		fmt.Fprintf(&promptBuf, "Framework: %s (%d%% score, %d FAIL, %d WARN)\n", resp.Framework, resp.ScorePercent, resp.FailedControls, resp.WarnControls)
-		for _, n := range notes {
-			fmt.Fprintf(&promptBuf, "- [%s] %s %s: %s (apps: %s)\n", n.Status, n.Article, n.Title, n.VerifiedMetric, strings.Join(n.AffectedApps, ", "))
-		}
-		if narrative, lerr := s.botLLM.ChatCompletion(
-			r.Context(),
-			"You are a compliance triage assistant. Write a concise 2-3 sentence executive summary of the gaps and prioritized remediation order. Do not invent facts or metrics.",
-			promptBuf.String(),
-		); lerr == nil && narrative != "" {
-			resp.LLMEnriched = true
-			resp.Watermark = "AI-Assisted Draft — Human Review Required"
-			resp.AINarrativeDraft = "AI-Assisted Draft — Human Review Required: " + sanitizeBotText(narrative)
-		}
+	var promptBuf strings.Builder
+	fmt.Fprintf(&promptBuf, "Framework: %s (%d%% score, %d FAIL, %d WARN)\n", resp.Framework, resp.ScorePercent, resp.FailedControls, resp.WarnControls)
+	for _, n := range resp.Notes {
+		fmt.Fprintf(&promptBuf, "- [%s] %s %s: %s (apps: %s)\n", n.Status, n.Article, n.Title, n.VerifiedMetric, strings.Join(n.AffectedApps, ", "))
 	}
+	narrative, lerr := s.botLLM.ChatCompletion(
+		ctx,
+		"You are a compliance triage assistant. Write a concise 2-3 sentence executive summary of the gaps and prioritized remediation order. Do not invent facts or metrics.",
+		promptBuf.String(),
+	)
+	if lerr == nil && narrative != "" {
+		resp.LLMEnriched = true
+		resp.Watermark = "AI-Assisted Draft — Human Review Required"
+		resp.AINarrativeDraft = "AI-Assisted Draft — Human Review Required: " + sanitizeBotText(narrative)
+	}
+}
 
-	writeJSON(w, http.StatusOK, resp)
+type staticComplianceActionRule struct {
+	keywords []string
+	action   string
+}
+
+var staticComplianceActionRules = []staticComplianceActionRule{
+	{
+		keywords: []string{"eol", "obsolesc", "legacy"},
+		action:   "Upgrade End-of-Life runtimes and OS base images to active LTS releases and verify with karon-agent --scan-image.",
+	},
+	{
+		keywords: []string{"tls", "crypto", "encrypt"},
+		action:   "Renew expiring/expired TLS certificates and migrate RSA <2048 / SHA-1 / TLS 1.0-1.1 endpoints to TLS 1.3 + ECDSA P-256 / PQC hybrid.",
+	},
+	{
+		keywords: []string{"shadow", "owner", "mapping"},
+		action:   "Assign formal owning teams in agent.yaml app_mappings and decommission unowned shadow processes.",
+	},
+	{
+		keywords: []string{"sbom", "provenance"},
+		action:   "Enable Syft / native CycloneDX 1.6 SBOM capture and Git provenance metadata across all deployed workloads.",
+	},
+	{
+		keywords: []string{"ai", "mcp", "pickle"},
+		action:   "Isolate exposed local AI/MCP endpoints behind authentication, replace unsafe pickle models with SafeTensors, and register SaaS LLM SDK usage.",
+	},
 }
 
 func buildActionsForComplianceControl(ctrl ComplianceControl, topFixes, postureActions []string) []string {
 	low := strings.ToLower(ctrl.ID + " " + ctrl.Title + " " + ctrl.Details)
-	var actions []string
-	switch {
-	case strings.Contains(low, "kev") || strings.Contains(low, "vulnerab") || strings.Contains(low, "cve"):
-		actions = append(actions, topFixes...)
-		if len(actions) == 0 {
-			actions = append(actions, "Patch active CISA KEV and Critical CVEs via Karon Remediation PR Bot or record human-reviewed OpenVEX decisions.")
-		}
-	case strings.Contains(low, "eol") || strings.Contains(low, "obsolesc") || strings.Contains(low, "legacy"):
-		actions = append(actions, "Upgrade End-of-Life runtimes and OS base images to active LTS releases and verify with karon-agent --scan-image.")
-	case strings.Contains(low, "tls") || strings.Contains(low, "crypto") || strings.Contains(low, "encrypt"):
-		actions = append(actions, "Renew expiring/expired TLS certificates and migrate RSA <2048 / SHA-1 / TLS 1.0-1.1 endpoints to TLS 1.3 + ECDSA P-256 / PQC hybrid.")
-	case strings.Contains(low, "shadow") || strings.Contains(low, "owner") || strings.Contains(low, "mapping"):
-		actions = append(actions, "Assign formal owning teams in agent.yaml app_mappings and decommission unowned shadow processes.")
-	case strings.Contains(low, "sbom") || strings.Contains(low, "provenance"):
-		actions = append(actions, "Enable Syft / native CycloneDX 1.6 SBOM capture and Git provenance metadata across all deployed workloads.")
-	case strings.Contains(low, "ai") || strings.Contains(low, "mcp") || strings.Contains(low, "pickle"):
-		actions = append(actions, "Isolate exposed local AI/MCP endpoints behind authentication, replace unsafe pickle models with SafeTensors, and register SaaS LLM SDK usage.")
-	case strings.Contains(low, "hardening") || strings.Contains(low, "access") || strings.Contains(low, "posture"):
-		actions = append(actions, postureActions...)
-		if len(actions) == 0 {
-			actions = append(actions, "Resolve critical runtime hardening findings (non-root execution, disable exposed debuggers, encrypt datastore connections).")
-		}
-	default:
+	if containsAnySubstring(low, []string{"kev", "vulnerab", "cve"}) {
 		if len(topFixes) > 0 {
-			actions = append(actions, topFixes[0])
+			return append([]string(nil), topFixes...)
 		}
+		return []string{"Patch active CISA KEV and Critical CVEs via Karon Remediation PR Bot or record human-reviewed OpenVEX decisions."}
+	}
+	for _, rule := range staticComplianceActionRules {
+		if containsAnySubstring(low, rule.keywords) {
+			return []string{rule.action}
+		}
+	}
+	if containsAnySubstring(low, []string{"hardening", "access", "posture"}) {
 		if len(postureActions) > 0 {
-			actions = append(actions, postureActions[0])
+			return append([]string(nil), postureActions...)
 		}
-		if len(actions) == 0 {
-			actions = append(actions, "Verify live agent reporting freshness and remediate flagged assets in the Karon Console.")
-		}
+		return []string{"Resolve critical runtime hardening findings (non-root execution, disable exposed debuggers, encrypt datastore connections)."}
+	}
+	return defaultComplianceActions(topFixes, postureActions)
+}
+
+func defaultComplianceActions(topFixes, postureActions []string) []string {
+	var actions []string
+	if len(topFixes) > 0 {
+		actions = append(actions, topFixes[0])
+	}
+	if len(postureActions) > 0 {
+		actions = append(actions, postureActions[0])
+	}
+	if len(actions) == 0 {
+		actions = append(actions, "Verify live agent reporting freshness and remediate flagged assets in the Karon Console.")
 	}
 	return actions
 }

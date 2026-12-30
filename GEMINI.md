@@ -12,7 +12,7 @@ Karon is an enterprise runtime discovery daemon (`karon-agent`), central SBOM/CV
 - `web/` — React 19 + Vite + TypeScript + Tailwind CSS v4 landing page (`/`) & landscape console (`/app`) + Vitest tests.
 - `scripts/` — Local E2E harness (`e2e-local.sh`), Linux 1-line installer (`install-agent.sh`), and zero-dependency POSIX probe (`karon-legacy-probe.sh` for Kernel 2.6 & AIX 7.1).
 - `testenv/` — Reproducible local multi-runtime E2E lab (Node.js, Python 3, Go), local K8s lab (`k8s-lab.yaml`), Ubuntu Lima VM lab (`lima-vm.yaml`), and IBM Z `s390x` compiled COBOL + z/OSMF lab (`testenv/mainframe-lab/`).
-- `deploy/` & `Brewfile` — Dockerfiles (bundling Syft & Grype), Docker Compose, Kubernetes DaemonSet, hardened systemd/cron/Ansible/VMware templates, Render/Fly configs, and Homebrew `Brewfile`.
+- `deploy/` & `Brewfile`: Dockerfiles (bundling Syft & Grype), Docker Compose, Kubernetes DaemonSet, hardened systemd/cron/Ansible/VMware templates, Render config, and Homebrew `Brewfile`.
 
 ## Architectural Invariants
 

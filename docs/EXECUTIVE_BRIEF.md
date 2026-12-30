@@ -1,10 +1,10 @@
-# Karon — Executive Brief (CISO · CIO · CTO)
+# Karon: Executive Brief (CISO · CIO · CTO)
 
 ## The Problem
-Most enterprises know what is in Git, and have partial visibility into cloud VMs — yet when a zero-day like **Log4Shell**, **Spring4Shell**, or an **End-of-Life runtime audit** hits, answering three basic questions takes days of spreadsheets and war rooms:
+Most enterprises know what is in Git, and have partial visibility into cloud VMs, yet when a zero-day like **Log4Shell**, **Spring4Shell**, or an **End-of-Life runtime audit** hits, answering three basic questions takes days of spreadsheets and war rooms:
 
 1. **What is *actually running* in production right now** (including legacy apps deployed years ago across Kubernetes, VMware, bare metal, Windows IIS, IBM AIX, and IBM Z mainframes)?
-2. **Which exact libraries, runtimes, OS packages, and TLS certificates** are live on each host — and which ones are **actually reachable and actively exploited (CISA KEV / EPSS)**?
+2. **Which exact libraries, runtimes, OS packages, and TLS certificates** are live on each host, and which ones are **actually reachable and actively exploited (CISA KEV / EPSS)**?
 3. **Who owns it, what downstream database can an attacker reach, and what is the fastest verified fix?**
 
 ---
@@ -23,10 +23,10 @@ Karon is a single, self-hosted **zero-CGO Go platform** (`karon-agent` + `karon-
 
 | Capability | Static Git Scanners (Snyk / Dependabot) | Cloud-Only CNAPP (Wiz / Prisma) | CMDB (ServiceNow) | **Karon** |
 |---|---|---|---|---|
-| Sees legacy VMs, bare metal, AIX, IBM Z, z/OS | No | Partial / Cloud-first | Manual / Stale | **Yes — continuous ground truth** |
-| Sees *running* runtime versions, served folders & Shadow IT | No | Partial | No | **Yes — live `/proc` + artifacts** |
+| Sees legacy VMs, bare metal, AIX, IBM Z, z/OS | No | Partial / Cloud-first | Manual / Stale | **Yes (continuous ground truth)** |
+| Sees *running* runtime versions, served folders & Shadow IT | No | Partial | No | **Yes (live `/proc` + artifacts)** |
 | Self-hosted, air-gap capable, zero telemetry leaves your network | SaaS | SaaS | SaaS | **100% self-hosted (Apache-2.0)** |
-| Feeds live ground truth *into* ServiceNow, DX, Renovate & AI agents | No | Partial | Target | **Yes — native idempotent sync & MCP** |
+| Feeds live ground truth *into* ServiceNow, DX, Renovate & AI agents | No | Partial | Target | **Yes (native idempotent sync & MCP)** |
 
 ---
 
@@ -43,7 +43,7 @@ Benchmarked on `v2.0.0` (`make bench-budget`, `internal/server/scale_bench_test.
 
 ## Zero-Risk 1-Day Pilot Rollout
 
-1. **Hour 1 — Zero-Network Dry-Run (Security Sign-Off)**: Run `karon-agent --once --dry-run` on one staging VM and one K8s node; inspect the redacted JSON output locally (sends zero bytes).
-2. **Hour 2 — Stand Up Central Server**: Deploy `karon-server` via the official Helm chart against PostgreSQL with mTLS + Entra ID / Okta / Google OIDC SSO.
-3. **Day 1 — Read-Only Pilot Scope**: Roll out to 1 Kubernetes cluster (`helm install`), 1 VMware vCenter (agentless read-only user), and 1 legacy RHEL/Windows app via `.rpm`/`.deb` or Windows Service.
-4. **Day 2 — Executive Value**: Export the **Boardroom Briefing (PDF/HTML)**, **EU DORA / PCI-DSS 4.0** pack, live **Attack Paths**, and push live ground truth into **ServiceNow CMDB**, **DX**, and **Slack**.
+1. **Hour 1: Zero-Network Dry-Run (Security Sign-Off)**: Run `karon-agent --once --dry-run` on one staging VM and one K8s node; inspect the redacted JSON output locally (sends zero bytes).
+2. **Hour 2: Stand Up Central Server**: Deploy `karon-server` via the official Helm chart against PostgreSQL with mTLS + Entra ID / Okta / Google OIDC SSO.
+3. **Day 1: Read-Only Pilot Scope**: Roll out to 1 Kubernetes cluster (`helm install`), 1 VMware vCenter (agentless read-only user), and 1 legacy RHEL/Windows app via `.rpm`/`.deb` or Windows Service.
+4. **Day 2: Executive Value**: Export the **Boardroom Briefing (PDF/HTML)**, **EU DORA / PCI-DSS 4.0** pack, live **Attack Paths**, and push live ground truth into **ServiceNow CMDB**, **DX**, and **Slack**.

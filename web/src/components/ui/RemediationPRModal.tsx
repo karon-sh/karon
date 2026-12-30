@@ -233,7 +233,7 @@ export function RemediationPRModal({
                 <Sparkles className="h-4 w-4 shrink-0 text-fuchsia-300" />
                 <span>
                   <strong>BYO-LLM Enrichment Active</strong>
-                  {botStatus.llm_model ? ` (${botStatus.llm_model})` : ''} — sanitized narrative notes only; deterministic
+                  {botStatus.llm_model ? ` (${botStatus.llm_model})` : ''}: sanitized narrative notes only; deterministic
                   manifest diff &amp; human merge guardrails remain enforced.
                 </span>
               </div>

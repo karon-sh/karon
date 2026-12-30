@@ -3,6 +3,8 @@ import { Calendar, Download, ExternalLink } from 'lucide-react';
 import { api } from '../../../lib';
 import type { ExecutiveDiffMetric, ExecutiveDiffResponse } from '../../../lib';
 
+type DiffRange = '7d' | '30d' | 'custom';
+
 function trendBadgeCls(trend: string): string {
   if (trend === 'improved') return 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300';
   if (trend === 'regressed') return 'border-rose-500/45 bg-rose-500/15 text-rose-300';
@@ -13,6 +15,24 @@ function trendDeltaCls(trend: string): string {
   if (trend === 'improved') return 'text-emerald-300';
   if (trend === 'regressed') return 'text-rose-300';
   return 'text-slate-400';
+}
+
+function isValidExecutiveDiff(res: unknown): res is ExecutiveDiffResponse {
+  if (!res || typeof res !== 'object') return false;
+  const candidate = res as Partial<ExecutiveDiffResponse>;
+  return Array.isArray(candidate.metrics) && Boolean(candidate.deltas);
+}
+
+function buildDiffQueryParams(diffRange: DiffRange, fromDate: string, toDate: string) {
+  if (diffRange === 'custom') {
+    return { from: fromDate || undefined, to: toDate || undefined };
+  }
+  return { range: diffRange };
+}
+
+function presetButtonCls(active: boolean): string {
+  if (active) return 'bg-indigo-600 text-white';
+  return 'border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800';
 }
 
 function ExecutiveDiffMetricCard({ metric }: { metric: ExecutiveDiffMetric }) {
@@ -40,28 +60,171 @@ function ExecutiveDiffMetricCard({ metric }: { metric: ExecutiveDiffMetric }) {
   );
 }
 
+function ExecutiveDiffDateSelectors({
+  availableDates,
+  fromValue,
+  toValue,
+  onFromChange,
+  onToChange,
+}: {
+  availableDates: string[];
+  fromValue: string;
+  toValue: string;
+  onFromChange: (value: string) => void;
+  onToChange: (value: string) => void;
+}) {
+  if (availableDates.length === 0) return null;
+  return (
+    <>
+      <label className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+        <span>From</span>
+        <select
+          aria-label="Diff From Date"
+          value={fromValue}
+          onChange={(e) => onFromChange(e.target.value)}
+          className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+        >
+          {availableDates.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+        <span>To</span>
+        <select
+          aria-label="Diff To Date"
+          value={toValue}
+          onChange={(e) => onToChange(e.target.value)}
+          className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+        >
+          {availableDates.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+function ExecutiveDiffControls({
+  diff,
+  diffRange,
+  fromDate,
+  toDate,
+  queryParams,
+  onSelectPreset,
+  onSelectFrom,
+  onSelectTo,
+}: {
+  diff: ExecutiveDiffResponse | null;
+  diffRange: DiffRange;
+  fromDate: string;
+  toDate: string;
+  queryParams: { range?: '7d' | '30d'; from?: string; to?: string };
+  onSelectPreset: (range: '7d' | '30d') => void;
+  onSelectFrom: (value: string) => void;
+  onSelectTo: (value: string) => void;
+}) {
+  const fromLabel = diff?.from_date || 'from';
+  const toLabel = diff?.to_date || 'to';
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        onClick={() => onSelectPreset('7d')}
+        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${presetButtonCls(diffRange === '7d')}`}
+      >
+        Last 7d
+      </button>
+      <button
+        onClick={() => onSelectPreset('30d')}
+        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${presetButtonCls(diffRange === '30d')}`}
+      >
+        Last 30d
+      </button>
+
+      <ExecutiveDiffDateSelectors
+        availableDates={diff?.available_dates || []}
+        fromValue={fromDate || diff?.from_date || ''}
+        toValue={toDate || diff?.to_date || ''}
+        onFromChange={onSelectFrom}
+        onToChange={onSelectTo}
+      />
+
+      <a
+        href={api.getExecutiveDiffUrl({ ...queryParams, format: 'csv' })}
+        download={`karon-executive-diff-${fromLabel}-to-${toLabel}.csv`}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+      >
+        <Download className="h-3.5 w-3.5" /> Export Diff CSV
+      </a>
+      <a
+        href={api.getExecutiveDiffUrl({ ...queryParams, format: 'html' })}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-600/35"
+      >
+        <ExternalLink className="h-3.5 w-3.5" /> Print / PDF Executive Diff
+      </a>
+    </div>
+  );
+}
+
+function ExecutiveDiffBody({ diff, loading }: { diff: ExecutiveDiffResponse | null; loading: boolean }) {
+  if (diff) {
+    return (
+      <>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/30 bg-indigo-950/25 px-4 py-2.5 text-xs">
+          <span className="font-medium text-slate-100">{diff.headline}</span>
+          <span className="font-mono text-[11px] text-indigo-300">
+            {diff.from_date} → {diff.to_date}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {(diff.metrics || []).map((m) => (
+            <ExecutiveDiffMetricCard key={m.key} metric={m} />
+          ))}
+        </div>
+      </>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-center text-xs text-slate-400">
+        Computing historical fleet time-travel diff...
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-center text-xs text-slate-500">
+      Historical executive diff will appear once daily fleet snapshots are available.
+    </div>
+  );
+}
+
 export function ExecutiveDiffPanel() {
   const [diff, setDiff] = useState<ExecutiveDiffResponse | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
-  const [diffRange, setDiffRange] = useState<'7d' | '30d' | 'custom'>('30d');
+  const [diffRange, setDiffRange] = useState<DiffRange>('30d');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     setDiffLoading(true);
-    const params =
-      diffRange === 'custom'
-        ? { from: fromDate || undefined, to: toDate || undefined }
-        : { range: diffRange };
+    const params = buildDiffQueryParams(diffRange, fromDate, toDate);
     api
       .getExecutiveDiff(params)
       .then((res) => {
-        if (!cancelled && res && typeof res === 'object' && Array.isArray(res.metrics) && res.deltas) {
-          setDiff(res);
-        } else if (!cancelled) {
-          setDiff(null);
-        }
+        if (cancelled) return;
+        setDiff(isValidExecutiveDiff(res) ? res : null);
       })
       .catch(() => {
         if (!cancelled) setDiff(null);
@@ -74,16 +237,22 @@ export function ExecutiveDiffPanel() {
     };
   }, [diffRange, fromDate, toDate]);
 
-  const diffQueryParams =
-    diffRange === 'custom'
-      ? { from: fromDate || undefined, to: toDate || undefined }
-      : { range: diffRange };
-  const availableDates = diff?.available_dates || [];
+  const queryParams = buildDiffQueryParams(diffRange, fromDate, toDate);
 
   const selectPreset = (range: '7d' | '30d') => {
     setFromDate('');
     setToDate('');
     setDiffRange(range);
+  };
+
+  const selectCustomFrom = (value: string) => {
+    setFromDate(value);
+    setDiffRange('custom');
+  };
+
+  const selectCustomTo = (value: string) => {
+    setToDate(value);
+    setDiffRange('custom');
   };
 
   return (
@@ -109,115 +278,19 @@ export function ExecutiveDiffPanel() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => selectPreset('7d')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              diffRange === '7d'
-                ? 'bg-indigo-600 text-white'
-                : 'border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            Last 7d
-          </button>
-          <button
-            onClick={() => selectPreset('30d')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              diffRange === '30d'
-                ? 'bg-indigo-600 text-white'
-                : 'border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            Last 30d
-          </button>
-
-          {availableDates.length > 0 && (
-            <>
-              <label className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                <span>From</span>
-                <select
-                  aria-label="Diff From Date"
-                  value={fromDate || diff?.from_date || ''}
-                  onChange={(e) => {
-                    setFromDate(e.target.value);
-                    setDiffRange('custom');
-                  }}
-                  className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
-                >
-                  {availableDates.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                <span>To</span>
-                <select
-                  aria-label="Diff To Date"
-                  value={toDate || diff?.to_date || ''}
-                  onChange={(e) => {
-                    setToDate(e.target.value);
-                    setDiffRange('custom');
-                  }}
-                  className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
-                >
-                  {availableDates.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
-
-          <a
-            href={api.getExecutiveDiffUrl({ ...diffQueryParams, format: 'csv' })}
-            download={`karon-executive-diff-${diff?.from_date || 'from'}-to-${diff?.to_date || 'to'}.csv`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" /> Export Diff CSV
-          </a>
-          <a
-            href={api.getExecutiveDiffUrl({ ...diffQueryParams, format: 'html' })}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-600/35"
-          >
-            <ExternalLink className="h-3.5 w-3.5" /> Print / PDF Executive Diff
-          </a>
-        </div>
+        <ExecutiveDiffControls
+          diff={diff}
+          diffRange={diffRange}
+          fromDate={fromDate}
+          toDate={toDate}
+          queryParams={queryParams}
+          onSelectPreset={selectPreset}
+          onSelectFrom={selectCustomFrom}
+          onSelectTo={selectCustomTo}
+        />
       </div>
 
-      {diffLoading && !diff && (
-        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-center text-xs text-slate-400">
-          Computing historical fleet time-travel diff...
-        </div>
-      )}
-
-      {diff ? (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/30 bg-indigo-950/25 px-4 py-2.5 text-xs">
-            <span className="font-medium text-slate-100">{diff.headline}</span>
-            <span className="font-mono text-[11px] text-indigo-300">
-              {diff.from_date} → {diff.to_date}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {(diff.metrics || []).map((m) => (
-              <ExecutiveDiffMetricCard key={m.key} metric={m} />
-            ))}
-          </div>
-        </>
-      ) : (
-        !diffLoading && (
-          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-center text-xs text-slate-500">
-            Historical executive diff will appear once daily fleet snapshots are available.
-          </div>
-        )
-      )}
+      <ExecutiveDiffBody diff={diff} loading={diffLoading} />
     </div>
   );
 }

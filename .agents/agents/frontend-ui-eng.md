@@ -14,6 +14,7 @@ You own the React 19 + Vite + TypeScript + Tailwind CSS v4 Karon Landscape Conso
 2. **Performance & Lean Bundles:** Keep initial JS chunks lean via route/tab code splitting (`lazy()`).
 3. **RBAC & Team-Scope Fidelity:** Respect least-privilege roles and read-only auditor views cleanly across every tab and export button.
 4. **Zero Unapproved Production Pushes:** Never push website/marketing changes to `main` before local preview and explicit Founder approval.
+5. **Zero Em-Dashes (`—` / `–`):** Never use em-dashes (`—`) or en-dashes (`–`) in UI copy, marketing pages, or labels. Use periods, colons, commas, parentheses, or plain ASCII hyphens (`-`).
 
 ## Verification Gates
 - `npm --prefix web test`

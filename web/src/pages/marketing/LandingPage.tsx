@@ -102,7 +102,7 @@ tls:    checkout.corp.internal expires in 9 days`,
     heading: 'Cut 500 alerts down to the three that matter.',
     body: [
       'Disk scanners flag unused build artifacts and dead JARs. Karon checks /proc/<pid>/maps to mark packages as CONFIRMED LOADED before ranking blast radius.',
-      'Combining memory reachability with CISA KEV, EPSS, live TCP edges, and OpenTelemetry RPS (POST /api/v1/otel/metrics) ranks high-traffic internet-exposed attack paths ahead of idle endpoints — served under <1 ms p99 across 10,000 hosts via PostgreSQL 16 RLS materialized rollups.',
+      'Combining memory reachability with CISA KEV, EPSS, live TCP edges, and OpenTelemetry RPS (POST /api/v1/otel/metrics) ranks high-traffic internet-exposed attack paths ahead of idle endpoints, served under <1 ms p99 across 10,000 hosts via PostgreSQL 16 RLS materialized rollups.',
     ],
     insightSlug: 'in-memory-reachability',
     insightLabel: 'How passive /proc/<pid>/maps reachability works',
@@ -588,7 +588,7 @@ export function LandingPage({
                   Apache-2.0 core. Zero-ops Cloud &amp; Enterprise.
                 </h2>
                 <p className="mt-2 text-sm text-zinc-400">
-                  Self-host the complete discovery and SBOM engine forever, or offload control-plane operations — dead K8s pods (&gt;2h) excluded ($0).
+                  Self-host the complete discovery and SBOM engine forever, or offload control-plane operations. Dead K8s pods (&gt;2h) are excluded ($0).
                 </p>
 
                 <div className="mt-6 divide-y divide-white/[0.08] rounded-lg border border-white/[0.08]">
@@ -617,7 +617,7 @@ export function LandingPage({
                     {
                       name: 'Enterprise',
                       tag: 'EU/UK & US Cloud · or Air-Gapped',
-                      desc: 'Okta/Entra SSO + SCIM 2.0, Owner Break-Glass (<1s revoke), 1–7yr S3 WORM Vault & GDPR Art. 17(3)(b) certs.',
+                      desc: 'Okta/Entra SSO + SCIM 2.0, Owner Break-Glass (<1s revoke), 1-7yr S3 WORM Vault & GDPR Art. 17(3)(b) certs.',
                       actionLabel: 'Security & plans',
                       onClick: onOpenPricing ? openPricing : undefined,
                       href: 'https://github.com/karon-sh/karon/blob/main/docs/EXECUTIVE_BRIEF.md',

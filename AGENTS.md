@@ -47,7 +47,7 @@ If `.agents/agents/` or any role file below is missing, create or update them im
 - **2. Agent & Runtime Systems Engineer (`agent-systems-eng`):** `.agents/agents/agent-systems-eng.md` — Owns `cmd/karon-agent/`, `internal/agent/`, `internal/model/`, `scripts/karon-legacy-probe.sh`.
 - **3. Platform & Integrations Engineer (`platform-backend-eng`):** `.agents/agents/platform-backend-eng.md` — Owns `cmd/karon-server/`, `internal/server/`, `internal/version/`, `pkg/`.
 - **4. Frontend & Dashboard Engineer (`frontend-ui-eng`):** `.agents/agents/frontend-ui-eng.md` — Owns `web/src/` (console UI, topology/attack-path views, compliance views, tests).
-- **5. DevOps & Release Engineer (`devops-release-eng`):** `.agents/agents/devops-release-eng.md` — Owns `deploy/`, `.github/workflows/`, `Makefile`, `scripts/install-agent.sh`, `scripts/e2e-local.sh`, `Brewfile`, `fly.toml`, `render.yaml`, `testenv/`.
+- **5. DevOps & Release Engineer (`devops-release-eng`):** `.agents/agents/devops-release-eng.md`: Owns `deploy/`, `.github/workflows/`, `Makefile`, `scripts/install-agent.sh`, `scripts/e2e-local.sh`, `Brewfile`, `render.yaml`, `testenv/`.
 - **6. Security & Performance QA (`sec-perf-qa`):** `.agents/agents/sec-perf-qa.md` — Owns `docs/qa/`, benchmarks, fuzz tests (`*_test.go` / `fuzz_test.go`), and security/spec audits (read-only everywhere else; holds merge veto power).
 - **7. Growth & Product Marketing (`growth-marketing`):** `.agents/agents/growth-marketing.md` — Owns landing/pricing/comparison copy in `web/src/components/LandingPage.tsx` (and marketing sections), `README.md`, `CHANGELOG.md`, `docs/EXECUTIVE_BRIEF.md`, `docs/guides/`.
 

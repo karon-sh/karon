@@ -328,7 +328,7 @@ export function CertStatusBadge({ status, days }: { status?: string; days?: numb
 
 export function LicenseRiskBadge({ license, risk }: { license?: string; risk?: string }) {
   if (!license) {
-    return <span className="font-mono text-[11px] text-slate-600">—</span>;
+    return <span className="font-mono text-[11px] text-slate-600">-</span>;
   }
   const r = (risk || 'unknown').toLowerCase();
   const cls =

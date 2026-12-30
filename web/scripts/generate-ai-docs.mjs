@@ -42,7 +42,7 @@ function writeOut(relPath, content) {
 }
 
 function renderPlatformMd(version) {
-  return `# Karon v${version} — Platform Architecture & Specifications
+  return `# Karon v${version}: Platform Architecture & Specifications
 
 > Open-source (Apache-2.0) read-only runtime discovery daemon (\`karon-agent\`), central CycloneDX 1.5 SBOM / ML-BOM & CVE server (\`karon-server\`), and web console.
 
@@ -66,14 +66,14 @@ function renderPlatformMd(version) {
 - **Frontend & Static Bundles**: Nginx & Apache served roots, React, Angular, Vue, and CDN scripts (jQuery, Axios, Lodash) parsed directly from served HTML/JS
 - **Backend Brokers, Data & Infra**: Kafka, ZooKeeper, RabbitMQ, ActiveMQ, Redpanda, NATS, Pulsar, Elasticsearch, OpenSearch, Postgres, Redis, Valkey, Memcached, ClickHouse, Cassandra, Vault, Consul, etcd, Envoy, Traefik, Kong, HAProxy
 - **AI & ML Infrastructure (ML-BOM)**: Ollama, vLLM, Triton, TGI, llama.cpp, LiteLLM, Qdrant, Milvus, Weaviate, ChromaDB (flags \`shadow-ai-exposed\` and \`unsafe-ml-pickle\` \`.pkl\`/\`.pt\` files)
-- **Mainframe & Legacy**: Compiled COBOL on LinuxONE (\`linux/s390x\` ELF \`DT_NEEDED\` + \`libcob\` mappings), agentless IBM z/OSMF (z/OS 2.4 EOL, CICS, Db2, IBM MQ, WebSphere Liberty), IBM AIX 7.1–7.3 (\`aix/ppc64\` \`oslevel\`/\`lslpp\`), Kernel 2.6 POSIX SSH probe
+- **Mainframe & Legacy**: Compiled COBOL on LinuxONE (\`linux/s390x\` ELF \`DT_NEEDED\` + \`libcob\` mappings), agentless IBM z/OSMF (z/OS 2.4 EOL, CICS, Db2, IBM MQ, WebSphere Liberty), IBM AIX 7.1-7.3 (\`aix/ppc64\` \`oslevel\`/\`lslpp\`), Kernel 2.6 POSIX SSH probe
 
 ## Supported Environments
 - **Kubernetes**: Read-only hostPID DaemonSet via Cosign-signed OCI Helm chart (\`oci://ghcr.io/karon-sh/charts/karon\`), EKS/GKE/AKS/OpenShift, \`/version\` EOL, Service/Ingress topology
 - **Linux & Bare Metal**: Static binaries for \`amd64\`, \`arm64\`, \`s390x\`, \`ppc64le\` across RHEL, SLES, Oracle Linux, Ubuntu, Debian, Alpine (SELinux enforcing verified)
 - **Windows Server & IIS**: Native Windows service (\`windows/amd64\`), IIS \`w3wp\` pools, \`.NET\` \`packages.lock.json\`, BIOS cloud DMI detection
 - **Cloud Serverless & Managed PaaS**: Agentless collectors for AWS (Lambda, RDS/Aurora, MSK, ElastiCache, EKS), GCP (Cloud Run/Functions, Cloud SQL, Memorystore, GKE), and Azure (Functions, App Service, Postgres, Redis, AKS)
-- **VMware**: Agentless vCenter & ESXi (6.0–8.0) EOL and inventory polling
+- **VMware**: Agentless vCenter & ESXi (6.0-8.0) EOL and inventory polling
 
 ## Quick Install
 \`\`\`bash
@@ -248,7 +248,7 @@ async function main() {
 
   // 2. /llms-full.txt (complete concatenated corpus for 1-shot LLM / RAG ingestion)
   const llmsFull = [
-    `# Karon v${version} — Complete Technical Reference (llms-full.txt)`,
+    `# Karon v${version}: Complete Technical Reference (llms-full.txt)`,
     '',
     `Source: ${SITE_URL}/llms-full.txt`,
     'License: Apache-2.0',
@@ -269,7 +269,7 @@ async function main() {
   writeOut('llms-full.txt', llmsFull);
 
   // 3. /robots.txt (explicitly welcoming AI & search crawlers)
-  const robotsTxt = `# Karon — Open-Source Runtime, SBOM & CVE Atlas
+  const robotsTxt = `# Karon: Open-Source Runtime, SBOM & CVE Atlas
 # Machine-readable LLM index: ${SITE_URL}/llms.txt
 # Complete single-file corpus: ${SITE_URL}/llms-full.txt
 

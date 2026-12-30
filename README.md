@@ -28,7 +28,7 @@
         |  ||   | ' <  / _ \|   /| (_) | .` |  ||  |
         |  ||   |_|\_\/_/ \_\_|_\_\___/|_|\_|  ||  |
       __|__||__________________________________||__|__
-     /         KARON — RUNTIME & CVE ATLAS            \
+     /         KARON - RUNTIME & CVE ATLAS            \
 ```
 
 [![CI](https://github.com/karon-sh/karon/actions/workflows/ci.yml/badge.svg)](https://github.com/karon-sh/karon/actions/workflows/ci.yml)
@@ -39,10 +39,10 @@
 - **Homepage, Docs & Direct Installers (`karon.sh`)**: [https://karon.sh](https://karon.sh) · `curl -fsSL https://karon.sh/install.sh | sudo sh`
 - **Interactive Live Landscape Console**: [https://demo.karon.sh](https://demo.karon.sh)
 - **Zero-Clone OCI Helm Chart**: `helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon -n karon-system --create-namespace`
-- **Reproducible Multi-Cloud & Mainframe Verification Lab**: [github.com/karon-sh/karon-cloud-lab](https://github.com/karon-sh/karon-cloud-lab) *(OpenTofu testbed: AWS, GCP/GKE, Azure, Windows IIS, RHEL 9 SELinux, IBM Z `s390x`/z/OS, and 21 live runtimes — zero demo data)*
+- **Reproducible Multi-Cloud & Mainframe Verification Lab**: [github.com/karon-sh/karon-cloud-lab](https://github.com/karon-sh/karon-cloud-lab) *(OpenTofu testbed: AWS, GCP/GKE, Azure, Windows IIS, RHEL 9 SELinux, IBM Z `s390x`/z/OS, and 21 live runtimes, with zero demo data)*
 - **Executive, InfoSec & Contributing Docs**: [Executive Brief (CISO/CIO/CTO)](./docs/EXECUTIVE_BRIEF.md) · [Security Policy & Threat Model](./SECURITY.md) · [3rd-Party Integrations](./docs/INTEGRATIONS.md) · [Contributing & DCO](./CONTRIBUTING.md) · [Changelog](./CHANGELOG.md)
 
-**Karon (`v2.0.0`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago, backend brokers/datastores (Kafka, RabbitMQ, Elasticsearch, OpenSearch, Valkey, NATS, ClickHouse, Cassandra, etcd, Vault, Consul), AI/LLM inference servers (Ollama, vLLM, Triton, TGI, llama.cpp, vector DBs + CycloneDX 1.5 ML-BOM), and managed cloud PaaS (AWS RDS/MSK/ElastiCache/EKS, GCP Cloud SQL/Memorystore/GKE, Azure SQL/Redis/AKS) — across **Kubernetes (zero-config pod attribution & `/version` EOL), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, passive **in-memory loaded reachability**, and **End-of-Life (EOL)** intelligence.
+**Karon (`v2.0.0`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** (including software deployed years ago, backend brokers/datastores like Kafka, RabbitMQ, Elasticsearch, OpenSearch, Valkey, NATS, ClickHouse, Cassandra, etcd, Vault, and Consul, AI/LLM inference servers like Ollama, vLLM, Triton, TGI, llama.cpp, vector DBs + CycloneDX 1.5 ML-BOM, and managed cloud PaaS like AWS RDS/MSK/ElastiCache/EKS, GCP Cloud SQL/Memorystore/GKE, and Azure SQL/Redis/AKS) across **Kubernetes (zero-config pod attribution & `/version` EOL), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, passive **in-memory loaded reachability**, and **End-of-Life (EOL)** intelligence.
 
 ---
 
@@ -51,7 +51,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/architecture/karon-runtime-architecture.dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./docs/architecture/karon-runtime-architecture.light.svg" />
-  <img alt="Karon Runtime Architecture — Discovery, Ingestion, Enrichment & Trust Boundaries" src="./docs/architecture/karon-runtime-architecture.light.svg" />
+  <img alt="Karon Runtime Architecture: Discovery, Ingestion, Enrichment & Trust Boundaries" src="./docs/architecture/karon-runtime-architecture.light.svg" />
 </picture>
 
 > **Primary path:** `Target Workloads` → `karon-agent` *(read-only inspect & on-host redaction)* → `karon-server API` *(mTLS gzipped snapshot)* → `Inventory Store` *(PostgreSQL HA RLS / SQLite)* ↔ `CVE & EOL Engine` *(OSV.dev, Anchore Grype, CISA KEV, EPSS, EOL)* → `Web Console`.  
@@ -72,26 +72,26 @@ Measured via `go test -bench=. ./internal/server/... ./internal/agent/...` ([sca
 
 ### Key Capabilities
 
-- **Live Process, Runtime & Served-Folder Discovery — Full Top 10+ Languages** (`internal/agent/proc_crawler.go`, `internal/agent/languages.go`):
+- **Live Process, Runtime & Served-Folder Discovery (Full Top 10+ Languages)** (`internal/agent/proc_crawler.go`, `internal/agent/languages.go`):
   - Crawls running processes (`gopsutil`) + listening TCP bindings & exposure (`internet` / `network` / `loopback`).
   - Extracts exact versions, frameworks, and native lockfile/binary CycloneDX 1.5 SBOMs across **Python** (`poetry.lock`, `uv.lock`, `Pipfile.lock`, `requirements.txt`, FastAPI/Django/Flask), **JavaScript & TypeScript** (`node`/`bun`/`deno`/`tsx`, Next.js/NestJS/Express/Fastify + static SPA/CDN), **Java / Kotlin / Scala** (JVM JAR inspection, Spring Boot, Tomcat, Quarkus, Micronaut, Ktor, Akka/Pekko/Play/ZIO, `pom.xml`, `gradle.lockfile`), **C# / .NET & .NET Framework** (`dotnet`, Windows IIS `w3wp.exe` + `applicationHost.config`, NuGet `*.deps.json`/`packages.config`/`*.csproj`), **C / C++** (pure-Go ELF/Mach-O `libstdc++`/`libc++` & GCC/Clang `.comment`, `conan.lock`, `vcpkg.json`), **Go** (`debug/buildinfo` + `go.mod`), **Rust** (`rustc` binary metadata, `.dep-v0` `cargo-auditable`, Axum/Actix/Rocket/Tonic, `Cargo.lock`), **PHP** (Laravel/Symfony/WordPress, `composer.lock`), **Ruby** (Rails/Sidekiq/Puma/Sinatra, `Gemfile.lock`), **Swift** (Vapor, `Package.resolved`), **Elixir / BEAM** (Phoenix, `mix.lock`), **COBOL** (zero-CGO ELF `DT_NEEDED` & `/proc/<pid>/maps` for GnuCOBOL, Micro Focus, IBM COBOL), plus **Nginx, Apache, Envoy, HAProxy, Oracle, MSSQL, PostgreSQL, MySQL, MongoDB, Redis, RabbitMQ, Kafka, and ActiveMQ**.
   - Resolves the exact **served directory** (`served_dir`) for each running process and maps shared hosts/folders to named applications via `app_mappings`.
 - **OS & Platform Intelligence** (`internal/agent/osinfo.go`, `internal/agent/aix.go`, `internal/agent/zosmf.go`, `internal/agent/vcenter.go`):
   - Captures OS distro/version, kernel, CPU/RAM, architecture (`amd64`, `arm64`, `s390x`, `ppc64le`, `ppc64`), IPs, and hosting platform (`kubernetes`, `docker`, `vmware`, `vmware-esxi`, `vcenter`, `aws`, `gcp`, `azure`, `bare-metal`, `aix`, `ibm-z`, `ibm-zvm`, `ibm-zos`, `ibm-power`, `macos`).
   - **Linux on IBM Z (`s390x`) & IBM AIX (`ppc64`)**: Native static binaries with `/proc/sysinfo`, `oslevel -s`, `lslpp -Lc`, and ELF/maps COBOL discovery.
-  - **Agentless Enterprise Collectors**: Polls **IBM z/OS** (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty via z/OSMF / Zowe) and **VMware vCenter / ESXi 6.0–8.0** (vSphere REST API) with zero software installed on hypervisors or LPARs.
+  - **Agentless Enterprise Collectors**: Polls **IBM z/OS** (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty via z/OSMF / Zowe) and **VMware vCenter / ESXi 6.0-8.0** (vSphere REST API) with zero software installed on hypervisors or LPARs.
   - **Ultra-Legacy POSIX Probe** (`scripts/karon-legacy-probe.sh`): Zero-dependency `/bin/sh` probe for Linux kernel 2.6.x (SLES 10, openSUSE 11.1, RHEL 5/6) and AIX 7.1 over SSH or cron.
 - **Standard CycloneDX 1.5 SBOMs & Frontend Libraries** (`internal/agent/sbom.go`, `internal/agent/frontend.go`):
   - Automatically invokes **Anchore Syft** on discovered served folders/JARs when installed (bundled in `deploy/Dockerfile.agent`).
   - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`, AIX `lslpp`).
-  - **Static Frontend & SPA Library Scanner**: Automatically parses Nginx `root` and Apache `DocumentRoot` directives and scans served web directories for versioned `.js`/`.css` assets, minified license banners (`jQuery`, `React`, `AngularJS`, `Vue`, `Bootstrap`, `Lodash`, `Moment`, `DOMPurify`, `Chart.js`, `Handlebars`, `DataTables`), and HTML CDN `<script>`/`<link>` tags (`jsdelivr`, `unpkg`, `cdnjs`, `code.jquery.com`) — emitting standard `pkg:npm/...` PURLs matched live against OSV.dev & Grype.
+  - **Static Frontend & SPA Library Scanner**: Automatically parses Nginx `root` and Apache `DocumentRoot` directives and scans served web directories for versioned `.js`/`.css` assets, minified license banners (`jQuery`, `React`, `AngularJS`, `Vue`, `Bootstrap`, `Lodash`, `Moment`, `DOMPurify`, `Chart.js`, `Handlebars`, `DataTables`), and HTML CDN `<script>`/`<link>` tags (`jsdelivr`, `unpkg`, `cdnjs`, `code.jquery.com`), emitting standard `pkg:npm/...` PURLs matched live against OSV.dev & Grype.
 - **Windows Server, IIS & .NET / NuGet Discovery** (`internal/agent/windows.go`, `scripts/install-agent.ps1`):
   - Native zero-CGO Windows static binary (`karon-agent-windows-amd64.exe` / `make build-windows`).
-  - Parses IIS `applicationHost.config` to map running `w3wp.exe` AppPools to exact physical `served_dir` folders and listening bindings, extracts `.NET Framework 4.x` (`web.config`) and `.NET Core / 5–9` (`*.runtimeconfig.json`) versions, and builds native `pkg:nuget/...` CycloneDX SBOMs from `*.deps.json`, `packages.config`, and `*.csproj`.
+  - Parses IIS `applicationHost.config` to map running `w3wp.exe` AppPools to exact physical `served_dir` folders and listening bindings, extracts `.NET Framework 4.x` (`web.config`) and `.NET Core / 5-9` (`*.runtimeconfig.json`) versions, and builds native `pkg:nuget/...` CycloneDX SBOMs from `*.deps.json`, `packages.config`, and `*.csproj`.
 - **Dual SQLite + PostgreSQL Persistence** (`internal/server/db.go`, `deploy/docker-compose.postgres.yml`):
   - Zero-config embedded SQLite for single-node/demo setups OR pure-Go **PostgreSQL (`pgx/v5`)** via `--db=postgres://...` / `KARON_DB=postgres://...` for HA multi-replica enterprise fleets.
 - **AI Modernization & Remediation Assistant** (`internal/server/remediation.go`):
-  - Generates grounded P0/P1/P2 upgrade playbooks (`GET /api/v1/apps/{id}/remediation`) with risk scores, exact ecosystem upgrade commands (`npm`, `Maven`, `PyPI`, `Go`, `NuGet`, `dnf`/`apt`/`apk`), and downloadable Markdown briefs — works 100% offline/air-gapped via Karon's deterministic playbook engine, and optionally enhances narratives via Gemini, OpenAI, or local air-gapped Ollama (`KARON_LLM_API_KEY` / `KARON_LLM_ENDPOINT`).
+  - Generates grounded P0/P1/P2 upgrade playbooks (`GET /api/v1/apps/{id}/remediation`) with risk scores, exact ecosystem upgrade commands (`npm`, `Maven`, `PyPI`, `Go`, `NuGet`, `dnf`/`apt`/`apk`), and downloadable Markdown briefs. Works 100% offline/air-gapped via Karon's deterministic playbook engine, and optionally enhances narratives via Gemini, OpenAI, or local air-gapped Ollama (`KARON_LLM_API_KEY` / `KARON_LLM_ENDPOINT`).
 - **Vulnerability Enrichment, CISA KEV, EPSS + Reachability & Alerting** (`internal/server/cve.go`, `internal/server/kev.go`, `internal/server/epss.go`, `internal/server/webhook.go`):
   - Joins collected PURLs with **OSV.dev** (concurrent uncapped batch API with 24h alias caching) and **Anchore Grype** (bundled in `deploy/Dockerfile.server`).
   - Prioritizes the top 1% actually exploitable issues by combining **CISA KEV**, **FIRST.org EPSS** 30-day exploitation probability, and live **TCP listening bind exposure** (`0.0.0.0`/`::` internet-exposed vs. LAN vs. `127.0.0.1` loopback), surfaced via the one-click **`Exploitable`** filter.
@@ -108,7 +108,7 @@ Measured via `go test -bench=. ./internal/server/... ./internal/agent/...` ([sca
   - **Code-to-Prod Git Provenance** (`internal/agent/provenance.go`): Secret-scrubbed extraction of `git_repo`, `git_commit`, and `image_ref` from Go `debug/buildinfo`, JVM JAR `git.properties`/`MANIFEST.MF`, `.git/`, `package.json`, `Cargo.toml`, `pyproject.toml`, and OCI env vars.
   - **Runtime Policy-as-Code Gate** (`GET /api/v1/policies/evaluate`, `KARON_POLICY_FILE`): 6 built-in enterprise governance rules (KEV, prod EOL, expiring TLS, high-risk copyleft/source-available licenses, shadow processes, Git provenance) + copyable CI/CD `PASS`/`FAIL` deployment gates.
   - **Open-Source License Risk Governance** (`GET /api/v1/licenses`): Standard CycloneDX 1.5 `licenses[]` extraction & SPDX risk classification flagging `AGPL`, `GPL`, `SSPL`, and `BSL` production dependencies alongside weak-copyleft (`LGPL`/`MPL`) and permissive (`MIT`/`Apache-2.0`/`BSD`) libraries.
-  - **Engineering Scorecards, 30-Day Burn-Down Trends & DX / Backstage Export** (`GET /api/v1/scorecards`, `GET /api/v1/apps/{id}/backstage`): Per-team `A`–`F` hygiene grades, daily historical burn-down charts, 1-click Backstage `catalog-info.yaml`, and offline DX (`getdx.com`) catalog JSON payload export.
+  - **Engineering Scorecards, 30-Day Burn-Down Trends & DX / Backstage Export** (`GET /api/v1/scorecards`, `GET /api/v1/apps/{id}/backstage`): Per-team `A`-`F` hygiene grades, daily historical burn-down charts, 1-click Backstage `catalog-info.yaml`, and offline DX (`getdx.com`) catalog JSON payload export.
 - **Live Attack-Path Graph, Runtime Hardening, OpenVEX Triage, Slack/ServiceNow, Boardroom PDF & RBAC (`v0.7.0`)**:
   - **Live Service Dependency & Attack-Path Graph** (`GET /api/v1/topology`): Passively captures established outbound TCP connections to map live service-to-service & datastore (`Postgres`, `Oracle`, `MSSQL`, `Db2`, `Redis`, `Kafka`) dependencies and highlight **Attack Paths** from Internet/KEV workloads to Tier-1 assets.
   - **Passive Runtime Hardening Audit** (`GET /api/v1/posture`): Flags production `root` processes, exposed remote debuggers (JDWP `:5005`, Node `--inspect :9229`, `debugpy`), unencrypted exposed datastores, privileged Linux container capabilities (`CapEff`), plaintext CLI secrets (`secret-in-cmdline`), and plain HTTP `:80` listeners.
@@ -127,20 +127,20 @@ Measured via `go test -bench=. ./internal/server/... ./internal/agent/...` ([sca
   - **Connected Agent Fleet Health & mTLS Cert Expiry Radar** (`GET /api/v1/agents`, `Hosts & OS -> Connected Agents`): Tracks online/stale/offline agents, version drift, Syft status, scan latency, and X.509 mTLS client-certificate expiry countdowns (`<=30d` / expired) with matching `karon_agents_*` Prometheus gauges.
   - **Provider-Agnostic OIDC Discovery SSO** (`--oidc-issuer` / `KARON_OIDC_ISSUER`): Auto-discovers `/.well-known/openid-configuration` to authenticate via **Google Workspace, Microsoft Entra ID (Azure AD), Okta, Keycloak, or Auth0** (including Entra `preferred_username`/`upn` fallback).
   - **Multi-Replica PostgreSQL HA, OpenTelemetry OTLP & Hot Backups**: PostgreSQL `pg_try_advisory_lock` coordination for singleton background jobs, tracked `schema_migrations`, SQLite hot backups (`--backup`), zero-dependency OTLP/HTTP JSON metrics export (`--otlp-endpoint`), jittered exponential retry + bounded local disk spool (`KARON_SPOOL_DIR`), non-root `alpine:3.22` + pinned Grype/Syft containers, native Windows Service SCM (`KaronAgent`), `.deb`/`.rpm` + Cosign-signed CycloneDX SBOM releases, Vite lazy code-splitting, and Playwright real-browser E2E in CI.
-  - **Fuzz-Tested Parsers & Measured Fleet Capacity** (`make fuzz`, `make bench`): 5 native Go fuzz targets (package-lock, Maven POM, `go.mod`, secret redaction, ELF/COBOL scanner — 116k+ fuzzed execs, 0 panics) + verified throughput of **`~1,004 parallel snapshots/sec`** on a single zero-CGO SQLite node (**30,000+ hosts @ 5-min cadence**, `4.7 ms` 100-host overview latency).
-- **Autonomous Ops, Deep Topology, Connectors & Enterprise Scale (`v1.3.0` – `v2.0` Foundations)**:
+  - **Fuzz-Tested Parsers & Measured Fleet Capacity** (`make fuzz`, `make bench`): 5 native Go fuzz targets (package-lock, Maven POM, `go.mod`, secret redaction, ELF/COBOL scanner; 116k+ fuzzed execs, 0 panics) + verified throughput of **`~1,004 parallel snapshots/sec`** on a single zero-CGO SQLite node (**30,000+ hosts @ 5-min cadence**, `4.7 ms` 100-host overview latency).
+- **Autonomous Ops, Deep Topology, Connectors & Enterprise Scale (`v1.3.0` - `v2.0` Foundations)**:
   - **Container Image Signature, Mutable Tag & Digest Pinning Audit** (`internal/agent/posture.go`, `internal/server/policies.go`): Inspects Kubernetes `pod.Spec.Containers[].Image` and Docker image refs to flag mutable `:latest`/untagged images (`mutable-image-tag`), unpinned `@sha256:` digests (`unpinned-image-digest`), and missing Cosign/SLSA/Kyverno verification annotations (`unsigned-container-image`), backed by built-in policy rule #8 (`no-mutable-container-tags`).
   - **Real-Time Drift & Expiry Alerting + Bidirectional ServiceNow & Enterprise Connectors**: Instant webhook alerts (`--alert-cooldown`) for Shadow IT, TLS (`<= 14d`), mTLS (`<= 30d`), and CISA KEVs; HA-locked scheduled DX & ServiceNow syncs (`--dx-sync-interval`, `--servicenow-sync-interval`) with bidirectional CMDB pull + incident auto-resolution; plus **Microsoft Teams Adaptive Cards 1.4**, **Jira Remediation Epics** (embedding Renovate + Claude/Copilot prompts), and **PagerDuty Events API v2** KEV escalation (`internal/server/connectors.go`).
   - **Deep K8s Service/Ingress Topology, Opt-In `conntrack` & Interactive Graph**: Resolves K8s ClusterIPs, Endpoints, and Ingress backends to backing apps (`internal/agent/k8s_mapper.go`), supports read-only Linux `--net-conntrack` short-lived flow capture (`internal/agent/net_conntrack.go`), and provides protocol filters, Attack Paths toggle, bidirectional BFS **Blast-Radius Focus**, and **SVG / 2× PNG** diagram export in the console.
   - **Multi-Tenant RLS, 1-Click mTLS Enrollment, Multi-Enclave Federation, SCIM 2.0 & CI Overhead Budgets**: Pluggable `TenantResolver` + PostgreSQL 16 Row-Level Security (`--enable-postgres-rls`), short-lived agent enrollment tokens + zero-restart mTLS cert rotation (`--enroll-token`, `--enroll-ca-cert`), HMAC-signed gzipped spoke-to-hub enclave rollups (`--hub-url`, `--hub-enclave-id`), RFC 7643/7644 SCIM 2.0 dynamic group-to-RBAC sync with instant deprovisioning (`--scim-token`), automated Homebrew tap publishing, reproducible Playwright demo capture (`make record-demo`), and nightly overhead/10k-host scale benchmarks (`make bench-budget`).
 - **Backend Infrastructure, In-Memory Reachability, AI/LLM ML-BOM, Managed Cloud PaaS & Impact Simulator (`v2.0.0`)**:
-  - **First-Class Backend Brokers, Datastores & Full EOL Radar** (`internal/agent/backend_infra.go`, `internal/server/eol.go`): Passive version extraction & hardening checks (`kafka-plaintext`, `search-unauthenticated`, `infra-control-exposed`) for **Kafka** (KRaft/Connect/Schema Registry), **ZooKeeper**, **RabbitMQ** (+ Erlang OTP), **ActiveMQ/Artemis**, **Redpanda**, **NATS**, **Pulsar**, **Elasticsearch**, **OpenSearch**, **ClickHouse**, **Cassandra**, **Valkey**, **Memcached**, **etcd**, **Traefik**, **Kong**, **Caddy**, **Varnish**, **Vault**, **Consul**, **Keycloak**, **Jenkins**, **Spark/Flink**, and **Prometheus/Grafana/OTel** — backed by **30 backend EOL lifecycles** + optional live `--eol-sync-interval` refresh from `endoflife.date`.
+  - **First-Class Backend Brokers, Datastores & Full EOL Radar** (`internal/agent/backend_infra.go`, `internal/server/eol.go`): Passive version extraction & hardening checks (`kafka-plaintext`, `search-unauthenticated`, `infra-control-exposed`) for **Kafka** (KRaft/Connect/Schema Registry), **ZooKeeper**, **RabbitMQ** (+ Erlang OTP), **ActiveMQ/Artemis**, **Redpanda**, **NATS**, **Pulsar**, **Elasticsearch**, **OpenSearch**, **ClickHouse**, **Cassandra**, **Valkey**, **Memcached**, **etcd**, **Traefik**, **Kong**, **Caddy**, **Varnish**, **Vault**, **Consul**, **Keycloak**, **Jenkins**, **Spark/Flink**, and **Prometheus/Grafana/OTel**, backed by **30 backend EOL lifecycles** + optional live `--eol-sync-interval` refresh from `endoflife.date`.
   - **True In-Memory Loaded Reachability** (`internal/agent/reachability.go`): Passively reads Linux `/proc/<pid>/maps` & `/proc/<pid>/fd` (zero ptrace, zero mutation) to stamp `karon:loaded_in_memory=true`, surfacing **`CONFIRMED LOADED`** badges & **`Loaded in Memory`** filtering on Vulnerabilities.
   - **AI / LLM & Shadow AI Discovery + CycloneDX 1.5 ML-BOM** (`internal/agent/ai_runtime.go`): Detects **Ollama**, **vLLM**, **NVIDIA Triton**, **TGI**, **llama.cpp**, **LiteLLM**, **Qdrant**, **Milvus**, **Weaviate**, and **ChromaDB**; extracts served models & GPU bindings; emits `machine-learning-model` PURLs (`pkg:huggingface/...`); and flags unauthenticated LLM endpoints (`shadow-ai-exposed`) & unsafe `.pkl`/`.pt` weights (`unsafe-ml-pickle`).
   - **Agentless Managed Cloud PaaS & K8s `/version` EOL** (`internal/agent/cloud_paas.go`, `internal/agent/k8s_mapper.go`): Polls **AWS RDS/Aurora, MSK, ElastiCache, EKS** (`--aws-paas`), **GCP Cloud SQL, Memorystore, GKE** (`--gcp-paas`), and **Azure PostgreSQL, Cache for Redis, AKS** (`--azure-paas`), plus in-cluster Kubernetes `/version` control-plane EOL.
   - **SBOM Drift Diff Viewer & "Top-3 Fixes" Blast-Radius Impact Simulator** (`internal/server/sbom_diff.go`, `internal/server/impact_simulator.go`): `GET /api/v1/apps/{id}/sbom-diff` side-by-side library additions/removals/version bumps and `GET /api/v1/remediation/impact` ranking upgrades by CISA KEVs eliminated, Confirmed-Loaded CVEs, and live Attack Paths broken.
 - **Documentation & Third-Party Guides**:
-  - [Interactive Engineering & Integration Docs (GitHub Pages — 11 Guides)](https://karon.sh/?docs=getting-started)
+  - [Interactive Engineering & Integration Docs (GitHub Pages, 11 Guides)](https://karon.sh/?docs=getting-started)
   - [Third-Party Integrations Cookbook (Renovate, Claude/Copilot MCP, Slack, ServiceNow, DX, Backstage, Prometheus, SIEM)](./docs/INTEGRATIONS.md)
   - [Kubernetes & Helm Guide](./docs/KUBERNETES.md) · [Multi-Cloud & Serverless Guide](./docs/CLOUD_DEPLOYMENT.md) · [Roadmap & Backlog](./docs/ROADMAP.md)
 
@@ -215,9 +215,9 @@ Karon includes unit tests, integration tests, frontend component tests, and a fu
 - **Hardened least-privilege systemd unit** ([deploy/systemd/karon-agent.service](./deploy/systemd/karon-agent.service)): Runs as unprivileged user `karon` with `ProtectSystem=strict`, `NoNewPrivileges=true`, `Nice=19`, `IOSchedulingClass=idle`, `CPUQuota=10%`, and `MemoryMax=128M`.
 - **Bounded runtime resources**: Enforces `GOMAXPROCS(1)`, `debug.FreeOSMemory()` after each sweep, `±15%` fleet jitter, `16 MiB` manifest read caps, and `nice -n 19` when invoking Syft.
 - **Measured real-world footprint**:
-  - **Linux VM (`systemd`)**: `4.8 MiB` idle RAM (`9.7 MiB` peak), `108 ms` CPU total (`2–5 ms` per sweep across 1,000+ OS packages).
+  - **Linux VM (`systemd`)**: `4.8 MiB` idle RAM (`9.7 MiB` peak), `108 ms` CPU total (`2-5 ms` per sweep across 1,000+ OS packages).
   - **IBM Z `s390x` (QEMU emulated)**: `5 ms` per sweep inspecting a compiled COBOL daemon + 138 `dpkg` packages (`14 ms` for agentless z/OSMF LPAR poll).
-  - **Docker / K8s with Syft active**: `0.00%` idle CPU, `6–9 MiB` RAM.
+  - **Docker / K8s with Syft active**: `0.00%` idle CPU, `6-9 MiB` RAM.
 
 ---
 
@@ -227,12 +227,6 @@ Karon includes unit tests, integration tests, frontend component tests, and a fu
 Deploys the integrated Landing Page (`/`), Live Dashboard (`/app`), Go REST API, SQLite, and OSV.dev CVE enrichment with sample enterprise data (Kubernetes, VMware, Docker, bare metal, and IBM z/OS mainframe) pre-seeded (`render.yaml`):
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/karon-sh/karon)
-
-### Deploy on Fly.io (`fly.toml`)
-```bash
-fly launch --copy-config --no-deploy
-fly deploy
-```
 
 ### Public Docker Images (Multi-Arch `amd64` + `arm64`)
 
@@ -249,8 +243,8 @@ docker pull ghcr.io/karon-sh/karon-agent:latest
 
 ### Deployment Guides (Kubernetes & All Major Clouds)
 
-- **Kubernetes Guide (EKS · GKE · AKS · OpenShift · kind)**: [docs/KUBERNETES.md](./docs/KUBERNETES.md) — covers `deploy/k8s/server.yaml`, `deploy/k8s/daemonset.yaml`, `hostPID` vs sidecar mode (GKE Autopilot / Fargate), and OpenShift SCCs.
-- **Multi-Cloud, Serverless & Hybrid Guide**: [docs/CLOUD_DEPLOYMENT.md](./docs/CLOUD_DEPLOYMENT.md) — covers **AWS** (EKS, ECS, EC2, **AWS Lambda**), **GCP** (GKE, **Cloud Functions & Cloud Run**, GCE), **Azure** (AKS, Container Apps, **Azure Functions**, VMs), **VMware vCenter/ESXi**, **IBM AIX**, and **IBM Z**, with ready-to-use samples in [`deploy/cloud/`](./deploy/cloud/).
+- **Kubernetes Guide (EKS · GKE · AKS · OpenShift · kind)**: [docs/KUBERNETES.md](./docs/KUBERNETES.md): covers `deploy/k8s/server.yaml`, `deploy/k8s/daemonset.yaml`, `hostPID` vs sidecar mode (GKE Autopilot / Fargate), and OpenShift SCCs.
+- **Multi-Cloud, Serverless & Hybrid Guide**: [docs/CLOUD_DEPLOYMENT.md](./docs/CLOUD_DEPLOYMENT.md): covers **AWS** (EKS, ECS, EC2, **AWS Lambda**), **GCP** (GKE, **Cloud Functions & Cloud Run**, GCE), **Azure** (AKS, Container Apps, **Azure Functions**, VMs), **VMware vCenter/ESXi**, **IBM AIX**, and **IBM Z**, with ready-to-use samples in [`deploy/cloud/`](./deploy/cloud/).
 
 ### Self-Hosted Infrastructure & Enterprise OS Matrix
 
@@ -261,7 +255,7 @@ docker pull ghcr.io/karon-sh/karon-agent:latest
 | **GCP Cloud Functions & Cloud Run** *(Serverless)* | **Agentless** REST collector (Workload Identity) | `karon-agent --gcp-only --gcp-project=... --gcp-region=europe-west2` (`deploy/cloud/gcp-serverless-cronjob.yaml`) |
 | **Azure Functions & App Service** *(Serverless)* | **Agentless** ARM collector (Managed Identity) | `karon-agent --azure-only --azure-subscription=...` (`deploy/cloud/azure-functions-cronjob.yaml`) |
 | **RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+, Debian, Alpine** | Static zero-CGO binary (`systemd` / `cron` / Ansible) | `scripts/install-agent.sh` or `karon-agent-linux-{amd64,arm64,s390x,ppc64le}` |
-| **VMware ESXi (6.0–8.0) & vCenter (6.5–8.0)** | **Agentless** read-only vSphere REST API | `karon-agent --vcenter-only --vcenter-url=https://vcenter...` |
+| **VMware ESXi (6.0-8.0) & vCenter (6.5-8.0)** | **Agentless** read-only vSphere REST API | `karon-agent --vcenter-only --vcenter-url=https://vcenter...` |
 | **IBM AIX 7.2 / 7.3 (`ppc64`)** | Native Go binary (`oslevel` + `lslpp -Lc`) | `karon-agent-aix-ppc64` (`make build-aix`) |
 | **IBM Z / LinuxONE / z/VM (`s390x`)** | Static `s390x` binary (`/proc/sysinfo` + ELF COBOL) | `karon-agent-linux-s390x` |
 | **Classic IBM z/OS (CICS, COBOL, Db2, MQ)** | **Agentless** read-only z/OSMF / Zowe REST API | `karon-agent --zosmf-only --zosmf-url=https://zosmf...:10443` |
@@ -276,7 +270,7 @@ docker pull ghcr.io/karon-sh/karon-agent:latest
   - **Air-gapped / manual binary**: Download the pre-built static binary (`karon-agent-linux-{amd64,arm64,s390x,ppc64le}` or `karon-agent-aix-ppc64`) from [GitHub Releases](https://github.com/karon-sh/karon/releases/latest) (or build from source with `make build-linux build-aix`).
   - **Fleet rollout across 100s of VMs**: `ansible-playbook -i inventory.ini deploy/ansible/karon-agent.yml -e karon_server_url=https://karon.internal`.
   - **VMware golden images**: Cloud-init ([deploy/vmware/cloud-init-karon.yaml](./deploy/vmware/cloud-init-karon.yaml)) and Packer template ([deploy/vmware/karon-vmware.pkr.hcl](./deploy/vmware/karon-vmware.pkr.hcl)).
-- **VMware ESXi & vCenter Hypervisor Fleets (Agentless — zero software on ESXi)**:
+- **VMware ESXi & vCenter Hypervisor Fleets (Agentless, zero software on ESXi)**:
   ```bash
   karon-agent --vcenter-only --vcenter-url=https://vcenter-dc1.corp.internal \
     --vcenter-user="karon-ro@vsphere.local" --vcenter-password="..." --vcenter-insecure \
@@ -311,9 +305,9 @@ This repository is pre-configured for **Antigravity Agentic SDLC**:
   - `GEMINI.md` (repo-wide architecture invariants & mandatory SDLC gates) & `AGENTS.md`
   - `internal/agent/GEMINI.md`, `internal/server/GEMINI.md`, `web/GEMINI.md` (directory-scoped engineering rules)
 - **Workspace Skills (`.agents/skills/`)**:
-  - `karon-sdlc` — End-to-end feature/fix delivery & verification runbook
-  - `local-e2e-lab` — Local & Docker E2E test lab operations
-  - `add-runtime-detector` — Recipe for adding new runtime/framework detectors & SBOM extractors
+  - `karon-sdlc`: End-to-end feature/fix delivery & verification runbook
+  - `local-e2e-lab`: Local & Docker E2E test lab operations
+  - `add-runtime-detector`: Recipe for adding new runtime/framework detectors & SBOM extractors
 - **Lifecycle Hook (`.agents/hooks.json`)**:
   - `karon-safety-gate` (`PreToolUse` on `run_command`) guards against accidental destructive shell/git operations.
 
@@ -323,4 +317,4 @@ This repository is pre-configured for **Antigravity Agentic SDLC**:
 
 Copyright 2026 Antonio Terreno.
 
-Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for details.
+Licensed under the **Apache License, Version 2.0**. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for details.

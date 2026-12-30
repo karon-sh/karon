@@ -56,7 +56,7 @@ export const DOC_GUIDES: DocGuide[] = [
       title: 'Choose Your Fastest Evaluation Path',
       headers: ['Path', 'Time', 'Requirements', 'What You Get'],
       rows: [
-        ['1. Agent --dry-run', '30 sec', 'curl (or Go)', 'Prints redacted JSON snapshot of your machine locally — sends zero network traffic.'],
+        ['1. Agent --dry-run', '30 sec', 'curl (or Go)', 'Prints redacted JSON snapshot of your machine locally with zero network traffic.'],
         ['2. Docker Single Command', '1 min', 'Docker', 'Full karon-server + Web UI + Grype + realistic enterprise demo data at localhost:8080.'],
         ['3. Local Multi-Runtime Lab', '2 min', 'Go + Node + Python', 'Live Node.js, Python 3 & Go processes crawled by karon-agent in real time (make dev-lab).'],
         ['4. Full Fleet Labs', '5 min', 'Docker / kind / Lima', 'Real local Kubernetes DaemonSet, Ubuntu Linux VM, and s390x compiled COBOL + z/OSMF labs.'],
@@ -75,7 +75,7 @@ export const DOC_GUIDES: DocGuide[] = [
         },
         codeBlocks: [
           {
-            label: 'Linux (amd64 / arm64) — Zero-install binary dry-run',
+            label: 'Linux (amd64 / arm64): Zero-install binary dry-run',
             language: 'bash',
             code: `ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
 curl -fsSL -o /tmp/karon-agent \\
@@ -86,15 +86,15 @@ chmod +x /tmp/karon-agent
 /tmp/karon-agent --once --dry-run --app="sandbox-host" --env="dev" --team="platform-eng"`,
           },
           {
-            label: 'macOS (Apple Silicon) — Zero-Go binary OR Go install (works even if ~/go/bin is not in PATH)',
+            label: 'macOS (Apple Silicon): Zero-Go binary OR Go install (works even if ~/go/bin is not in PATH)',
             language: 'bash',
-            code: `# Option A — Direct macOS binary (no Go required):
+            code: `# Option A: Direct macOS binary (no Go required):
 curl -fsSL -o /tmp/karon-agent \\
   https://github.com/karon-sh/karon/releases/latest/download/karon-agent-darwin-arm64
 chmod +x /tmp/karon-agent
 /tmp/karon-agent --once --dry-run --app="my-workstation" --env="dev"
 
-# Option B — Via Go (uses full GOPATH/bin path so zsh/bash always finds it):
+# Option B: Via Go (uses full GOPATH/bin path so zsh/bash always finds it):
 go install github.com/karon-sh/karon/cmd/karon-agent@latest
 "$(go env GOPATH)/bin/karon-agent" --once --dry-run --app="my-workstation" --env="dev"`,
           },
@@ -132,7 +132,7 @@ cd karon
 brew bundle          # optional on macOS: installs Go, Node, Syft, Grype, kind, Lima
 make dev-lab         # karon-server + live Node, Python & Go workloads + karon-agent
 
-# Additional realistic local test labs ($0 — zero cloud spend):
+# Additional realistic local test labs ($0, zero cloud spend):
 make mock-prod       # Full Fake Enterprise Prod: Postgres 16 + mTLS + Grype/Syft + 3 live apps + Mock Slack/ServiceNow/DX + Prometheus
 make mock-prod-verify && make mock-prod-drift   # End-to-end assertions + live drift injection
 make docker-lab      # Alpine Linux containers + Anchore Syft + Anchore Grype
@@ -147,7 +147,7 @@ make test-guides     # Spins up clean Docker/Linux/Postgres/Helm/Cosign boxes to
         id: 'app-mappings',
         title: '4. Configure app_mappings to Expose Shadow IT',
         summary:
-          'Shared VMs and Kubernetes nodes often run multiple applications. Declare expected path prefixes or command matchers in agent.yaml — anything running outside your known mappings is automatically tagged Shadow / Unmapped in Legacy & EOL Radar.',
+          'Shared VMs and Kubernetes nodes often run multiple applications. Declare expected path prefixes or command matchers in agent.yaml, and anything running outside your known mappings is automatically tagged Shadow / Unmapped in Legacy & EOL Radar.',
         codeBlocks: [
           {
             label: '/etc/karon/agent.yaml',
@@ -220,7 +220,7 @@ scan:
           'The chart in deploy/helm/karon/ packages both karon-server and the karon-agent DaemonSet, supporting single-node SQLite or multi-replica PostgreSQL HA, Google Workspace OIDC SSO, Prometheus scrape annotations, and AI Modernization LLM secrets.',
         codeBlocks: [
           {
-            label: 'Single-node SQLite + Node DaemonSet (Cosign-signed OCI Helm chart — zero git clone)',
+            label: 'Single-node SQLite + Node DaemonSet (Cosign-signed OCI Helm chart, zero git clone)',
             language: 'bash',
             code: `helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon \\
   -n karon-system --create-namespace
@@ -350,7 +350,7 @@ cosign verify \\
     title: 'Linux VMs, Bare Metal & Ultra-Legacy (RHEL · SLES · OL · Kernel 2.6)',
     shortTitle: 'Linux VMs & Ultra-Legacy',
     subtitle:
-      'Roll out a ~8 MiB static zero-glibc binary across RHEL 7/8/9, SLES 12/15, Oracle Linux, Debian, Ubuntu, and Alpine — plus a zero-dependency SSH POSIX probe for Kernel 2.6 boxes nobody wants to touch.',
+      'Roll out a ~8 MiB static zero-glibc binary across RHEL 7/8/9, SLES 12/15, Oracle Linux, Debian, Ubuntu, and Alpine, plus a zero-dependency SSH POSIX probe for Kernel 2.6 boxes nobody wants to touch.',
     readTime: '5 min',
     audiences: ['Linux Sysadmins', 'Infra Ops', 'Security'],
     table: {
@@ -358,7 +358,7 @@ cosign verify \\
       headers: ['OS Generation', 'Recommended Mode', 'Footprint', 'Notes'],
       rows: [
         ['RHEL 7/8/9, SLES 12/15, OL 7/8/9, Ubuntu 18.04+, Debian, Alpine', 'Static binary (systemd or cron)', '<10 MiB RAM, 0.00% idle CPU', 'Zero glibc/Docker/Syft required. Supports amd64, arm64, s390x, ppc64le.'],
-        ['Air-Gapped / High-Change-Control VMs', 'Zero-daemon cron (--once)', 'Runs 1–2s every 15m then exits', 'Zero persistent background daemon process.'],
+        ['Air-Gapped / High-Change-Control VMs', 'Zero-daemon cron (--once)', 'Runs 1-2s every 15m then exits', 'Zero persistent background daemon process.'],
         ['Kernel 2.6 (SLES 10, openSUSE 11.1, RHEL 5/6) & AIX 7.1', 'Agentless SSH POSIX probe', 'Zero bytes installed on host', 'Streams scripts/karon-legacy-probe.sh over read-only SSH.'],
       ],
     },
@@ -412,7 +412,7 @@ cosign verify \\
         id: 'kernel-26',
         title: '3. Ultra-Legacy Kernel 2.6 (SLES 10, openSUSE 11.1, RHEL 5/6) & AIX 7.1',
         summary:
-          'Modern Go binaries require Linux kernel >= 3.2. For 15-year-old boxes running Kernel 2.6 or AIX 7.1, never compile or install anything on the host — run scripts/karon-legacy-probe.sh over read-only SSH from a jump box and pipe the JSON straight into karon-server.',
+          'Modern Go binaries require Linux kernel >= 3.2. For 15-year-old boxes running Kernel 2.6 or AIX 7.1, never compile or install anything on the host: run scripts/karon-legacy-probe.sh over read-only SSH from a jump box and pipe the JSON straight into karon-server.',
         callout: {
           tone: 'warning',
           title: 'Zero Software Installed on Legacy Boxes',
@@ -447,7 +447,7 @@ cosign verify \\
     title: 'Windows Server, IIS & .NET / NuGet Discovery',
     shortTitle: 'Windows Server & IIS',
     subtitle:
-      'Discover IIS Application Pools (w3wp.exe), physical site directories from applicationHost.config, .NET Framework 4.x vs .NET 6–9 versions, and NuGet SBOMs with a single static .exe.',
+      'Discover IIS Application Pools (w3wp.exe), physical site directories from applicationHost.config, .NET Framework 4.x vs .NET 6-9 versions, and NuGet SBOMs with a single static .exe.',
     readTime: '4 min',
     audiences: ['Windows Admins', '.NET Teams', 'AppSec'],
     sections: [
@@ -458,7 +458,7 @@ cosign verify \\
           'Download the zero-CGO static Windows binary and run a local read-only dry-run to inspect IIS sites, AppPools, .NET targetFramework versions, and NuGet packages.',
         codeBlocks: [
           {
-            label: 'PowerShell — Dry-run check',
+            label: 'PowerShell: Dry-run check',
             language: 'powershell',
             code: `Invoke-WebRequest \`
   -Uri "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-windows-amd64.exe" \`
@@ -480,7 +480,7 @@ cosign verify \\
         callout: {
           tone: 'tip',
           title: 'How IIS & .NET Discovery Works Automatically',
-          body: 'Karon parses %windir%\\System32\\inetsrv\\config\\applicationHost.config to map each w3wp.exe -ap "<AppPool>" to its exact physicalPath and bindings, reads web.config targetFramework (.NET Framework 4.5–4.8.1) or *.runtimeconfig.json (.NET Core / 5–9), and extracts pkg:nuget/... PURLs from *.deps.json, packages.config, and *.csproj.',
+          body: 'Karon parses %windir%\\System32\\inetsrv\\config\\applicationHost.config to map each w3wp.exe -ap "<AppPool>" to its exact physicalPath and bindings, reads web.config targetFramework (.NET Framework 4.5-4.8.1) or *.runtimeconfig.json (.NET Core / 5-9), and extracts pkg:nuget/... PURLs from *.deps.json, packages.config, and *.csproj.',
         },
         codeBlocks: [
           {
@@ -510,7 +510,7 @@ irm https://karon.sh/install.ps1 | iex`,
     title: 'Multi-Cloud Serverless & Containers (AWS · GCP · Azure)',
     shortTitle: 'AWS · GCP · Azure Serverless',
     subtitle:
-      'Audit AWS Lambda, Google Cloud Functions / Cloud Run, and Microsoft Azure Functions / App Service agentlessly using read-only cloud IAM — catching forgotten EOL runtimes like nodejs18.x, python3.8, and dotnet6.',
+      'Audit AWS Lambda, Google Cloud Functions / Cloud Run, and Microsoft Azure Functions / App Service agentlessly using read-only cloud IAM, catching forgotten EOL runtimes like nodejs18.x, python3.8, and dotnet6.',
     readTime: '5 min',
     audiences: ['Cloud Engineers', 'FinOps / SecOps', 'Platform Eng'],
     table: {
@@ -590,7 +590,7 @@ docker run --rm \\
         id: 'managed-cloud-paas',
         title: '4. Agentless Managed Cloud PaaS (RDS · MSK · Cloud SQL · Redis · EKS/GKE/AKS)',
         summary:
-          'Discover managed data services and Kubernetes control-plane versions across AWS, GCP, and Azure with zero agents installed — feeding directly into Karon’s 30-product Backend EOL Radar and public-exposure checks.',
+          'Discover managed data services and Kubernetes control-plane versions across AWS, GCP, and Azure with zero agents installed, feeding directly into Karon’s 30-product Backend EOL Radar and public-exposure checks.',
         codeBlocks: [
           {
             label: 'Poll AWS RDS/MSK/ElastiCache/EKS, GCP Cloud SQL/GKE & Azure Postgres/AKS',
@@ -628,7 +628,7 @@ karon-agent --cloud-paas-only --azure-paas="00001111-2222-3333-4444-555566667777
     sections: [
       {
         id: 'vmware-vcenter',
-        title: '1. VMware vCenter & ESXi 6.0–8.0 (100% Agentless)',
+        title: '1. VMware vCenter & ESXi 6.0-8.0 (100% Agentless)',
         summary:
           'Never install third-party agents onto ESXi hypervisors. Run karon-agent --vcenter-only from a central collector box with a read-only vSphere account to inventory every ESXi host, build version, cluster, and EOL status.',
         codeBlocks: [
@@ -686,7 +686,7 @@ chmod +x /usr/local/bin/karon-agent
         id: 'ibm-zos',
         title: '4. Classic IBM z/OS (CICS, COBOL, Db2, MQ) via z/OSMF / Zowe',
         summary:
-          'Poll IBM z/OS LPARs completely agentlessly over HTTPS via z/OSMF REST APIs or Zowe API Mediation Layer — discovering z/OS release level, CICS regions, Db2 subsystems, IBM MQ queue managers, and WebSphere Liberty on USS.',
+          'Poll IBM z/OS LPARs completely agentlessly over HTTPS via z/OSMF REST APIs or Zowe API Mediation Layer, discovering z/OS release level, CICS regions, Db2 subsystems, IBM MQ queue managers, and WebSphere Liberty on USS.',
         codeBlocks: [
           {
             label: 'Agentless z/OSMF collector (or test locally with make mainframe-lab)',
@@ -713,7 +713,7 @@ chmod +x /usr/local/bin/karon-agent
     title: 'Mend Renovate, Claude Code, GitHub Copilot & Karon MCP Server',
     shortTitle: 'Renovate, Claude & Copilot (MCP)',
     subtitle:
-      'Turn live production discoveries directly into prioritized PRs and IDE-grounded fixes — with an Org-Wide Mend Renovate preset, per-app AI Fix Kits, a built-in read-only MCP server (HTTP + stdio), and Pre-Deploy CI Image Policy Gates.',
+      'Turn live production discoveries directly into prioritized PRs and IDE-grounded fixes with an Org-Wide Mend Renovate preset, per-app AI Fix Kits, a built-in read-only MCP server (HTTP + stdio), and Pre-Deploy CI Image Policy Gates.',
     readTime: '6 min',
     audiences: ['Developers', 'Platform Eng', 'AppSec', 'DevEx'],
     table: {
@@ -733,7 +733,7 @@ chmod +x /usr/local/bin/karon-agent
         [
           'Karon MCP Server (HTTP)',
           'POST /api/v1/mcp',
-          'Standard JSON-RPC 2.0 MCP endpoint exposing 7 read-only tools + 3 resources directly to Claude Code, GitHub Copilot (VS Code), and Cursor — RBAC-scoped with zero secrets or IPs.',
+          'Standard JSON-RPC 2.0 MCP endpoint exposing 7 read-only tools + 3 resources directly to Claude Code, GitHub Copilot (VS Code), and Cursor, RBAC-scoped with zero secrets or IPs.',
         ],
         [
           'Karon MCP Server (Stdio)',
@@ -794,7 +794,7 @@ curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
         },
         codeBlocks: [
           {
-            label: 'Claude Code CLI — Add Karon HTTP MCP Server',
+            label: 'Claude Code CLI: Add Karon HTTP MCP Server',
             language: 'bash',
             code: `claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
   --header "Authorization: Bearer \${KARON_READ_API_KEY}"
@@ -804,7 +804,7 @@ curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
 #  replace AGPL itextpdf with Apache PDFBox, and run mvn test."`,
           },
           {
-            label: '.vscode/mcp.json — GitHub Copilot Agent Mode (VS Code)',
+            label: '.vscode/mcp.json: GitHub Copilot Agent Mode (VS Code)',
             language: 'json',
             code: `{
   "inputs": [
@@ -953,11 +953,11 @@ curl -fsS -X POST -b karon-admin-cookie.jar \\
         id: 'servicenow-setup',
         title: '2. ServiceNow CMDB (cmdb_ci_appl) & Security Incident Sync',
         summary:
-          'Keep your enterprise CMDB automatically aligned with what is genuinely running in production — including exact runtime versions, EOL status, and Git repo provenance — while raising structured P0 incidents for actively exploited KEVs, expired TLS certs, and exposed debug ports.',
+          'Keep your enterprise CMDB automatically aligned with what is genuinely running in production (including exact runtime versions, EOL status, and Git repo provenance) while raising structured P0 incidents for actively exploited KEVs, expired TLS certs, and exposed debug ports.',
         bullets: [
           'Create a dedicated least-privilege ServiceNow service account (e.g. svc_karon_sync) with Web Service Access Only enabled.',
           'Grant read/write access exclusively to /api/now/table/cmdb_ci_appl and /api/now/table/incident so Karon can look up existing correlation_id records and PATCH in place without duplicates.',
-          'Always test with GET /api/v1/integrations/servicenow/preview first — works with zero credentials so CAB / ITSM leads can review every exact field before enabling live writes.',
+          'Always test with GET /api/v1/integrations/servicenow/preview first. It works with zero credentials so CAB / ITSM leads can review every exact field before enabling live writes.',
         ],
         codeBlocks: [
           {
@@ -1106,7 +1106,7 @@ groups:
         id: 'siem-audit-stream',
         title: '4. Stream Hash-Chained JSONL Audit Logs to Splunk / Datadog / Elastic',
         summary:
-          'Pass --audit-log=/var/log/karon/audit.jsonl on karon-server to write append-only, SHA-256 hash-chained JSONL lines for Fluent Bit, Datadog Agent, or Splunk Universal Forwarder — or pull directly via GET /api/v1/audit?format=jsonl.',
+          'Pass --audit-log=/var/log/karon/audit.jsonl on karon-server to write append-only, SHA-256 hash-chained JSONL lines for Fluent Bit, Datadog Agent, or Splunk Universal Forwarder, or pull directly via GET /api/v1/audit?format=jsonl.',
         codeBlocks: [
           {
             label: 'Enable file sink + Fluent Bit / Splunk / Datadog ingestion',
@@ -1222,7 +1222,7 @@ make bench`,
         callout: {
           tone: 'tip',
           title: 'Demo Mode Stays Instant',
-          body: 'Whenever OIDC client credentials are unset, Karon stays in zero-login Demo / Open Read mode automatically — ideal for public sandboxes and local dev labs.',
+          body: 'Whenever OIDC client credentials are unset, Karon stays in zero-login Demo / Open Read mode automatically, ideal for public sandboxes and local dev labs.',
         },
         codeBlocks: [
           {
@@ -1332,11 +1332,11 @@ karon-agent --server="https://karon.internal:8080" --net-conntrack --app="data-p
         id: 'in-memory-reachability-impact',
         title: '2. Cut CVE Noise with In-Memory Reachability & Top-3 Fixes Simulator',
         summary:
-          'On Linux hosts, karon-agent automatically inspects /proc/<pid>/maps and /proc/<pid>/fd (bounded read-only) to confirm which vulnerable JARs, shared objects, and packages are actually loaded in live process memory — then ranks the highest-leverage upgrades across your estate.',
+          'On Linux hosts, karon-agent automatically inspects /proc/<pid>/maps and /proc/<pid>/fd (bounded read-only) to confirm which vulnerable JARs, shared objects, and packages are actually loaded in live process memory, then ranks the highest-leverage upgrades across your estate.',
         callout: {
           tone: 'security',
           title: 'Zero Debugger Attach · Zero Workload Overhead',
-          body: 'Karon never calls ptrace, never attaches JVM agents, and never slows down target workloads — it passively reads kernel /proc maps & FD symlinks under strict 4 MiB / 512-FD caps.',
+          body: 'Karon never calls ptrace, never attaches JVM agents, and never slows down target workloads. It passively reads kernel /proc maps & FD symlinks under strict 4 MiB / 512-FD caps.',
         },
         codeBlocks: [
           {
@@ -1360,7 +1360,7 @@ curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
         id: 'shadow-ai-ml-bom',
         title: '3. Audit Shadow AI Inference Servers & Unsafe Pickle Model Weights',
         summary:
-          'Detect unauthorized Ollama (:11434), vLLM (:8000), Triton, TGI, llama.cpp, LiteLLM, and vector DB instances across GPU/CPU fleets automatically — emitting CycloneDX 1.5 ML-BOM entries and flagging exposed endpoints or arbitrary-code-execution .pkl/.pt weights.',
+          'Detect unauthorized Ollama (:11434), vLLM (:8000), Triton, TGI, llama.cpp, LiteLLM, and vector DB instances across GPU/CPU fleets automatically, emitting CycloneDX 1.5 ML-BOM entries and flagging exposed endpoints or arbitrary-code-execution .pkl/.pt weights.',
         codeBlocks: [
           {
             label: 'Dry-run AI/LLM & ML-BOM discovery on a GPU host',

@@ -15,9 +15,10 @@
     "github-com-karon-sh-karon-pkg-karonserver"
   ],
   "audit": [],
+  "bots": [],
   "store": [],
   "enricher": [],
-  "idp": [],
-  "integrations": [],
+  "idp_otel": [],
+  "hitl": [],
   "feeds": []
 }

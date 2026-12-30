@@ -74,70 +74,8 @@ func (s *Store) GetAppSBOMDiffRange(ctx context.Context, appID string, fromSnaps
 		Upgraded:    []SBOMDiffEntry{},
 	}
 
-	var snaps []storedSBOMRow
-	filterByApp := false
-
-	if fromSnapshotID > 0 || toSnapshotID > 0 {
-		loadOne := func(snapID int64) (storedSBOMRow, bool) {
-			rows := s.loadRecentSBOMRows(ctx, `
-				SELECT id, collected_at, raw_sbom_json
-				FROM snapshots
-				WHERE tenant_id = ? AND id = ? AND raw_sbom_json != ''
-				  AND (app_id = ? OR host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?))
-				LIMIT 1
-			`, tenantID, snapID, appID, tenantID, appID)
-			if len(rows) == 0 {
-				return storedSBOMRow{}, false
-			}
-			return rows[0], true
-		}
-		var latest, prev storedSBOMRow
-		var hasLatest, hasPrev bool
-		if toSnapshotID > 0 {
-			latest, hasLatest = loadOne(toSnapshotID)
-		}
-		if fromSnapshotID > 0 {
-			prev, hasPrev = loadOne(fromSnapshotID)
-		}
-		if hasLatest && hasPrev {
-			snaps = []storedSBOMRow{latest, prev}
-			filterByApp = true
-		} else if hasLatest {
-			snaps = []storedSBOMRow{latest}
-			filterByApp = true
-		} else if hasPrev {
-			snaps = []storedSBOMRow{prev}
-			filterByApp = true
-		}
-	}
-
-	if len(snaps) == 0 && fromSnapshotID == 0 && toSnapshotID == 0 {
-		snaps = s.loadRecentSBOMRows(ctx, `
-			SELECT id, collected_at, raw_sbom_json
-			FROM snapshots
-			WHERE tenant_id = ? AND app_id = ? AND raw_sbom_json != ''
-			ORDER BY id DESC
-			LIMIT 2
-		`, tenantID, appID)
-
-		if len(snaps) < 2 {
-			// Fallback for secondary apps sharing a multi-app host snapshot
-			hostSnaps := s.loadRecentSBOMRows(ctx, `
-				SELECT id, collected_at, raw_sbom_json
-				FROM snapshots
-				WHERE tenant_id = ? AND host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?) AND raw_sbom_json != ''
-				ORDER BY id DESC
-				LIMIT 2
-			`, tenantID, tenantID, appID)
-			if len(hostSnaps) > len(snaps) {
-				snaps = hostSnaps
-				filterByApp = true
-			}
-		}
-	}
-
+	snaps, filterByApp := s.loadSBOMDiffSnapshots(ctx, tenantID, appID, fromSnapshotID, toSnapshotID)
 	if len(snaps) == 0 {
-		// Fall back to current live component count when no raw SBOM blobs exist yet
 		var cnt int
 		_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE tenant_id = ? AND app_id = ?`, tenantID, appID).Scan(&cnt)
 		resp.UnchangedCount = cnt
@@ -160,125 +98,203 @@ func (s *Store) GetAppSBOMDiffRange(ctx context.Context, appID string, fromSnaps
 	resp.FromCollectedAt = prev.collectedAt
 	prevMap := parseSBOMComponentMap(prev.rawJSON, appName, filterByApp)
 
-	newPURLs := map[string]bool{}
-	oldPURLs := map[string]bool{}
-	highLicSet := map[string]bool{}
+	diff := computeSBOMComponentDiff(prevMap, latestMap)
+	sortSBOMDiffEntries(diff.added)
+	sortSBOMDiffEntries(diff.removed)
+	sortSBOMDiffEntries(diff.upgraded)
 
+	resp.Added = diff.added
+	resp.Removed = diff.removed
+	resp.Upgraded = diff.upgraded
+	resp.UnchangedCount = diff.unchanged
+	resp.AddedCount = len(diff.added)
+	resp.RemovedCount = len(diff.removed)
+	resp.UpgradedCount = len(diff.upgraded)
+	resp.NewlyIntroducedCVEs = s.findNewlyIntroducedCVEs(ctx, diff.oldPURLs, diff.newPURLs)
+	resp.HighRiskLicenses = sortedStringSetKeys(diff.highLicSet)
+	return resp, nil
+}
+
+func (s *Store) loadSBOMDiffSnapshots(ctx context.Context, tenantID, appID string, fromSnapshotID, toSnapshotID int64) ([]storedSBOMRow, bool) {
+	if fromSnapshotID > 0 || toSnapshotID > 0 {
+		return s.loadExplicitSBOMSnapshots(ctx, tenantID, appID, fromSnapshotID, toSnapshotID)
+	}
+	return s.loadLatestSBOMSnapshots(ctx, tenantID, appID)
+}
+
+func (s *Store) loadExplicitSBOMSnapshots(ctx context.Context, tenantID, appID string, fromSnapshotID, toSnapshotID int64) ([]storedSBOMRow, bool) {
+	loadOne := func(snapID int64) (storedSBOMRow, bool) {
+		if snapID <= 0 {
+			return storedSBOMRow{}, false
+		}
+		rows := s.loadRecentSBOMRows(ctx, `
+			SELECT id, collected_at, raw_sbom_json
+			FROM snapshots
+			WHERE tenant_id = ? AND id = ? AND raw_sbom_json != ''
+			  AND (app_id = ? OR host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?))
+			LIMIT 1
+		`, tenantID, snapID, appID, tenantID, appID)
+		if len(rows) == 0 {
+			return storedSBOMRow{}, false
+		}
+		return rows[0], true
+	}
+	var snaps []storedSBOMRow
+	if latest, ok := loadOne(toSnapshotID); ok {
+		snaps = append(snaps, latest)
+	}
+	if prev, ok := loadOne(fromSnapshotID); ok {
+		snaps = append(snaps, prev)
+	}
+	return snaps, len(snaps) > 0
+}
+
+func (s *Store) loadLatestSBOMSnapshots(ctx context.Context, tenantID, appID string) ([]storedSBOMRow, bool) {
+	snaps := s.loadRecentSBOMRows(ctx, `
+		SELECT id, collected_at, raw_sbom_json
+		FROM snapshots
+		WHERE tenant_id = ? AND app_id = ? AND raw_sbom_json != ''
+		ORDER BY id DESC
+		LIMIT 2
+	`, tenantID, appID)
+	if len(snaps) >= 2 {
+		return snaps, false
+	}
+	// Fallback for secondary apps sharing a multi-app host snapshot
+	hostSnaps := s.loadRecentSBOMRows(ctx, `
+		SELECT id, collected_at, raw_sbom_json
+		FROM snapshots
+		WHERE tenant_id = ? AND host_id IN (SELECT DISTINCT host_id FROM components WHERE tenant_id = ? AND app_id = ?) AND raw_sbom_json != ''
+		ORDER BY id DESC
+		LIMIT 2
+	`, tenantID, tenantID, appID)
+	if len(hostSnaps) > len(snaps) {
+		return hostSnaps, true
+	}
+	return snaps, false
+}
+
+type sbomComponentDiffResult struct {
+	added      []SBOMDiffEntry
+	removed    []SBOMDiffEntry
+	upgraded   []SBOMDiffEntry
+	unchanged  int
+	oldPURLs   map[string]bool
+	newPURLs   map[string]bool
+	highLicSet map[string]bool
+}
+
+func computeSBOMComponentDiff(prevMap, latestMap map[string]parsedDiffComp) sbomComponentDiffResult {
+	res := sbomComponentDiffResult{
+		added:      []SBOMDiffEntry{},
+		removed:    []SBOMDiffEntry{},
+		upgraded:   []SBOMDiffEntry{},
+		oldPURLs:   map[string]bool{},
+		newPURLs:   map[string]bool{},
+		highLicSet: map[string]bool{},
+	}
 	for _, old := range prevMap {
 		if old.PURL != "" {
-			oldPURLs[old.PURL] = true
+			res.oldPURLs[old.PURL] = true
 		}
 	}
-
 	for key, cur := range latestMap {
 		old, existed := prevMap[key]
 		if !existed {
-			resp.Added = append(resp.Added, SBOMDiffEntry{
-				Name:        cur.Name,
-				Ecosystem:   cur.Ecosystem,
-				Type:        cur.Type,
-				Version:     cur.Version,
-				PURL:        cur.PURL,
-				SourceDir:   cur.SourceDir,
-				License:     cur.License,
-				LicenseRisk: cur.LicenseRisk,
-			})
-			if cur.PURL != "" {
-				newPURLs[cur.PURL] = true
-			}
-			if cur.LicenseRisk == "high" && cur.License != "" {
-				highLicSet[cur.Name+" ("+cur.License+")"] = true
-			}
+			res.added = append(res.added, sbomEntryFromParsed(cur, "", ""))
+			recordDiffSignals(cur, res.newPURLs, res.highLicSet)
 			continue
 		}
 		if cur.Version != old.Version {
-			resp.Upgraded = append(resp.Upgraded, SBOMDiffEntry{
-				Name:        cur.Name,
-				Ecosystem:   cur.Ecosystem,
-				Type:        cur.Type,
-				OldVersion:  old.Version,
-				NewVersion:  cur.Version,
-				PURL:        cur.PURL,
-				SourceDir:   cur.SourceDir,
-				License:     cur.License,
-				LicenseRisk: cur.LicenseRisk,
-			})
-			if cur.PURL != "" {
-				newPURLs[cur.PURL] = true
-			}
-			if cur.LicenseRisk == "high" && cur.License != "" {
-				highLicSet[cur.Name+" ("+cur.License+")"] = true
-			}
+			res.upgraded = append(res.upgraded, sbomEntryFromParsed(cur, old.Version, cur.Version))
+			recordDiffSignals(cur, res.newPURLs, res.highLicSet)
 		} else {
-			resp.UnchangedCount++
+			res.unchanged++
 		}
 	}
-
 	for key, old := range prevMap {
 		if _, exists := latestMap[key]; !exists {
-			resp.Removed = append(resp.Removed, SBOMDiffEntry{
-				Name:        old.Name,
-				Ecosystem:   old.Ecosystem,
-				Type:        old.Type,
-				Version:     old.Version,
-				PURL:        old.PURL,
-				SourceDir:   old.SourceDir,
-				License:     old.License,
-				LicenseRisk: old.LicenseRisk,
-			})
+			res.removed = append(res.removed, sbomEntryFromParsed(old, "", ""))
 		}
 	}
+	return res
+}
 
-	// Identify newly introduced CVEs on added/upgraded PURLs that were not present in oldPURLs.
-	if len(newPURLs) > 0 {
-		oldCVEs := s.vulnIDsForPURLSet(ctx, oldPURLs)
-		newCVEs := s.vulnIDsForPURLSet(ctx, newPURLs)
-		var introduced []string
-		for cid := range newCVEs {
-			if !oldCVEs[cid] {
-				introduced = append(introduced, cid)
-			}
+func sbomEntryFromParsed(c parsedDiffComp, oldVer, newVer string) SBOMDiffEntry {
+	entry := SBOMDiffEntry{
+		Name:        c.Name,
+		Ecosystem:   c.Ecosystem,
+		Type:        c.Type,
+		PURL:        c.PURL,
+		SourceDir:   c.SourceDir,
+		License:     c.License,
+		LicenseRisk: c.LicenseRisk,
+	}
+	if oldVer != "" || newVer != "" {
+		entry.OldVersion = oldVer
+		entry.NewVersion = newVer
+	} else {
+		entry.Version = c.Version
+	}
+	return entry
+}
+
+func recordDiffSignals(c parsedDiffComp, newPURLs, highLicSet map[string]bool) {
+	if c.PURL != "" {
+		newPURLs[c.PURL] = true
+	}
+	if c.LicenseRisk == "high" && c.License != "" {
+		highLicSet[c.Name+" ("+c.License+")"] = true
+	}
+}
+
+func (s *Store) findNewlyIntroducedCVEs(ctx context.Context, oldPURLs, newPURLs map[string]bool) []string {
+	if len(newPURLs) == 0 {
+		return nil
+	}
+	oldCVEs := s.vulnIDsForPURLSet(ctx, oldPURLs)
+	newCVEs := s.vulnIDsForPURLSet(ctx, newPURLs)
+	var introduced []string
+	for cid := range newCVEs {
+		if !oldCVEs[cid] {
+			introduced = append(introduced, cid)
 		}
-		sort.Strings(introduced)
-		resp.NewlyIntroducedCVEs = introduced
 	}
-	if len(highLicSet) > 0 {
-		l := make([]string, 0, len(highLicSet))
-		for item := range highLicSet {
-			l = append(l, item)
+	sort.Strings(introduced)
+	return introduced
+}
+
+func sortedStringSetKeys(set map[string]bool) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for item := range set {
+		out = append(out, item)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sortSBOMDiffEntries(items []SBOMDiffEntry) {
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Ecosystem != items[j].Ecosystem {
+			return items[i].Ecosystem < items[j].Ecosystem
 		}
-		sort.Strings(l)
-		resp.HighRiskLicenses = l
-	}
-
-	sortDiffEntries := func(items []SBOMDiffEntry) {
-		sort.Slice(items, func(i, j int) bool {
-			if items[i].Ecosystem != items[j].Ecosystem {
-				return items[i].Ecosystem < items[j].Ecosystem
-			}
-			if items[i].Name != items[j].Name {
-				return items[i].Name < items[j].Name
-			}
-			if items[i].PURL != items[j].PURL {
-				return items[i].PURL < items[j].PURL
-			}
-			if items[i].SourceDir != items[j].SourceDir {
-				return items[i].SourceDir < items[j].SourceDir
-			}
-			if items[i].Version != items[j].Version {
-				return items[i].Version < items[j].Version
-			}
-			return items[i].NewVersion < items[j].NewVersion
-		})
-	}
-	sortDiffEntries(resp.Added)
-	sortDiffEntries(resp.Removed)
-	sortDiffEntries(resp.Upgraded)
-
-	resp.AddedCount = len(resp.Added)
-	resp.RemovedCount = len(resp.Removed)
-	resp.UpgradedCount = len(resp.Upgraded)
-	return resp, nil
+		if items[i].Name != items[j].Name {
+			return items[i].Name < items[j].Name
+		}
+		if items[i].PURL != items[j].PURL {
+			return items[i].PURL < items[j].PURL
+		}
+		if items[i].SourceDir != items[j].SourceDir {
+			return items[i].SourceDir < items[j].SourceDir
+		}
+		if items[i].Version != items[j].Version {
+			return items[i].Version < items[j].Version
+		}
+		return items[i].NewVersion < items[j].NewVersion
+	})
 }
 
 func (s *Store) vulnIDsForPURLSet(ctx context.Context, purls map[string]bool) map[string]bool {

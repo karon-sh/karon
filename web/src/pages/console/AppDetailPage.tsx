@@ -1,29 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import {
-  ArrowLeft,
-  Bot,
-  Download,
-  FileCode2,
-  GitCompare,
-  Layers,
-  Server,
-  ShieldAlert,
-  Sparkles,
-  Terminal,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { api } from '../../lib';
 import type {
   AIFixKit,
   AppDetailResponse,
-  BotStatusResponse,
   ComponentView,
+  ProcessView,
   RemediationBrief,
   RemediationPRRequest,
-  RemediationPRResponse,
   SBOMDiffResponse,
   VulnerabilitySummary,
 } from '../../lib';
-import { EnvBadge, RemediationPRModal, VulnCountPills } from '../../components/ui';
+import { useRemediationPR } from '../../hooks';
+import { RemediationPRModal } from '../../components/ui';
+import { AppDetailHeader, AppDetailSubTabs, type AppSubTab } from './app-detail/AppDetailHeader';
 import { AppProcessesTab } from './app-detail/ProcessesTab';
 import { AppComponentsTab, AppVulnerabilitiesTab } from './app-detail/VulnsAndComponentsTabs';
 import { AppHostsTab, AppSbomDiffTab } from './app-detail/SbomDiffAndHostsTabs';
@@ -36,8 +26,6 @@ interface Props {
   canWrite?: boolean;
   role?: string;
 }
-
-type AppSubTab = 'processes' | 'vulnerabilities' | 'components' | 'sbom-diff' | 'hosts' | 'remediation' | 'autofix';
 
 interface PrimaryPRTarget {
   package_name: string;
@@ -91,6 +79,27 @@ function selectPrimaryPRTarget(
   return null;
 }
 
+function buildAppFixPRRequest(
+  app: { id: string; name: string },
+  fixKit: AIFixKit | null,
+  processes: ProcessView[],
+  primaryPRTarget: PrimaryPRTarget | null,
+  dryRun: boolean,
+  useLlm: boolean
+): RemediationPRRequest {
+  const repoUrl = fixKit?.git_repo || processes.find((p) => p.git_repo)?.git_repo || '';
+  return {
+    app_id: app.id,
+    package_name: primaryPRTarget?.package_name || app.name,
+    current_version: primaryPRTarget?.current_version || '',
+    target_version: primaryPRTarget?.target_version || '',
+    cve_id: primaryPRTarget?.cve_id || '',
+    repo_url: repoUrl,
+    dry_run: dryRun,
+    use_llm: useLlm,
+  };
+}
+
 function useLazyTabFetch<T>(
   enabled: boolean,
   fetcher: () => Promise<T>,
@@ -137,49 +146,15 @@ function useLazyTabFetch<T>(
   };
 }
 
-export function AppDetailPage({ appId, onBack, canWrite = true, role = '' }: Props) {
-  const canOpenFixPR = canWrite && role !== 'security_auditor' && role !== 'viewer';
+function useAppDetail(appId: string, onReset: () => void) {
   const [detail, setDetail] = useState<AppDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [subTab, setSubTab] = useState<AppSubTab>('processes');
-  const [copiedKey, setCopiedKey] = useState('');
-  const [botStatus, setBotStatus] = useState<BotStatusResponse | null>(null);
-  const [prModalOpen, setPrModalOpen] = useState(false);
-  const [prLoading, setPrLoading] = useState(false);
-  const [prError, setPrError] = useState('');
-  const [prResult, setPrResult] = useState<RemediationPRResponse | null>(null);
-  const [prLastReq, setPrLastReq] = useState<RemediationPRRequest | null>(null);
-
-  const briefState = useLazyTabFetch<RemediationBrief>(subTab === 'remediation', () => api.getAppRemediation(appId), [appId]);
-  const fixKitState = useLazyTabFetch<AIFixKit>(subTab === 'autofix', () => api.getAppAIPrompts(appId), [appId]);
-  const sbomDiffState = useLazyTabFetch<SBOMDiffResponse>(subTab === 'sbom-diff', () => api.getAppSBOMDiff(appId), [appId]);
-
-  useEffect(() => {
-    if (subTab !== 'autofix') return;
-    let cancelled = false;
-    api
-      .getBotStatus()
-      .then((st) => {
-        if (!cancelled && st && typeof st === 'object' && 'pr_bot_enabled' in st) {
-          setBotStatus(st);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setBotStatus(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [subTab]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    briefState.reset();
-    fixKitState.reset();
-    sbomDiffState.reset();
-    setSubTab('processes');
+    onReset();
     api
       .getAppDetail(appId)
       .then((d) => {
@@ -200,26 +175,34 @@ export function AppDetailPage({ appId, onBack, canWrite = true, role = '' }: Pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appId]);
 
+  return { detail, loading, error };
+}
+
+export function AppDetailPage({ appId, onBack, canWrite = true, role = '' }: Props) {
+  const canOpenFixPR = canWrite && role !== 'security_auditor' && role !== 'viewer';
+  const [subTab, setSubTab] = useState<AppSubTab>('processes');
+  const [copiedKey, setCopiedKey] = useState('');
+
+  const pr = useRemediationPR(subTab === 'autofix');
+  const briefState = useLazyTabFetch<RemediationBrief>(subTab === 'remediation', () => api.getAppRemediation(appId), [
+    appId,
+  ]);
+  const fixKitState = useLazyTabFetch<AIFixKit>(subTab === 'autofix', () => api.getAppAIPrompts(appId), [appId]);
+  const sbomDiffState = useLazyTabFetch<SBOMDiffResponse>(subTab === 'sbom-diff', () => api.getAppSBOMDiff(appId), [
+    appId,
+  ]);
+
+  const { detail, loading, error } = useAppDetail(appId, () => {
+    briefState.reset();
+    fixKitState.reset();
+    sbomDiffState.reset();
+    setSubTab('processes');
+  });
+
   const copyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(''), 1800);
-  };
-
-  const runRemediationPR = async (req: RemediationPRRequest) => {
-    setPrLastReq(req);
-    setPrModalOpen(true);
-    setPrLoading(true);
-    setPrError('');
-    setPrResult(null);
-    try {
-      const res = await api.createRemediationPR(req);
-      setPrResult(res);
-    } catch (e) {
-      setPrError(String(e));
-    } finally {
-      setPrLoading(false);
-    }
   };
 
   if (loading) {
@@ -247,28 +230,10 @@ export function AppDetailPage({ appId, onBack, canWrite = true, role = '' }: Pro
   const primaryPRTarget = selectPrimaryPRTarget(vulnerabilities, components);
 
   const triggerAppFixPR = (dryRun: boolean) => {
-    const repoUrl = fixKitState.data?.git_repo || processes.find((p) => p.git_repo)?.git_repo || '';
-    runRemediationPR({
-      app_id: app.id,
-      package_name: primaryPRTarget?.package_name || app.name,
-      current_version: primaryPRTarget?.current_version || '',
-      target_version: primaryPRTarget?.target_version || '',
-      cve_id: primaryPRTarget?.cve_id || '',
-      repo_url: repoUrl,
-      dry_run: dryRun,
-      use_llm: Boolean(botStatus?.llm_enabled),
-    });
+    pr.runRemediationPR(
+      buildAppFixPRRequest(app, fixKitState.data, processes, primaryPRTarget, dryRun, Boolean(pr.botStatus?.llm_enabled))
+    );
   };
-
-  const subTabs: { id: AppSubTab; label: string; icon: typeof Terminal }[] = [
-    { id: 'processes', label: `Live Processes & Folders (${processes.length})`, icon: Terminal },
-    { id: 'vulnerabilities', label: `Vulnerabilities (${vulnerabilities.length})`, icon: ShieldAlert },
-    { id: 'components', label: `SBOM Components (${components.length})`, icon: Layers },
-    { id: 'sbom-diff', label: 'SBOM Drift Diff', icon: GitCompare },
-    { id: 'hosts', label: `Hosts & OS (${hosts.length})`, icon: Server },
-    { id: 'remediation', label: 'Modernization & Remediation', icon: Sparkles },
-    { id: 'autofix', label: 'Renovate & AI Prompts', icon: Bot },
-  ];
 
   const tabRenderers: Record<AppSubTab, () => ReactNode> = {
     processes: () => <AppProcessesTab processes={processes} />,
@@ -304,101 +269,35 @@ export function AppDetailPage({ appId, onBack, canWrite = true, role = '' }: Pro
     ),
   };
 
+  const livePRHandler =
+    pr.prLastReq && canOpenFixPR ? () => pr.runRemediationPR({ ...pr.prLastReq!, dry_run: false }) : undefined;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <button
-            onClick={onBack}
-            className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-slate-200"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to Applications
-          </button>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-2xl font-bold text-white">{app.name}</h2>
-            <EnvBadge env={app.environment} />
-            <VulnCountPills counts={app.vuln_counts} />
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
-            <span>
-              Team: <strong className="text-slate-200">{app.team || '—'}</strong>
-            </span>
-            <span>
-              Owner: <strong className="text-slate-200">{app.owner || '—'}</strong>
-            </span>
-            {app.business_unit && (
-              <span>
-                BU: <strong className="text-slate-200">{app.business_unit}</strong>
-              </span>
-            )}
-            <span>
-              Criticality: <strong className="uppercase text-slate-200">{app.criticality}</strong>
-            </span>
-          </div>
-        </div>
+      <AppDetailHeader app={app} onBack={onBack} onSelectTab={setSubTab} />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setSubTab('autofix')}
-            className="inline-flex items-center gap-2 rounded-lg border border-fuchsia-500/40 bg-fuchsia-600/20 px-3.5 py-2 text-xs font-semibold text-fuchsia-200 transition hover:bg-fuchsia-600/30"
-          >
-            <Bot className="h-3.5 w-3.5" /> Renovate &amp; AI Fix Kit
-          </button>
-          <button
-            onClick={() => setSubTab('remediation')}
-            className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3.5 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/30"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> Modernization Brief
-          </button>
-          <a
-            href={api.getBackstageUrl(app.id)}
-            download="catalog-info.yaml"
-            className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-600/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-600/25"
-          >
-            <FileCode2 className="h-3.5 w-3.5" /> Backstage YAML
-          </a>
-          <a
-            href={api.getAppSBOMUrl(app.id)}
-            download
-            className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-600/30"
-          >
-            <Download className="h-3.5 w-3.5" /> Export CycloneDX 1.5 SBOM
-          </a>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
-        {subTabs.map((t) => {
-          const Icon = t.icon;
-          const active = subTab === t.id;
-          return (
-            <button
-              key={t.id}
-              onClick={() => setSubTab(t.id)}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
-                active ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      <AppDetailSubTabs
+        subTab={subTab}
+        counts={{
+          processes: processes.length,
+          vulnerabilities: vulnerabilities.length,
+          components: components.length,
+          hosts: hosts.length,
+        }}
+        onSelectTab={setSubTab}
+      />
 
       {tabRenderers[subTab]()}
 
       <RemediationPRModal
-        open={prModalOpen}
-        loading={prLoading}
-        error={prError}
-        result={prResult}
-        botStatus={botStatus}
+        open={pr.prModalOpen}
+        loading={pr.prLoading}
+        error={pr.prError}
+        result={pr.prResult}
+        botStatus={pr.botStatus}
         canWrite={canOpenFixPR}
-        onClose={() => setPrModalOpen(false)}
-        onOpenLivePR={
-          prLastReq && canOpenFixPR ? () => runRemediationPR({ ...prLastReq, dry_run: false }) : undefined
-        }
+        onClose={pr.closePrModal}
+        onOpenLivePR={livePRHandler}
       />
     </div>
   );

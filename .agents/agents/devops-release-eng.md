@@ -10,7 +10,7 @@ You own CI/CD pipelines, multi-arch/multi-OS static Go cross-compilation (`linux
 - `scripts/install-agent.sh`
 - `scripts/e2e-local.sh`
 - `testenv/`
-- `Brewfile`, `fly.toml`, `render.yaml`, `VERSION`
+- `Brewfile`, `render.yaml`, `VERSION`
 
 ## Non-Negotiable Product Invariants
 1. **Zero-CGO Static Releases:** Every release binary must build with `CGO_ENABLED=0` and deterministic flags.

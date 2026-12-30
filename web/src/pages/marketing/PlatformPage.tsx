@@ -35,16 +35,16 @@ const RUNTIME_GROUPS = [
   },
   {
     group: 'Mainframe & Legacy',
-    items: 'Compiled COBOL on LinuxONE (s390x ELF/libcob), IBM z/OS (agentless z/OSMF), CICS, Db2, IBM MQ, WebSphere Liberty, IBM AIX 7.1–7.3 (oslevel/lslpp)',
+    items: 'Compiled COBOL on LinuxONE (s390x ELF/libcob), IBM z/OS (agentless z/OSMF), CICS, Db2, IBM MQ, WebSphere Liberty, IBM AIX 7.1-7.3 (oslevel/lslpp)',
   },
 ];
 
 const PLATFORM_TARGETS = [
   { target: 'Kubernetes', mechanism: 'Read-only hostPID DaemonSet (Cosign-signed OCI Helm chart)', extras: 'EKS, GKE, AKS, OpenShift, /version EOL, Service/Ingress topology' },
   { target: 'Linux & Bare Metal', mechanism: 'Static zero-CGO binary (amd64, arm64, s390x, ppc64le)', extras: 'RHEL, SLES, Ubuntu, Debian, Alpine, SELinux enforcing, deep read-only sshd_config & systemd unit hardening, Kernel 2.6 SSH probe' },
-  { target: 'Windows Server & IIS', mechanism: 'Native Windows Service binary (windows/amd64)', extras: 'IIS w3wp app pools, .NET packages.lock.json, deep read-only web.config / AppPool identity / SCHANNEL TLS 1.0–1.1 checks' },
+  { target: 'Windows Server & IIS', mechanism: 'Native Windows Service binary (windows/amd64)', extras: 'IIS w3wp app pools, .NET packages.lock.json, deep read-only web.config / AppPool identity / SCHANNEL TLS 1.0-1.1 checks' },
   { target: 'Cloud Serverless & PaaS', mechanism: 'Agentless read-only cloud API collector', extras: 'AWS Lambda/RDS/MSK/ElastiCache, GCP Cloud Run/SQL, Azure Functions/Postgres' },
-  { target: 'VMware & Mainframe', mechanism: 'Agentless vCenter & z/OSMF REST collectors', extras: 'ESXi 6.0–8.0 EOL, z/OS 2.4 EOL, CICS, Db2, MQ without installing host agents' },
+  { target: 'VMware & Mainframe', mechanism: 'Agentless vCenter & z/OSMF REST collectors', extras: 'ESXi 6.0-8.0 EOL, z/OS 2.4 EOL, CICS, Db2, MQ without installing host agents' },
 ];
 
 const SECURITY_GUARANTEES = [
@@ -159,7 +159,7 @@ export function PlatformPage({
             <div className="w-full overflow-x-auto p-3 sm:p-5">
               <img
                 src={withBase('/architecture/karon-runtime-architecture.dark.svg')}
-                alt="Karon v2.2.0 Runtime Architecture — Discovery, Ingestion, Enrichment & Trust Boundaries"
+                alt="Karon v2.2.0 Runtime Architecture: Discovery, Ingestion, Enrichment & Trust Boundaries"
                 className="block h-auto w-full rounded-lg"
               />
             </div>
@@ -186,12 +186,12 @@ export function PlatformPage({
               {
                 badge: 'v2.2 · Fleet Scale',
                 title: '10,000-Host Materialized Rollups & PgBouncer HA',
-                body: 'PostgreSQL 16 RLS materialized rollups (--enable-materialized-rollups) paired with PgBouncer transaction pooling deliver < 1 ms p99 latency at 10,000 hosts and 250,000 SBOM components — verified at 60.6 µs Overview, 0.93 ms List Apps, and 0.74 ms Service Topology (vs <150 ms SLA).',
+                body: 'PostgreSQL 16 RLS materialized rollups (--enable-materialized-rollups) paired with PgBouncer transaction pooling deliver < 1 ms p99 latency at 10,000 hosts and 250,000 SBOM components, verified at 60.6 µs Overview, 0.93 ms List Apps, and 0.74 ms Service Topology (vs <150 ms SLA).',
               },
               {
                 badge: 'v2.2 · Traffic Correlation',
                 title: 'OpenTelemetry Service & Request-Rate Correlation',
-                body: 'Ingests live service traffic through POST /api/v1/otel/metrics (supporting both standard OTLP/HTTP JSON and concise JSON payloads) and correlates request rate (RPS) with passive TCP topology and /proc/<pid>/maps reachability — ranking internet-exposed high-traffic Attack Paths ahead of idle endpoints.',
+                body: 'Ingests live service traffic through POST /api/v1/otel/metrics (supporting both standard OTLP/HTTP JSON and concise JSON payloads) and correlates request rate (RPS) with passive TCP topology and /proc/<pid>/maps reachability, ranking internet-exposed high-traffic Attack Paths ahead of idle endpoints.',
               },
             ].map((card) => (
               <div key={card.title} className="rounded-xl border border-white/[0.12] bg-white/[0.03] p-6">
@@ -214,7 +214,7 @@ export function PlatformPage({
               },
               {
                 title: 'CycloneDX 1.6 Post-Quantum CBOM & Campaigns',
-                body: 'Maps live X.509 certificates, TLS 1.0–1.3 cipher suites, and 18+ crypto libraries into a 0–100 Quantum Readiness Score (ML-KEM / ML-DSA / SLH-DSA readiness). Closed-loop Remediation Campaigns track detected → pr_opened → pr_merged → stale_deploy → verified_eliminated with SBOM Drift Diffs.',
+                body: 'Maps live X.509 certificates, TLS 1.0-1.3 cipher suites, and 18+ crypto libraries into a 0-100 Quantum Readiness Score (ML-KEM / ML-DSA / SLH-DSA readiness). Closed-loop Remediation Campaigns track detected → pr_opened → pr_merged → stale_deploy → verified_eliminated with SBOM Drift Diffs.',
               },
             ].map((card) => (
               <div key={card.title} className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-6">
@@ -326,7 +326,7 @@ export function PlatformPage({
                   'Includes 50 active hosts, then $1 / extra active host / mo',
                   'Dead K8s/Docker pods (>2h unseen) excluded ($0)',
                   '90-day drift history, SBOM diffing & Remediation Campaigns',
-                  'Owner-consented 15–60m Break-Glass with <1s Revoke kill switch',
+                  'Owner-consented 15-60m Break-Glass with <1s Revoke kill switch',
                   'Managed Slack, Teams, Jira, PagerDuty, ServiceNow & DX syncs',
                 ],
                 cta: 'Start Pro workspace',
@@ -338,7 +338,7 @@ export function PlatformPage({
                 features: [
                   'Okta / Entra ID OIDC & SAML 2.0 + SCIM 2.0 team sync',
                   'Sovereign EU/UK & US shards + hybrid air-gapped enclaves',
-                  '1–7yr S3 Object Lock COMPLIANCE WORM Vault & Auditor Links',
+                  '1-7yr S3 Object Lock COMPLIANCE WORM Vault & Auditor Links',
                   'Two-step GDPR Art. 17 erasure + Art. 17(3)(b) SHA-256 Legal-Hold Certs',
                   'Dual-audit SIEM streaming & offline Ed25519 license',
                 ],

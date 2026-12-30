@@ -435,133 +435,188 @@ type otlpServiceAgg struct {
 	p95MS        float64
 }
 
-func extractOTLPServiceAgg(scopeMetrics []otlpIngestScopeMetrics) otlpServiceAgg {
-	var (
-		hasExplicitRPS bool
-		explicitRPS    float64
-		sumRPS         float64
-		sumTotalCalls  float64
-		sumErrorCalls  float64
-		histRPS        float64
-		histTotalCalls float64
-		histErrorCalls float64
-		hasExplicitErr bool
-		explicitErrPct float64
-		p95MS          float64
-	)
+type otlpAggAccumulator struct {
+	hasExplicitRPS bool
+	explicitRPS    float64
+	sumRPS         float64
+	sumTotalCalls  float64
+	sumErrorCalls  float64
+	histRPS        float64
+	histTotalCalls float64
+	histErrorCalls float64
+	hasExplicitErr bool
+	explicitErrPct float64
+	p95MS          float64
+}
 
+func isInvalidOTelNonNegativeFloat(v float64) bool {
+	return v < 0 || math.IsNaN(v) || math.IsInf(v, 0)
+}
+
+func extractOTLPServiceAgg(scopeMetrics []otlpIngestScopeMetrics) otlpServiceAgg {
+	var acc otlpAggAccumulator
 	for _, sm := range scopeMetrics {
 		for _, m := range sm.Metrics {
-			name := strings.ToLower(strings.TrimSpace(m.Name))
-			unit := strings.ToLower(strings.TrimSpace(m.Unit))
-
-			if m.Gauge != nil {
-				for _, dp := range m.Gauge.DataPoints {
-					v, ok := dp.numericValue()
-					if !ok {
-						continue
-					}
-					switch {
-					case isOTelRateMetric(name):
-						if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
-							return otlpServiceAgg{rps: v}
-						}
-						hasExplicitRPS = true
-						explicitRPS = v
-					case isOTelErrorRateMetric(name):
-						hasExplicitErr = true
-						if strings.Contains(name, "ratio") && v >= 0 && v <= 1 {
-							explicitErrPct = v * 100
-						} else {
-							explicitErrPct = v
-						}
-					case isOTelLatencyMetric(name):
-						ms := convertDurationToMS(v, unit, name, 0)
-						if ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
-							return otlpServiceAgg{p95MS: ms}
-						}
-						if ms > p95MS {
-							p95MS = ms
-						}
-					}
-				}
-			}
-
-			if m.Sum != nil && (isOTelCallCountMetric(name) || isOTelRateMetric(name)) {
-				for _, dp := range m.Sum.DataPoints {
-					v, ok := dp.numericValue()
-					if !ok {
-						continue
-					}
-					if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
-						return otlpServiceAgg{rps: v}
-					}
-					winSec := otlpDeltaWindowSeconds(int64(dp.StartTimeUnixNano), int64(dp.TimeUnixNano))
-					sumRPS += v / winSec
-					sumTotalCalls += v
-					if isOTLPDataPointError(dp.Attributes) {
-						sumErrorCalls += v
-					}
-				}
-			}
-
-			if m.Histogram != nil {
-				for _, dp := range m.Histogram.DataPoints {
-					if dp.Count < 0 {
-						return otlpServiceAgg{rps: float64(dp.Count)}
-					}
-					cnt := float64(dp.Count)
-					for _, bc := range dp.BucketCounts {
-						if bc < 0 {
-							return otlpServiceAgg{rps: float64(bc)}
-						}
-					}
-					if cnt == 0 {
-						for _, bc := range dp.BucketCounts {
-							cnt += float64(bc)
-						}
-					}
-					if cnt > 0 && (isOTelLatencyMetric(name) || isOTelCallCountMetric(name)) {
-						winSec := otlpDeltaWindowSeconds(int64(dp.StartTimeUnixNano), int64(dp.TimeUnixNano))
-						histRPS += cnt / winSec
-						histTotalCalls += cnt
-						if isOTLPDataPointError(dp.Attributes) {
-							histErrorCalls += cnt
-						}
-					}
-					if isOTelLatencyMetric(name) {
-						rawP95, maxBound := estimateHistogramP95(dp)
-						if rawP95 > 0 {
-							ms := convertDurationToMS(rawP95, unit, name, maxBound)
-							if ms > p95MS {
-								p95MS = ms
-							}
-						}
-					}
-				}
+			if invalid, ok := acc.processMetric(m); ok {
+				return invalid
 			}
 		}
 	}
+	return acc.finalize()
+}
 
+func (a *otlpAggAccumulator) processMetric(m otlpIngestMetric) (otlpServiceAgg, bool) {
+	name := strings.ToLower(strings.TrimSpace(m.Name))
+	unit := strings.ToLower(strings.TrimSpace(m.Unit))
+
+	if m.Gauge != nil {
+		if invalid, ok := a.processGauge(name, unit, m.Gauge.DataPoints); ok {
+			return invalid, true
+		}
+	}
+	if m.Sum != nil && (isOTelCallCountMetric(name) || isOTelRateMetric(name)) {
+		if invalid, ok := a.processSum(m.Sum.DataPoints); ok {
+			return invalid, true
+		}
+	}
+	if m.Histogram != nil {
+		if invalid, ok := a.processHistogram(name, unit, m.Histogram.DataPoints); ok {
+			return invalid, true
+		}
+	}
+	return otlpServiceAgg{}, false
+}
+
+func (a *otlpAggAccumulator) processGauge(name, unit string, dps []otlpIngestNumberDataPoint) (otlpServiceAgg, bool) {
+	for _, dp := range dps {
+		v, ok := dp.numericValue()
+		if !ok {
+			continue
+		}
+		if invalid, failed := a.applyGaugePoint(name, unit, v); failed {
+			return invalid, true
+		}
+	}
+	return otlpServiceAgg{}, false
+}
+
+func (a *otlpAggAccumulator) applyGaugePoint(name, unit string, v float64) (otlpServiceAgg, bool) {
+	switch {
+	case isOTelRateMetric(name):
+		if isInvalidOTelNonNegativeFloat(v) {
+			return otlpServiceAgg{rps: v}, true
+		}
+		a.hasExplicitRPS = true
+		a.explicitRPS = v
+	case isOTelErrorRateMetric(name):
+		a.hasExplicitErr = true
+		if strings.Contains(name, "ratio") && v >= 0 && v <= 1 {
+			a.explicitErrPct = v * 100
+		} else {
+			a.explicitErrPct = v
+		}
+	case isOTelLatencyMetric(name):
+		ms := convertDurationToMS(v, unit, name, 0)
+		if isInvalidOTelNonNegativeFloat(ms) {
+			return otlpServiceAgg{p95MS: ms}, true
+		}
+		if ms > a.p95MS {
+			a.p95MS = ms
+		}
+	}
+	return otlpServiceAgg{}, false
+}
+
+func (a *otlpAggAccumulator) processSum(dps []otlpIngestNumberDataPoint) (otlpServiceAgg, bool) {
+	for _, dp := range dps {
+		v, ok := dp.numericValue()
+		if !ok {
+			continue
+		}
+		if isInvalidOTelNonNegativeFloat(v) {
+			return otlpServiceAgg{rps: v}, true
+		}
+		winSec := otlpDeltaWindowSeconds(int64(dp.StartTimeUnixNano), int64(dp.TimeUnixNano))
+		a.sumRPS += v / winSec
+		a.sumTotalCalls += v
+		if isOTLPDataPointError(dp.Attributes) {
+			a.sumErrorCalls += v
+		}
+	}
+	return otlpServiceAgg{}, false
+}
+
+func (a *otlpAggAccumulator) processHistogram(name, unit string, dps []otlpIngestHistogramDataPoint) (otlpServiceAgg, bool) {
+	isLatency := isOTelLatencyMetric(name)
+	isCountable := isLatency || isOTelCallCountMetric(name)
+	for _, dp := range dps {
+		cnt, negVal, hasNeg := resolveHistogramCount(dp)
+		if hasNeg {
+			return otlpServiceAgg{rps: negVal}, true
+		}
+		if cnt > 0 && isCountable {
+			winSec := otlpDeltaWindowSeconds(int64(dp.StartTimeUnixNano), int64(dp.TimeUnixNano))
+			a.histRPS += cnt / winSec
+			a.histTotalCalls += cnt
+			if isOTLPDataPointError(dp.Attributes) {
+				a.histErrorCalls += cnt
+			}
+		}
+		if isLatency {
+			a.recordHistogramP95(dp, unit, name)
+		}
+	}
+	return otlpServiceAgg{}, false
+}
+
+func resolveHistogramCount(dp otlpIngestHistogramDataPoint) (float64, float64, bool) {
+	if dp.Count < 0 {
+		return 0, float64(dp.Count), true
+	}
+	var bucketSum float64
+	for _, bc := range dp.BucketCounts {
+		if bc < 0 {
+			return 0, float64(bc), true
+		}
+		bucketSum += float64(bc)
+	}
+	if dp.Count > 0 {
+		return float64(dp.Count), 0, false
+	}
+	return bucketSum, 0, false
+}
+
+func (a *otlpAggAccumulator) recordHistogramP95(dp otlpIngestHistogramDataPoint, unit, name string) {
+	rawP95, maxBound := estimateHistogramP95(dp)
+	if rawP95 <= 0 {
+		return
+	}
+	ms := convertDurationToMS(rawP95, unit, name, maxBound)
+	if ms > a.p95MS {
+		a.p95MS = ms
+	}
+}
+
+func (a *otlpAggAccumulator) finalize() otlpServiceAgg {
 	var agg otlpServiceAgg
 	switch {
-	case hasExplicitRPS:
-		agg.rps = explicitRPS
-	case sumTotalCalls > 0:
-		agg.rps = sumRPS
-	case histTotalCalls > 0:
-		agg.rps = histRPS
+	case a.hasExplicitRPS:
+		agg.rps = a.explicitRPS
+	case a.sumTotalCalls > 0:
+		agg.rps = a.sumRPS
+	case a.histTotalCalls > 0:
+		agg.rps = a.histRPS
 	}
 
 	switch {
-	case hasExplicitErr:
-		agg.errorRatePct = explicitErrPct
-	case sumTotalCalls > 0:
-		agg.errorRatePct = (sumErrorCalls / sumTotalCalls) * 100.0
-	case histTotalCalls > 0:
-		agg.errorRatePct = (histErrorCalls / histTotalCalls) * 100.0
+	case a.hasExplicitErr:
+		agg.errorRatePct = a.explicitErrPct
+	case a.sumTotalCalls > 0:
+		agg.errorRatePct = (a.sumErrorCalls / a.sumTotalCalls) * 100.0
+	case a.histTotalCalls > 0:
+		agg.errorRatePct = (a.histErrorCalls / a.histTotalCalls) * 100.0
 	}
-	agg.p95MS = p95MS
+	agg.p95MS = a.p95MS
 	return agg
 }
 
@@ -1048,83 +1103,18 @@ func (s *Server) authenticateOTelIngest(w http.ResponseWriter, r *http.Request) 
 
 	// Multi-tenant SaaS control plane hooks take precedence when configured.
 	if s.ingestAuth != nil || s.readAuth != nil {
-		if s.ingestAuth != nil {
-			if tid, actor, ok, _ := s.ingestAuth(r); ok {
-				return r.WithContext(WithTenant(r.Context(), tid)), firstNonEmpty(actor, certCN, "otel-collector"), "agent", true
-			}
-		}
-		if s.readAuth != nil {
-			if tid, user, acc, ok, _ := s.readAuth(r); ok && acc != nil && acc.CanAdmin {
-				ctx := WithTenant(r.Context(), tid)
-				if user != nil {
-					ctx = context.WithValue(ctx, cloudAuthUserCtxKey{}, user)
-				}
-				ctx = context.WithValue(ctx, cloudAccessCtxKey{}, *acc)
-				actor := "admin"
-				if user != nil && user.Email != "" {
-					actor = user.Email
-				}
-				return r.WithContext(ctx), actor, acc.Role, true
-			}
-		}
-		s.audit.Record(AuditEvent{
-			Action: "auth.denied", Actor: firstNonEmpty(certCN, "anonymous-otel"),
-			SourceIP: requestSourceIP(r), Target: "POST /api/v1/otel/metrics", Status: "denied",
-			Details: map[string]any{"reason": "invalid_otel_ingest_auth"},
-		})
-		writeError(w, http.StatusUnauthorized, "ingest API key or admin authentication required for OTel metrics")
-		return r, "", "", false
+		return s.authenticateOTelCloud(w, r, certCN)
 	}
 
 	// OSS / single-tenant mode:
 	// 1. Authenticated OIDC admin session (when SSO is enabled and user session is present).
-	if s.auth.Enabled() {
-		if user := s.auth.CurrentUser(r); user != nil {
-			if _, _, revoked := s.store.ResolveSCIMAccess(r.Context(), user.Email); revoked {
-				writeError(w, http.StatusForbidden, "account deprovisioned via SCIM")
-				return r, "", "", false
-			}
-			acc := s.accessContext(r)
-			if !acc.CanAdmin {
-				writeError(w, http.StatusForbidden, "current RBAC role ("+acc.Role+") cannot ingest OTel metrics; admin role or ingest API key required")
-				return r, "", "", false
-			}
-			return r, user.Email, acc.Role, true
-		}
+	if actor, role, handled, ok := s.authenticateOTelOIDCSession(w, r); handled {
+		return r, actor, role, ok
 	}
 
-	// 2. Enforce mTLS client certificate independently before checking APIKey (matching POST /api/v1/snapshots).
-	if s.requireAgentMTLS {
-		if !certOK {
-			s.audit.Record(AuditEvent{
-				Action: "auth.denied", Actor: "anonymous-otel",
-				SourceIP: requestSourceIP(r), Target: "POST /api/v1/otel/metrics", Status: "denied",
-				Details: map[string]any{"reason": "missing_or_unverified_mtls_client_cert"},
-			})
-			writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for OTel metrics ingestion")
-			return r, "", "", false
-		}
-		if s.apiKey == "" {
-			return r, "mtls:" + firstNonEmpty(certCN, "otel-collector"), "agent", true
-		}
-	}
-
-	// 3. Ingest API key authentication (when configured).
-	if s.apiKey != "" {
-		if validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
-			actor := "otel-collector"
-			if certOK && certCN != "" {
-				actor = "mtls:" + certCN
-			}
-			return r, actor, "agent", true
-		}
-		s.audit.Record(AuditEvent{
-			Action: "auth.denied", Actor: firstNonEmpty(certCN, "anonymous-otel"),
-			SourceIP: requestSourceIP(r), Target: "POST /api/v1/otel/metrics", Status: "denied",
-			Details: map[string]any{"reason": "invalid_api_key"},
-		})
-		writeError(w, http.StatusUnauthorized, "invalid api key")
-		return r, "", "", false
+	// 2 & 3. Enforce mTLS client certificate independently before checking APIKey (matching POST /api/v1/snapshots).
+	if actor, role, handled, ok := s.authenticateOTelAgentCreds(w, r, certCN, certOK); handled {
+		return r, actor, role, ok
 	}
 
 	// 4. Reject unauthenticated callers if OIDC or ReadAPIKey is configured.
@@ -1140,6 +1130,85 @@ func (s *Server) authenticateOTelIngest(w http.ResponseWriter, r *http.Request) 
 		return r, "", "", false
 	}
 	return r, s.requestActor(r), acc.Role, true
+}
+
+func (s *Server) authenticateOTelCloud(w http.ResponseWriter, r *http.Request, certCN string) (*http.Request, string, string, bool) {
+	if s.ingestAuth != nil {
+		if tid, actor, ok, _ := s.ingestAuth(r); ok {
+			return r.WithContext(WithTenant(r.Context(), tid)), firstNonEmpty(actor, certCN, "otel-collector"), "agent", true
+		}
+	}
+	if s.readAuth != nil {
+		if tid, user, acc, ok, _ := s.readAuth(r); ok && acc != nil && acc.CanAdmin {
+			ctx := WithTenant(r.Context(), tid)
+			if user != nil {
+				ctx = context.WithValue(ctx, cloudAuthUserCtxKey{}, user)
+			}
+			ctx = context.WithValue(ctx, cloudAccessCtxKey{}, *acc)
+			actor := "admin"
+			if user != nil && user.Email != "" {
+				actor = user.Email
+			}
+			return r.WithContext(ctx), actor, acc.Role, true
+		}
+	}
+	s.recordOTelAuthDenied(r, firstNonEmpty(certCN, "anonymous-otel"), "invalid_otel_ingest_auth")
+	writeError(w, http.StatusUnauthorized, "ingest API key or admin authentication required for OTel metrics")
+	return r, "", "", false
+}
+
+func (s *Server) authenticateOTelOIDCSession(w http.ResponseWriter, r *http.Request) (string, string, bool, bool) {
+	if !s.auth.Enabled() {
+		return "", "", false, false
+	}
+	user := s.auth.CurrentUser(r)
+	if user == nil {
+		return "", "", false, false
+	}
+	if _, _, revoked := s.store.ResolveSCIMAccess(r.Context(), user.Email); revoked {
+		writeError(w, http.StatusForbidden, "account deprovisioned via SCIM")
+		return "", "", true, false
+	}
+	acc := s.accessContext(r)
+	if !acc.CanAdmin {
+		writeError(w, http.StatusForbidden, "current RBAC role ("+acc.Role+") cannot ingest OTel metrics; admin role or ingest API key required")
+		return "", "", true, false
+	}
+	return user.Email, acc.Role, true, true
+}
+
+func (s *Server) authenticateOTelAgentCreds(w http.ResponseWriter, r *http.Request, certCN string, certOK bool) (string, string, bool, bool) {
+	if s.requireAgentMTLS {
+		if !certOK {
+			s.recordOTelAuthDenied(r, "anonymous-otel", "missing_or_unverified_mtls_client_cert")
+			writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for OTel metrics ingestion")
+			return "", "", true, false
+		}
+		if s.apiKey == "" {
+			return "mtls:" + firstNonEmpty(certCN, "otel-collector"), "agent", true, true
+		}
+	}
+	if s.apiKey == "" {
+		return "", "", false, false
+	}
+	if validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
+		actor := "otel-collector"
+		if certOK && certCN != "" {
+			actor = "mtls:" + certCN
+		}
+		return actor, "agent", true, true
+	}
+	s.recordOTelAuthDenied(r, firstNonEmpty(certCN, "anonymous-otel"), "invalid_api_key")
+	writeError(w, http.StatusUnauthorized, "invalid api key")
+	return "", "", true, false
+}
+
+func (s *Server) recordOTelAuthDenied(r *http.Request, actor, reason string) {
+	s.audit.Record(AuditEvent{
+		Action: "auth.denied", Actor: actor,
+		SourceIP: requestSourceIP(r), Target: "POST /api/v1/otel/metrics", Status: "denied",
+		Details: map[string]any{"reason": reason},
+	})
 }
 
 func (s *Server) handleIngestOTelMetrics(w http.ResponseWriter, r *http.Request) {

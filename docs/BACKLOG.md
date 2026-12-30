@@ -22,6 +22,7 @@ updated: 2026-12-30
 > [!tip] Versioning & Release Discipline
 > - Stick strictly to disciplined **patch (`v2.0.1`, `v2.1.1`)** and **minor (`v2.1.0`, `v2.2.0`)** releases — reserve major bumps exclusively for breaking schema/API changes.
 > - **Part 1** is everything requiring your human click, live cloud test approval, workspace signup, or stakeholder outreach.
+> - **Part 1B** tracks live end-to-end integration verification (`hello@karon.sh` sandboxes) and AI-voiced proof videos one by one.
 > - **Part 2** is the queued engineering backlog you can hand back to your coding agent anytime (e.g., *"pick up `v2.2.0` from `docs/BACKLOG.md`"*).
 
 ---
@@ -60,10 +61,30 @@ updated: 2026-12-30
 
 ---
 
+## Part 1B - Live Integration Verification & Proof Video Backlog (`hello@karon.sh`) `#integrations` `#founder` `#agent`
+
+> [!important] Live-Proof Policy (Founder Rule)
+> Never claim an integration works live unless we actually created a real account or sandbox (`hello@karon.sh`), verified it end-to-end live, and recorded an AI-voiced proof video about it (ElevenLabs founder voiceover normalized to `-14 LUFS`, non-silent `ffmpeg volumedetect` gate, custom `1280x720` thumbnail, and synced `.srt` captions), one by one.
+
+- [x] **1. Slack Interactive SOC & Fix Bot** (`karon-ops.slack.com` / `#karon-secops`) - Live verified (proactive `CONFIRMED LOADED` KEV alert, `/karon cve`, `/karon top-fixes`, **Preview Fix PR**, **Draft Incident**); AI-voiced 1080p demo video produced (`karon-slack-fix-bot-1080p.mp4`). Next: wire permanently to `https://demo.karon.sh`. ✅ 2026-12-30 #integrations #founder #youtube
+- [ ] **2. Atlassian Jira Cloud (Free OSS / 10-User Tier as `hello@karon.sh`)** - Set up `karon-sh.atlassian.net`, apply for Atlassian Open Source license, live-verify existing `POST /api/v1/integrations/jira/sync` idempotent Remediation Epics (embedding Renovate + Claude/Copilot prompts), and publish AI-voiced proof video. ⏫ #integrations #founder #youtube
+- [ ] **3. PagerDuty (Free Tier as `hello@karon.sh`)** - Set up PagerDuty Free account (Events API v2), live-verify existing `POST /api/v1/integrations/pagerduty/trigger` deduplicated `karon-kev::<app>::<cve>` P1 KEV escalations, and publish AI-voiced proof video. ⏫ #integrations #founder #youtube
+- [ ] **4. ServiceNow Personal Developer Instance (PDI as `hello@karon.sh`)** - Provision free ServiceNow PDI (`developer.servicenow.com`), live-verify bidirectional CMDB (`cmdb_ci_appl`) + Incident auto-resolve sync, and publish AI-voiced proof video. 🔼 #integrations #founder #youtube
+- [ ] **5. GitHub Code Scanning / SARIF 2.1.0 (NEW High-ROI OSS Build)** - Build `GET /api/v1/apps/{id}/sarif` + GitHub Action uploading `CONFIRMED LOADED` CVEs & runtime hardening straight into GitHub's native Security -> Code Scanning tab (100% free on public repos), live-verify on `karon-sh/karon`, and publish AI-voiced proof video. ⏫ #integrations #agent #youtube
+- [ ] **6. OWASP Dependency-Track & DefectDojo Native Sync (NEW High-ROI OSS Build)** - Build native push of Karon's runtime-verified CycloneDX 1.5/1.6 SBOMs (`karon:loaded_in_memory=true`) into self-hosted OWASP Dependency-Track and DefectDojo (100% OSS), live-verify in Docker, and publish AI-voiced proof video. ⏫ #integrations #agent #youtube
+- [ ] **7. Drop-In Grafana Dashboard JSON + Prometheus `/metrics` (NEW High-ROI OSS Build)** - Ship `deploy/grafana/karon-dashboard.json` visualizing Karon's 20+ `/metrics` gauges, live-verify with Prometheus + Grafana in Docker, publish to `grafana.com/grafana/dashboards`, and publish AI-voiced proof video. 🔼 #integrations #agent #youtube
+- [ ] **8. Linear Issue Sync (Free Tier as `hello@karon.sh` + NEW GraphQL Build)** - Set up Linear Free workspace, build 1-click Linear Remediation Issue sync (GraphQL API) from Top-3 Fixes / Slack, live-verify, and publish AI-voiced proof video. 🔼 #integrations #agent #founder #youtube
+- [ ] **9. Backstage Live Entity Card Plugin (NEW High-ROI OSS Build)** - Upgrade static `catalog-info.yaml` export into a live Backstage entity card surfacing KEVs, EOL status, and Attack Paths inside Backstage service pages, live-verify in local Backstage, and publish AI-voiced proof video. 🔼 #integrations #agent #youtube
+
+> [!note] Excluded From Live Sandbox Verification: DX (`getdx.com`)
+> **DX (`getdx.com`)** has no free tier or open-source sandbox (~$15k+/yr enterprise only), so it is kept as a unit-tested enterprise API connector and explicitly excluded from live-verified sandbox claims.
+
+---
+
 ## Part 2 — Agent / Engineering Backlog — What's Next (AI Queue) `#agent`
 
 > [!todo] Ready to Hand Off
-> All `v2.0.1` demo/guide engineering items, all 8 `v2.1.0` capabilities, and both Apache-2.0 Open-Core `v2.2.0` capabilities (10k-host scale rollups & OTel traffic correlation) are complete. Next up in Apache-2.0 Open Core are the 4 community-sourced `v2.3.0` items below, alongside the live 3-cloud verification run (awaiting Founder trigger) and the Founder-gated `karon-sh/karon-cloud` SaaS items.
+> All `v2.0.1` demo/guide engineering items, all 8 `v2.1.0` capabilities, and both Apache-2.0 Open-Core `v2.2.0` capabilities (10k-host scale rollups & OTel traffic correlation) are complete. Next up in Apache-2.0 Open Core are the 6 community-sourced `v2.3.0` items below, alongside the live 3-cloud verification run (awaiting Founder trigger) and the Founder-gated `karon-sh/karon-cloud` SaaS items.
 
 ### Milestone `v2.0.1` / `v2.1.0` — Live Multi-Cloud Field Verification (Pending Founder Cloud Trigger) `#v2-0-1` `#agent`
 
@@ -82,6 +103,8 @@ updated: 2026-12-30
 - [ ] **Live VRAM-Loaded Model Probing for Ollama & vLLM (`@Killa_RunaX` feedback)** — add opt-in, strictly read-only loopback inspection (`GET http://127.0.0.1:11434/api/ps` on Ollama, `GET /v1/models` on local vLLM/TGI/LiteLLM in `internal/agent/ai_runtime.go`, with strict loopback-only SSRF guard and bounded response caps) to distinguish models actively loaded in GPU/CPU RAM and serving traffic from dormant weights pulled on disk, enriching CycloneDX 1.5 ML-BOM components with `karon:serving_now=true` ⏫ #agent #v2-3 #community #ai
 - [ ] **Post-Quantum FFI / `liboqs` Runtime CBOM Detection (`@appseclab` feedback)** — extend CycloneDX 1.6 CBOM (`internal/server/cbom.go` + `internal/agent/reachability.go`) to detect `liboqs.so` / `oqs-provider` via `/proc/<pid>/maps` + read-only ELF `DT_NEEDED` inspection and FFI wrappers (`liboqs-python`, `oqs-rs`, `pqcrypto`) in lockfiles so ML-KEM / ML-DSA usage across Rust/Python FFI boundaries is accurately scored for PQC readiness 🔼 #agent #v2-3 #community #cbom
 - [ ] **IPv6 IMDS (`fd00:ec2::254`) & ECS Task Metadata (`169.254.170.2`) Socket Detection (`@ironfisto` feedback)** — extend passive `/proc/net/tcp6` + conntrack runtime posture checks (`internal/agent/net_conntrack.go` + `internal/agent/posture.go`) to flag unexpected metadata-service egress to IPv6 AWS IMDS (`fd00:ec2::254`) and ECS Task Metadata (`169.254.170.2`) from non-cloud-SDK or sandboxed AI/workload processes 🔼 #agent #v2-3 #community #security
+- [ ] **Negotiated TLS Key-Exchange, Trust-Anchor Chain, East-West Hop & Fallback Verification (`@Auqib92` feedback):** extend read-only TLS probing and CycloneDX 1.6 CBOM scoring (`internal/agent/tls_scanner.go` + `internal/server/cbom.go`) beyond single loopback leaf-cert/cipher checks to record negotiated TLS 1.3 key-exchange groups (such as `X25519MLKEM768` vs classical `X25519`/`P-256` via Go stdlib `crypto/tls`), verify full `PeerCertificates` chains against system/configured trust anchors, test opt-in legacy TLS 1.0/1.1 and non-PQC fallback paths, and cover observed east-west service hops / non-standard internal TLS ports within `<10 MiB` RAM & zero-CGO bounds ⏫ #agent #v2-3 #community #cbom
+- [ ] **Linux `sshd` Effective-Config Completeness Beyond `Include` First-Match-Wins (`@MrDineshPatro` feedback):** build on existing `v2.1.0` read-only `Include /etc/ssh/sshd_config.d/*.conf` lexical first-match-wins parsing (`internal/agent/deep_hardening.go:parseSSHDConfig`) to also evaluate `sshd -o Key=Value` CLI overrides from `/proc/<pid>/cmdline`, upstream OpenSSH implicit defaults when directives are omitted (e.g., default `PasswordAuthentication yes`), `KbdInteractiveAuthentication` / `ChallengeResponseAuthentication` and `PermitEmptyPasswords`, and high-risk conditional `Match` blocks (such as `Match User root` or `Match Address 0.0.0.0/0`) strictly in pure Go without spawning `sshd -T` 🔼 #agent #v2-3 #community #security
 
 ---
 

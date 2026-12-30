@@ -289,7 +289,7 @@ export function CommandPalette({ open, onClose, onSelectApp, onNavigate }: Props
             <div className="space-y-4 py-3">
               <div className="text-xs text-slate-400">
                 Instantly query every live process, SBOM library, SPDX license, CVE, TLS certificate, and Git repository
-                across Kubernetes, VMs, Windows IIS, AIX, Mainframe, and Cloud Serverless — and generate a Slack/Teams
+                across Kubernetes, VMs, Windows IIS, AIX, Mainframe, and Cloud Serverless, and generate a Slack/Teams
                 Zero-Day Incident Brief in one click.
               </div>
               <div>

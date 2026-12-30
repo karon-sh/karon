@@ -1,6 +1,6 @@
 import { Home, LogOut, UserCheck, WifiOff } from 'lucide-react';
 import { withBase, type AuthStatus, type SyncStatus } from '../../lib';
-import type { Tab } from '../../hooks/useKaronNavigation';
+import type { Tab } from '../../hooks';
 import type { ConsoleNavItem, ConsoleNavPillar } from './consoleNav';
 
 interface SidebarProps {

@@ -129,7 +129,7 @@ docker run --rm \
 ## 5. Central `karon-server` Hosting & Production Configuration
 
 - **Enterprise Production**: Run `ghcr.io/karon-sh/karon-server:latest` on a single internal VM, Docker host, or Kubernetes Deployment with `1 GiB` RAM, a persistent volume (`/data`), `KARON_ENABLE_GRYPE=true`, `KARON_API_KEY=<secret>`, and HTTPS/OIDC reverse proxy.
-- **Public / Free Cloud Demo**: 1-click Docker deployment via [render.yaml](../render.yaml) (Render free tier, `KARON_ENABLE_GRYPE=false` to stay under 512 MiB RAM) or [fly.toml](../fly.toml).
+- **Public / Free Cloud Demo**: 1-click Docker deployment via [render.yaml](../render.yaml) (Render free tier, `KARON_ENABLE_GRYPE=false` to stay under 512 MiB RAM).
 
 ### Production Environment Variables (`karon-server`)
 

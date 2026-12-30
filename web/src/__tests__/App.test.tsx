@@ -308,7 +308,7 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     });
     expect(screen.getByText('System Architecture & Trust Boundaries')).toBeInTheDocument();
     const archImg = screen.getByAltText(
-      'Karon v2.2.0 Runtime Architecture — Discovery, Ingestion, Enrichment & Trust Boundaries'
+      'Karon v2.2.0 Runtime Architecture: Discovery, Ingestion, Enrichment & Trust Boundaries'
     );
     expect(archImg).toHaveAttribute('src', '/architecture/karon-runtime-architecture.dark.svg');
     expect(screen.getByRole('link', { name: /Open Interactive Diagram/i })).toHaveAttribute(

@@ -289,6 +289,45 @@ type ExecutiveDiffResponse struct {
 // BuildExecutiveDiff compares two dates in daily_metrics (defaulting to 30d / earliest-vs-latest,
 // or 7d when rangeParam == "7d") and computes exact deltas and trends for UI time-travel & exports.
 func (s *Store) BuildExecutiveDiff(ctx context.Context, fromParam, toParam, rangeParam string) (*ExecutiveDiffResponse, error) {
+	points, err := s.loadDailyMetricPointsForDiff(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	avail := make([]string, 0, len(points))
+	for _, p := range points {
+		avail = append(avail, p.Date)
+	}
+
+	rng := normalizeExecutiveDiffRange(fromParam, toParam, rangeParam)
+	fromPt, toPt := selectExecutiveDiffWindow(points, fromParam, toParam, rng)
+
+	fromS := dailyMetricToDiffSnapshot(fromPt)
+	toS := dailyMetricToDiffSnapshot(toPt)
+	deltas := computeExecutiveDiffDeltas(fromS, toS)
+	metrics := buildExecutiveDiffMetrics(fromS, toS, deltas)
+	overall := classifyExecutiveOverallTrend(deltas)
+
+	headline := fmt.Sprintf("Fleet posture %s between %s and %s: Hygiene %+d pts (%d -> %d), CISA KEVs %+d, Critical CVEs %+d, EOL Runtimes %+d, Posture Findings %+d.",
+		overall, fromS.Date, toS.Date, deltas.HygieneScore, fromS.HygieneScore, toS.HygieneScore,
+		deltas.KEVCount, deltas.CriticalCVEs, deltas.EOLProcesses, deltas.PostureFindings)
+
+	return &ExecutiveDiffResponse{
+		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
+		Range:          rng,
+		FromDate:       fromS.Date,
+		ToDate:         toS.Date,
+		OverallTrend:   overall,
+		Headline:       headline,
+		AvailableDates: avail,
+		From:           fromS,
+		To:             toS,
+		Deltas:         deltas,
+		Metrics:        metrics,
+	}, nil
+}
+
+func (s *Store) loadDailyMetricPointsForDiff(ctx context.Context) ([]DailyMetricPoint, error) {
 	tenantID := TenantFromContext(ctx)
 	rows, err := s.query(ctx, `
 		SELECT metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
@@ -315,122 +354,123 @@ func (s *Store) BuildExecutiveDiff(ctx context.Context, fromParam, toParam, rang
 	}
 	rows.Close()
 
-	// If no historical daily_metrics exist yet, record today's live baseline.
 	if len(points) == 0 {
-		_ = s.RecordDailyMetrics(ctx)
-		if ov, oerr := s.GetOverview(ctx); oerr == nil && ov != nil {
-			sc, _ := s.GetScorecards(ctx)
-			score := 100
-			if sc != nil {
-				score = sc.OrgScore
-			}
-			points = append(points, DailyMetricPoint{
-				Date:             time.Now().UTC().Format("2006-01-02"),
-				TotalApps:        ov.TotalApps,
-				TotalHosts:       ov.TotalHosts,
-				TotalProcesses:   ov.TotalProcesses,
-				EOLProcesses:     ov.EOLProcesses,
-				EOLHosts:         ov.EOLHosts,
-				ShadowProcesses:  ov.ShadowProcesses,
-				UniqueCVEs:       ov.UniqueCVEs,
-				KEVCount:         ov.KEVCount,
-				ExploitableCVEs:  ov.ExploitableCVEs,
-				ExpiredCerts:     ov.ExpiredCerts,
-				ExpiringCerts:    ov.ExpiringCerts,
-				HighRiskLicenses: ov.HighRiskLicenses,
-				AvgHygieneScore:  score,
-				CriticalCVEs:     ov.SeverityCounts["CRITICAL"],
-				PostureFindings:  ov.PostureFindings,
-			})
+		if pt, ok := s.buildLiveFallbackDailyMetricPoint(ctx); ok {
+			points = append(points, pt)
 		}
 	}
+	return points, nil
+}
 
-	avail := make([]string, 0, len(points))
-	for _, p := range points {
-		avail = append(avail, p.Date)
+func (s *Store) buildLiveFallbackDailyMetricPoint(ctx context.Context) (DailyMetricPoint, bool) {
+	_ = s.RecordDailyMetrics(ctx)
+	ov, oerr := s.GetOverview(ctx)
+	if oerr != nil || ov == nil {
+		return DailyMetricPoint{}, false
 	}
+	score := 100
+	if sc, _ := s.GetScorecards(ctx); sc != nil {
+		score = sc.OrgScore
+	}
+	return DailyMetricPoint{
+		Date:             time.Now().UTC().Format("2006-01-02"),
+		TotalApps:        ov.TotalApps,
+		TotalHosts:       ov.TotalHosts,
+		TotalProcesses:   ov.TotalProcesses,
+		EOLProcesses:     ov.EOLProcesses,
+		EOLHosts:         ov.EOLHosts,
+		ShadowProcesses:  ov.ShadowProcesses,
+		UniqueCVEs:       ov.UniqueCVEs,
+		KEVCount:         ov.KEVCount,
+		ExploitableCVEs:  ov.ExploitableCVEs,
+		ExpiredCerts:     ov.ExpiredCerts,
+		ExpiringCerts:    ov.ExpiringCerts,
+		HighRiskLicenses: ov.HighRiskLicenses,
+		AvgHygieneScore:  score,
+		CriticalCVEs:     ov.SeverityCounts["CRITICAL"],
+		PostureFindings:  ov.PostureFindings,
+	}, true
+}
 
+func normalizeExecutiveDiffRange(fromParam, toParam, rangeParam string) string {
 	rng := strings.ToLower(strings.TrimSpace(rangeParam))
-	if rng != "7d" && rng != "30d" {
-		if strings.TrimSpace(fromParam) != "" || strings.TrimSpace(toParam) != "" {
-			rng = "custom"
-		} else {
-			rng = "30d"
+	if rng == "7d" || rng == "30d" {
+		return rng
+	}
+	if strings.TrimSpace(fromParam) != "" || strings.TrimSpace(toParam) != "" {
+		return "custom"
+	}
+	return "30d"
+}
+
+func selectExecutiveDiffWindow(points []DailyMetricPoint, fromParam, toParam, rng string) (DailyMetricPoint, DailyMetricPoint) {
+	if len(points) == 0 {
+		return DailyMetricPoint{}, DailyMetricPoint{}
+	}
+	toIdx := findExecutiveDiffToIndex(points, strings.TrimSpace(toParam))
+	fromIdx := findExecutiveDiffFromIndex(points, toIdx, strings.TrimSpace(fromParam), rng)
+	return points[fromIdx], points[toIdx]
+}
+
+func findExecutiveDiffToIndex(points []DailyMetricPoint, toParam string) int {
+	toIdx := len(points) - 1
+	if toParam == "" {
+		return toIdx
+	}
+	for i := len(points) - 1; i >= 0; i-- {
+		if points[i].Date <= toParam {
+			return i
 		}
 	}
+	return toIdx
+}
 
-	var fromPt, toPt DailyMetricPoint
-	if len(points) > 0 {
-		// Pick To point
-		toIdx := len(points) - 1
-		if tp := strings.TrimSpace(toParam); tp != "" {
-			for i := len(points) - 1; i >= 0; i-- {
-				if points[i].Date <= tp {
-					toIdx = i
-					break
-				}
-			}
+func findExecutiveDiffFromIndex(points []DailyMetricPoint, toIdx int, fromParam, rng string) int {
+	targetStart := fromParam
+	if targetStart == "" {
+		lookbackDays := 30
+		if rng == "7d" {
+			lookbackDays = 7
 		}
-		toPt = points[toIdx]
-
-		// Pick From point
-		fromIdx := 0
-		if fp := strings.TrimSpace(fromParam); fp != "" {
-			found := false
-			for i := 0; i <= toIdx; i++ {
-				if points[i].Date >= fp {
-					fromIdx = i
-					found = true
-					break
-				}
-			}
-			if !found {
-				fromIdx = 0
-			}
-		} else {
-			lookbackDays := 30
-			if rng == "7d" {
-				lookbackDays = 7
-			}
-			if tEnd, perr := time.Parse("2006-01-02", toPt.Date); perr == nil {
-				targetStart := tEnd.AddDate(0, 0, -lookbackDays).Format("2006-01-02")
-				for i := 0; i <= toIdx; i++ {
-					if points[i].Date >= targetStart {
-						fromIdx = i
-						break
-					}
-				}
-			}
+		tEnd, perr := time.Parse("2006-01-02", points[toIdx].Date)
+		if perr != nil {
+			return 0
 		}
-		fromPt = points[fromIdx]
+		targetStart = tEnd.AddDate(0, 0, -lookbackDays).Format("2006-01-02")
 	}
-
-	toSnap := func(p DailyMetricPoint) ExecutiveDiffSnapshot {
-		return ExecutiveDiffSnapshot{
-			Date:             p.Date,
-			OrgScore:         p.AvgHygieneScore,
-			HygieneScore:     p.AvgHygieneScore,
-			OrgGrade:         gradeForScore(p.AvgHygieneScore),
-			TotalApps:        p.TotalApps,
-			TotalHosts:       p.TotalHosts,
-			TotalProcesses:   p.TotalProcesses,
-			KEVCount:         p.KEVCount,
-			UniqueCVEs:       p.UniqueCVEs,
-			CriticalCVEs:     p.CriticalCVEs,
-			ExploitableCVEs:  p.ExploitableCVEs,
-			EOLProcesses:     p.EOLProcesses,
-			EOLHosts:         p.EOLHosts,
-			ShadowProcesses:  p.ShadowProcesses,
-			ExpiredCerts:     p.ExpiredCerts,
-			ExpiringCerts:    p.ExpiringCerts,
-			HighRiskLicenses: p.HighRiskLicenses,
-			PostureFindings:  p.PostureFindings,
+	for i := 0; i <= toIdx; i++ {
+		if points[i].Date >= targetStart {
+			return i
 		}
 	}
+	return 0
+}
 
-	fromS := toSnap(fromPt)
-	toS := toSnap(toPt)
-	deltas := ExecutiveDiffDeltas{
+func dailyMetricToDiffSnapshot(p DailyMetricPoint) ExecutiveDiffSnapshot {
+	return ExecutiveDiffSnapshot{
+		Date:             p.Date,
+		OrgScore:         p.AvgHygieneScore,
+		HygieneScore:     p.AvgHygieneScore,
+		OrgGrade:         gradeForScore(p.AvgHygieneScore),
+		TotalApps:        p.TotalApps,
+		TotalHosts:       p.TotalHosts,
+		TotalProcesses:   p.TotalProcesses,
+		KEVCount:         p.KEVCount,
+		UniqueCVEs:       p.UniqueCVEs,
+		CriticalCVEs:     p.CriticalCVEs,
+		ExploitableCVEs:  p.ExploitableCVEs,
+		EOLProcesses:     p.EOLProcesses,
+		EOLHosts:         p.EOLHosts,
+		ShadowProcesses:  p.ShadowProcesses,
+		ExpiredCerts:     p.ExpiredCerts,
+		ExpiringCerts:    p.ExpiringCerts,
+		HighRiskLicenses: p.HighRiskLicenses,
+		PostureFindings:  p.PostureFindings,
+	}
+}
+
+func computeExecutiveDiffDeltas(fromS, toS ExecutiveDiffSnapshot) ExecutiveDiffDeltas {
+	return ExecutiveDiffDeltas{
 		OrgScore:         toS.OrgScore - fromS.OrgScore,
 		HygieneScore:     toS.HygieneScore - fromS.HygieneScore,
 		KEVCount:         toS.KEVCount - fromS.KEVCount,
@@ -445,63 +485,41 @@ func (s *Store) BuildExecutiveDiff(ctx context.Context, fromParam, toParam, rang
 		HighRiskLicenses: toS.HighRiskLicenses - fromS.HighRiskLicenses,
 		ExpiringCerts:    (toS.ExpiredCerts + toS.ExpiringCerts) - (fromS.ExpiredCerts + fromS.ExpiringCerts),
 	}
+}
 
-	trendHigherBetter := func(delta int) string {
-		if delta > 0 {
-			return "improved"
-		}
-		if delta < 0 {
-			return "regressed"
-		}
+func classifyDeltaTrend(delta int, higherIsBetter bool) string {
+	if delta == 0 {
 		return "unchanged"
 	}
-	trendLowerBetter := func(delta int) string {
-		if delta < 0 {
-			return "improved"
-		}
-		if delta > 0 {
-			return "regressed"
-		}
-		return "unchanged"
+	if (delta > 0) == higherIsBetter {
+		return "improved"
 	}
+	return "regressed"
+}
 
-	metrics := []ExecutiveDiffMetric{
-		{Key: "hygiene_score", Label: "Org Hygiene Score", FromValue: fromS.HygieneScore, ToValue: toS.HygieneScore, Delta: deltas.HygieneScore, Trend: trendHigherBetter(deltas.HygieneScore)},
-		{Key: "kev_count", Label: "Active CISA KEVs", FromValue: fromS.KEVCount, ToValue: toS.KEVCount, Delta: deltas.KEVCount, Trend: trendLowerBetter(deltas.KEVCount)},
-		{Key: "critical_cves", Label: "Critical CVEs", FromValue: fromS.CriticalCVEs, ToValue: toS.CriticalCVEs, Delta: deltas.CriticalCVEs, Trend: trendLowerBetter(deltas.CriticalCVEs)},
-		{Key: "eol_processes", Label: "EOL Runtimes", FromValue: fromS.EOLProcesses, ToValue: toS.EOLProcesses, Delta: deltas.EOLProcesses, Trend: trendLowerBetter(deltas.EOLProcesses)},
-		{Key: "eol_hosts", Label: "EOL Hosts", FromValue: fromS.EOLHosts, ToValue: toS.EOLHosts, Delta: deltas.EOLHosts, Trend: trendLowerBetter(deltas.EOLHosts)},
-		{Key: "posture_findings", Label: "Posture Findings", FromValue: fromS.PostureFindings, ToValue: toS.PostureFindings, Delta: deltas.PostureFindings, Trend: trendLowerBetter(deltas.PostureFindings)},
+func buildExecutiveDiffMetrics(fromS, toS ExecutiveDiffSnapshot, deltas ExecutiveDiffDeltas) []ExecutiveDiffMetric {
+	return []ExecutiveDiffMetric{
+		{Key: "hygiene_score", Label: "Org Hygiene Score", FromValue: fromS.HygieneScore, ToValue: toS.HygieneScore, Delta: deltas.HygieneScore, Trend: classifyDeltaTrend(deltas.HygieneScore, true)},
+		{Key: "kev_count", Label: "Active CISA KEVs", FromValue: fromS.KEVCount, ToValue: toS.KEVCount, Delta: deltas.KEVCount, Trend: classifyDeltaTrend(deltas.KEVCount, false)},
+		{Key: "critical_cves", Label: "Critical CVEs", FromValue: fromS.CriticalCVEs, ToValue: toS.CriticalCVEs, Delta: deltas.CriticalCVEs, Trend: classifyDeltaTrend(deltas.CriticalCVEs, false)},
+		{Key: "eol_processes", Label: "EOL Runtimes", FromValue: fromS.EOLProcesses, ToValue: toS.EOLProcesses, Delta: deltas.EOLProcesses, Trend: classifyDeltaTrend(deltas.EOLProcesses, false)},
+		{Key: "eol_hosts", Label: "EOL Hosts", FromValue: fromS.EOLHosts, ToValue: toS.EOLHosts, Delta: deltas.EOLHosts, Trend: classifyDeltaTrend(deltas.EOLHosts, false)},
+		{Key: "posture_findings", Label: "Posture Findings", FromValue: fromS.PostureFindings, ToValue: toS.PostureFindings, Delta: deltas.PostureFindings, Trend: classifyDeltaTrend(deltas.PostureFindings, false)},
 		{Key: "total_apps", Label: "Total Applications", FromValue: fromS.TotalApps, ToValue: toS.TotalApps, Delta: deltas.TotalApps, Trend: "unchanged"},
 		{Key: "total_hosts", Label: "Total Hosts", FromValue: fromS.TotalHosts, ToValue: toS.TotalHosts, Delta: deltas.TotalHosts, Trend: "unchanged"},
 	}
+}
 
-	overall := "unchanged"
+func classifyExecutiveOverallTrend(deltas ExecutiveDiffDeltas) string {
 	riskDelta := deltas.KEVCount*5 + deltas.CriticalCVEs*2 + deltas.EOLProcesses + deltas.EOLHosts + deltas.PostureFindings
 	switch {
 	case deltas.HygieneScore > 0 || (deltas.HygieneScore == 0 && riskDelta < 0):
-		overall = "improved"
+		return "improved"
 	case deltas.HygieneScore < 0 || (deltas.HygieneScore == 0 && riskDelta > 0):
-		overall = "regressed"
+		return "regressed"
+	default:
+		return "unchanged"
 	}
-
-	headline := fmt.Sprintf("Fleet posture %s between %s and %s: Hygiene %+d pts (%d -> %d), CISA KEVs %+d, Critical CVEs %+d, EOL Runtimes %+d, Posture Findings %+d.",
-		overall, fromS.Date, toS.Date, deltas.HygieneScore, fromS.HygieneScore, toS.HygieneScore,
-		deltas.KEVCount, deltas.CriticalCVEs, deltas.EOLProcesses, deltas.PostureFindings)
-
-	return &ExecutiveDiffResponse{
-		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
-		Range:          rng,
-		FromDate:       fromS.Date,
-		ToDate:         toS.Date,
-		OverallTrend:   overall,
-		Headline:       headline,
-		AvailableDates: avail,
-		From:           fromS,
-		To:             toS,
-		Deltas:         deltas,
-		Metrics:        metrics,
-	}, nil
 }
 
 // WriteExecutiveDiffCSV renders an ExecutiveDiffResponse as a downloadable CSV report.

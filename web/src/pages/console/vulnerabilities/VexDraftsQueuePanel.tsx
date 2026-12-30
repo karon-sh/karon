@@ -11,6 +11,95 @@ function draftStateBadgeCls(state: string): string {
   return 'border-amber-500/40 bg-amber-500/15 text-amber-200';
 }
 
+function getDraftState(d: VEXDraft): string {
+  return d.approval_state || d.status || 'draft';
+}
+
+function getDraftSnapshotCount(d: VEXDraft): number {
+  return d.snapshot_count || d.evidence?.snapshot_count || 0;
+}
+
+function getDraftWindowDate(primary?: string, fallback?: string): string {
+  return (primary || fallback || '').slice(0, 10);
+}
+
+function VexDraftEvidenceBadges({
+  isLoaded,
+  snapCount,
+  winStart,
+  winEnd,
+}: {
+  isLoaded: boolean;
+  snapCount: number;
+  winStart: string;
+  winEnd: string;
+}) {
+  const showWindow = Boolean(winStart || winEnd);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {isLoaded ? (
+        <span className="inline-flex items-center gap-1 rounded border border-rose-500/45 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
+          <ShieldAlert className="h-3 w-3" /> Loaded in Memory
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+          <CheckCircle2 className="h-3 w-3" /> Not Loaded
+        </span>
+      )}
+      <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+        {snapCount} snapshot{snapCount === 1 ? '' : 's'}
+      </span>
+      {showWindow && (
+        <span className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+          <Clock className="h-3 w-3 text-cyan-400" />
+          {winStart || '?'}..{winEnd || '?'}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function VexDraftActionButtons({
+  visible,
+  canApproveDrafts,
+  busy,
+  onApprove,
+  onReject,
+}: {
+  visible: boolean;
+  canApproveDrafts: boolean;
+  busy: boolean;
+  onApprove: () => void;
+  onReject: () => void;
+}) {
+  if (!visible) return null;
+  const disabled = !canApproveDrafts || busy;
+  const approveTitle = canApproveDrafts ? undefined : 'Admin or AppSec RBAC role required to approve VEX drafts';
+  const rejectTitle = canApproveDrafts ? undefined : 'Admin or AppSec RBAC role required to reject VEX drafts';
+
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <button
+        onClick={onApprove}
+        disabled={disabled}
+        title={approveTitle}
+        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        {busy ? 'Activating...' : 'Approve & Activate'}
+      </button>
+      <button
+        onClick={onReject}
+        disabled={disabled}
+        title={rejectTitle}
+        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/45 bg-rose-600/15 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-600/30 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        <XCircle className="h-3.5 w-3.5" /> Reject
+      </button>
+    </div>
+  );
+}
+
 function VexDraftRow({
   draft: d,
   canApproveDrafts,
@@ -26,11 +115,11 @@ function VexDraftRow({
   onApprove: (draft: VEXDraft) => void;
   onReject: (draft: VEXDraft) => void;
 }) {
-  const state = d.approval_state || d.status || 'draft';
-  const snapCount = d.snapshot_count || d.evidence?.snapshot_count || 0;
-  const winStart = (d.window_start || d.evidence?.window_start || '').slice(0, 10);
-  const winEnd = (d.window_end || d.evidence?.window_end || '').slice(0, 10);
-  const isLoaded = Boolean(d.evidence?.loaded_in_memory);
+  const state = getDraftState(d);
+  const snapCount = getDraftSnapshotCount(d);
+  const winStart = getDraftWindowDate(d.window_start, d.evidence?.window_start);
+  const winEnd = getDraftWindowDate(d.window_end, d.evidence?.window_end);
+  const reviewSuffix = d.review_note ? ` · "${d.review_note}"` : '';
 
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/75 p-3 text-xs">
@@ -49,57 +138,29 @@ function VexDraftRow({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {isLoaded ? (
-            <span className="inline-flex items-center gap-1 rounded border border-rose-500/45 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
-              <ShieldAlert className="h-3 w-3" /> Loaded in Memory
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-              <CheckCircle2 className="h-3 w-3" /> Not Loaded
-            </span>
-          )}
-          <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-            {snapCount} snapshot{snapCount === 1 ? '' : 's'}
-          </span>
-          {(winStart || winEnd) && (
-            <span className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-              <Clock className="h-3 w-3 text-cyan-400" />
-              {winStart || '?'}..{winEnd || '?'}
-            </span>
-          )}
-        </div>
+        <VexDraftEvidenceBadges
+          isLoaded={Boolean(d.evidence?.loaded_in_memory)}
+          snapCount={snapCount}
+          winStart={winStart}
+          winEnd={winEnd}
+        />
 
         {d.impact_statement && <p className="text-[11px] text-slate-300">{d.impact_statement}</p>}
         {d.reviewed_by && (
           <p className="font-mono text-[10px] text-slate-500">
             Reviewed by {d.reviewed_by}
-            {d.review_note ? ` · "${d.review_note}"` : ''}
+            {reviewSuffix}
           </p>
         )}
       </div>
 
-      {state === 'draft' && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <button
-            onClick={() => onApprove(d)}
-            disabled={!canApproveDrafts || busy}
-            title={!canApproveDrafts ? 'Admin or AppSec RBAC role required to approve VEX drafts' : undefined}
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            {busy ? 'Activating...' : 'Approve & Activate'}
-          </button>
-          <button
-            onClick={() => onReject(d)}
-            disabled={!canApproveDrafts || busy}
-            title={!canApproveDrafts ? 'Admin or AppSec RBAC role required to reject VEX drafts' : undefined}
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/45 bg-rose-600/15 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-600/30 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <XCircle className="h-3.5 w-3.5" /> Reject
-          </button>
-        </div>
-      )}
+      <VexDraftActionButtons
+        visible={state === 'draft'}
+        canApproveDrafts={canApproveDrafts}
+        busy={busy}
+        onApprove={() => onApprove(d)}
+        onReject={() => onReject(d)}
+      />
     </div>
   );
 }

@@ -481,65 +481,15 @@ func FilterTopologyForAccess(resp *ServiceTopologyResponse, acc AccessContext) *
 	if resp == nil || !acc.IsTeamScoped() {
 		return resp
 	}
-	allowedAppNodes := map[string]bool{}
-	nodeByID := map[string]TopologyNode{}
-	for _, n := range resp.Nodes {
-		nodeByID[n.ID] = n
-		if n.Kind == "app" && acc.CanAccessTeam(n.Team) {
-			allowedAppNodes[n.ID] = true
-		}
-	}
-	keptNodeIDs := map[string]bool{}
+	allowedAppNodes, nodeByID := indexAllowedTopologyAppNodes(resp.Nodes, acc)
+	keptNodeIDs := make(map[string]bool, len(allowedAppNodes))
 	for id := range allowedAppNodes {
 		keptNodeIDs[id] = true
 	}
-	keptEdges := make([]TopologyEdge, 0, len(resp.Edges))
-	for _, e := range resp.Edges {
-		srcAllowed := allowedAppNodes[e.SourceID]
-		tgtAllowed := allowedAppNodes[e.TargetID]
-		srcNode, srcOK := nodeByID[e.SourceID]
-		tgtNode, tgtOK := nodeByID[e.TargetID]
-		if !srcOK || !tgtOK {
-			continue
-		}
-		// Keep edges between two allowed apps, or between an allowed app and a non-app datastore/external target.
-		if (srcAllowed && (tgtAllowed || tgtNode.Kind != "app")) || (tgtAllowed && srcNode.Kind != "app") {
-			keptEdges = append(keptEdges, e)
-			keptNodeIDs[e.SourceID] = true
-			keptNodeIDs[e.TargetID] = true
-		}
-	}
-	keptNodes := make([]TopologyNode, 0, len(keptNodeIDs))
-	totalServices, datastoreCount, otelCorrelated := 0, 0, 0
-	for _, n := range resp.Nodes {
-		if keptNodeIDs[n.ID] {
-			keptNodes = append(keptNodes, n)
-			if n.Kind == "app" {
-				totalServices++
-				if n.OTelServiceName != "" || n.TrafficTier != "" {
-					otelCorrelated++
-				}
-			} else {
-				datastoreCount++
-			}
-		}
-	}
-	keptPaths := make([]AttackPath, 0, len(resp.AttackPaths))
-	for _, ap := range resp.AttackPaths {
-		if !allowedAppNodes[ap.EntryAppID] {
-			continue
-		}
-		allNodesVisible := true
-		for _, nid := range ap.NodeIDs {
-			if !keptNodeIDs[nid] {
-				allNodesVisible = false
-				break
-			}
-		}
-		if allNodesVisible {
-			keptPaths = append(keptPaths, ap)
-		}
-	}
+	keptEdges := filterTopologyEdgesForAccess(resp.Edges, allowedAppNodes, nodeByID, keptNodeIDs)
+	keptNodes, totalServices, datastoreCount, otelCorrelated := filterTopologyNodesForAccess(resp.Nodes, keptNodeIDs)
+	keptPaths := filterAttackPathsForAccess(resp.AttackPaths, allowedAppNodes, keptNodeIDs)
+
 	return &ServiceTopologyResponse{
 		Nodes:               keptNodes,
 		Edges:               keptEdges,
@@ -549,6 +499,82 @@ func FilterTopologyForAccess(resp *ServiceTopologyResponse, acc AccessContext) *
 		DatastoreCount:      datastoreCount,
 		OTelCorrelatedCount: otelCorrelated,
 	}
+}
+
+func indexAllowedTopologyAppNodes(nodes []TopologyNode, acc AccessContext) (map[string]bool, map[string]TopologyNode) {
+	allowedAppNodes := make(map[string]bool)
+	nodeByID := make(map[string]TopologyNode, len(nodes))
+	for _, n := range nodes {
+		nodeByID[n.ID] = n
+		if n.Kind == "app" && acc.CanAccessTeam(n.Team) {
+			allowedAppNodes[n.ID] = true
+		}
+	}
+	return allowedAppNodes, nodeByID
+}
+
+func filterTopologyEdgesForAccess(edges []TopologyEdge, allowedAppNodes map[string]bool, nodeByID map[string]TopologyNode, keptNodeIDs map[string]bool) []TopologyEdge {
+	keptEdges := make([]TopologyEdge, 0, len(edges))
+	for _, e := range edges {
+		if !isTopologyEdgeVisible(e, allowedAppNodes, nodeByID) {
+			continue
+		}
+		keptEdges = append(keptEdges, e)
+		keptNodeIDs[e.SourceID] = true
+		keptNodeIDs[e.TargetID] = true
+	}
+	return keptEdges
+}
+
+func isTopologyEdgeVisible(e TopologyEdge, allowedAppNodes map[string]bool, nodeByID map[string]TopologyNode) bool {
+	srcNode, srcOK := nodeByID[e.SourceID]
+	tgtNode, tgtOK := nodeByID[e.TargetID]
+	if !srcOK || !tgtOK {
+		return false
+	}
+	srcAllowed := allowedAppNodes[e.SourceID]
+	tgtAllowed := allowedAppNodes[e.TargetID]
+	// Keep edges between two allowed apps, or between an allowed app and a non-app datastore/external target.
+	return (srcAllowed && (tgtAllowed || tgtNode.Kind != "app")) || (tgtAllowed && srcNode.Kind != "app")
+}
+
+func filterTopologyNodesForAccess(nodes []TopologyNode, keptNodeIDs map[string]bool) ([]TopologyNode, int, int, int) {
+	keptNodes := make([]TopologyNode, 0, len(keptNodeIDs))
+	totalServices, datastoreCount, otelCorrelated := 0, 0, 0
+	for _, n := range nodes {
+		if !keptNodeIDs[n.ID] {
+			continue
+		}
+		keptNodes = append(keptNodes, n)
+		if n.Kind == "app" {
+			totalServices++
+			if n.OTelServiceName != "" || n.TrafficTier != "" {
+				otelCorrelated++
+			}
+		} else {
+			datastoreCount++
+		}
+	}
+	return keptNodes, totalServices, datastoreCount, otelCorrelated
+}
+
+func filterAttackPathsForAccess(paths []AttackPath, allowedAppNodes, keptNodeIDs map[string]bool) []AttackPath {
+	keptPaths := make([]AttackPath, 0, len(paths))
+	for _, ap := range paths {
+		if allowedAppNodes[ap.EntryAppID] && allPathNodesVisible(ap.NodeIDs, keptNodeIDs) {
+			keptPaths = append(keptPaths, ap)
+		}
+	}
+	return keptPaths
+}
+
+func allPathNodesVisible(nodeIDs []string, keptNodeIDs map[string]bool) bool {
+	for _, nid := range nodeIDs {
+		if !keptNodeIDs[nid] {
+			return false
+		}
+	}
+	return true
 }
 
 // FilterAgentsForAccess restricts connected agent fleet telemetry to agents reporting allowed team apps.

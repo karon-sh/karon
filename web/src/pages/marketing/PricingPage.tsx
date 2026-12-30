@@ -49,7 +49,7 @@ const TIERS: PricingTier[] = [
     badge: 'Apache-2.0 · Self-Hosted',
     price: '$0',
     cadence: 'forever · unlimited hosts',
-    summary: 'The complete open-source discovery engine, SBOM/CBOM generator, and AI remediation console — self-hosted on your own infrastructure.',
+    summary: 'The complete open-source discovery engine, SBOM/CBOM generator, and AI remediation console, self-hosted on your own infrastructure.',
     ctaLabel: 'Deploy in 60s',
     ctaAction: 'docs',
     highlights: [
@@ -85,7 +85,7 @@ const TIERS: PricingTier[] = [
     badge: 'Managed SaaS · Most Popular',
     price: '$49',
     cadence: '/ mo (50 hosts) + $1 / extra host',
-    summary: 'Hosting-cost-aligned pricing that scales gracefully — 100 hosts is $99/mo, and terminated pods never inflate your bill.',
+    summary: 'Hosting-cost-aligned pricing that scales gracefully: 100 hosts is $99/mo, and terminated pods never inflate your bill.',
     featured: true,
     ctaLabel: 'Start Pro Workspace',
     ctaHref: CLOUD_SIGNUP_URL,
@@ -93,7 +93,7 @@ const TIERS: PricingTier[] = [
       'Includes 50 active hosts, then $1 / extra active host / mo',
       'Dead K8s/Docker pods (>2h unseen) excluded ($0) + 10% overage grace',
       '90-day drift history, SBOM diffs & closed-loop Remediation Campaigns',
-      'Owner-minted 15–60m Break-Glass support (<1s Revoke kill switch)',
+      'Owner-minted 15-60m Break-Glass support (<1s Revoke kill switch)',
       'Fix PR Bot, Slack/Teams SOC Bot, Jira, PagerDuty, ServiceNow & DX',
     ],
   },
@@ -109,7 +109,7 @@ const TIERS: PricingTier[] = [
     highlights: [
       'Self-serve Okta, Microsoft Entra ID & Google OIDC / SAML 2.0 + SCIM 2.0',
       'Sovereign EU/UK (London) or US (Virginia) shards + hybrid air-gapped enclaves',
-      '1–7yr S3 Object Lock (COMPLIANCE) WORM Vault + Auditor Share Links',
+      '1-7yr S3 Object Lock (COMPLIANCE) WORM Vault + Auditor Share Links',
       'Two-step GDPR Art. 17 erasure + Art. 17(3)(b) SHA-256 Legal-Hold Certificates',
       'Fail-closed dual-audit SIEM streaming (Splunk, Datadog, Sentinel) & Ed25519 offline license',
     ],
@@ -125,7 +125,7 @@ const SECURITY_PILLARS = [
   {
     icon: Database,
     title: 'PostgreSQL 16 FORCE ROW LEVEL SECURITY',
-    body: 'Every Karon Cloud query runs as a restricted NOBYPASSRLS role inside a transaction scoped with SET LOCAL app.current_tenant — continuously verified across all 17 tenant tables via live verify_rls_posture() checks.',
+    body: 'Every Karon Cloud query runs as a restricted NOBYPASSRLS role inside a transaction scoped with SET LOCAL app.current_tenant, continuously verified across all 17 tenant tables via live verify_rls_posture() checks.',
   },
   {
     icon: ShieldAlert,
@@ -135,7 +135,7 @@ const SECURITY_PILLARS = [
   {
     icon: KeyRound,
     title: 'Owner-Consented Break-Glass (<1s Kill Switch)',
-    body: 'Support access requires an Owner-minted 15–60m read-only grant (krn_sup_...) with a <1s instant Revoke kill switch and fail-closed dual audit logging to both our SHA-256 hash-chained operator log and your tenant SIEM.',
+    body: 'Support access requires an Owner-minted 15-60m read-only grant (krn_sup_...) with a <1s instant Revoke kill switch and fail-closed dual audit logging to both our SHA-256 hash-chained operator log and your tenant SIEM.',
   },
   {
     icon: Lock,
@@ -171,18 +171,18 @@ const COMPARISON_ROWS: Array<{
   { feature: 'Dedicated per-tenant mTLS Intermediate CA', community: 'Single CA', free: 'Included', pro: 'Included', enterprise: 'AWS KMS-backed' },
   { feature: 'Zero Standing Operator Access (karon_operator_ro) & <1s Break-Glass', community: 'Self-managed', free: 'Included', pro: 'Included', enterprise: 'Included + Dual SIEM' },
   { feature: 'Two-Step GDPR Art. 17 Erasure & Art. 17(3)(b) Legal-Hold Certs', community: 'Self-managed', free: 'Self-serve purge', pro: 'Self-serve purge', enterprise: 'WORM SHA-256 Cert' },
-  { feature: 'Okta / Entra OIDC & SAML 2.0 + SCIM 2.0', community: 'OIDC config', free: '—', pro: 'Workspace RBAC', enterprise: 'Self-serve UI + SCIM' },
+  { feature: 'Okta / Entra OIDC & SAML 2.0 + SCIM 2.0', community: 'OIDC config', free: '-', pro: 'Workspace RBAC', enterprise: 'Self-serve UI + SCIM' },
   { feature: 'EU/UK & US regional data residency shards', community: 'Your infra', free: 'EU or US', pro: 'EU or US', enterprise: 'Contractual + 421 lock' },
-  { feature: 'S3 Object Lock WORM Vault & Auditor Links', community: '—', free: '—', pro: '—', enterprise: '1–7yr COMPLIANCE' },
-  { feature: 'Hybrid Air-Gapped Enclave Federation', community: 'CLI / API', free: '—', pro: '—', enterprise: 'Managed Hub + HMAC UI' },
-  { feature: 'Customer SIEM streaming (Splunk/Datadog/Sentinel)', community: 'Local JSONL', free: '—', pro: 'Webhooks', enterprise: 'Managed per-tenant sinks' },
-  { feature: 'Offline Ed25519 self-hosted license (zero phone-home)', community: 'Apache-2.0', free: '—', pro: '—', enterprise: 'Included' },
+  { feature: 'S3 Object Lock WORM Vault & Auditor Links', community: '-', free: '-', pro: '-', enterprise: '1-7yr COMPLIANCE' },
+  { feature: 'Hybrid Air-Gapped Enclave Federation', community: 'CLI / API', free: '-', pro: '-', enterprise: 'Managed Hub + HMAC UI' },
+  { feature: 'Customer SIEM streaming (Splunk/Datadog/Sentinel)', community: 'Local JSONL', free: '-', pro: 'Webhooks', enterprise: 'Managed per-tenant sinks' },
+  { feature: 'Offline Ed25519 self-hosted license (zero phone-home)', community: 'Apache-2.0', free: '-', pro: '-', enterprise: 'Included' },
 ];
 
 const FAQS = [
   {
     q: 'Can Karon staff view our live production SBOMs or vulnerabilities on Karon Cloud?',
-    a: 'No. Karon Cloud enforces Zero Standing Access at the PostgreSQL 16 engine layer: our /admin pool connects as karon_operator_ro (NOBYPASSRLS) with SELECT revoked on all 17 tenant inventory tables and 9 secret/hash columns. To inspect a workspace, a Tenant Owner must mint a 15–60 minute read-only Break-Glass grant (krn_sup_...), which writes fail-closed dual audit logs to your SIEM and terminates in <1s when revoked.',
+    a: 'No. Karon Cloud enforces Zero Standing Access at the PostgreSQL 16 engine layer: our /admin pool connects as karon_operator_ro (NOBYPASSRLS) with SELECT revoked on all 17 tenant inventory tables and 9 secret/hash columns. To inspect a workspace, a Tenant Owner must mint a 15-60 minute read-only Break-Glass grant (krn_sup_...), which writes fail-closed dual audit logs to your SIEM and terminates in <1s when revoked.',
   },
   {
     q: 'How does GDPR Art. 17 erasure work if evidence is sealed in S3 Object Lock WORM?',
@@ -198,7 +198,7 @@ const FAQS = [
   },
   {
     q: 'Is Karon Cloud a fork of the open-source engine?',
-    a: 'No — zero forks. Karon Cloud embeds the exact Apache-2.0 karon-server engine directly as a Go module, so you can start on Karon Cloud and migrate to self-hosted OSS (or vice versa) with zero schema lock-in.',
+    a: 'No, zero forks. Karon Cloud embeds the exact Apache-2.0 karon-server engine directly as a Go module, so you can start on Karon Cloud and migrate to self-hosted OSS (or vice versa) with zero schema lock-in.',
   },
   {
     q: 'How does Enterprise licensing work for air-gapped banks or mainframe DMZs?',

@@ -19,7 +19,7 @@ import {
   Target,
 } from 'lucide-react';
 import type { OverviewResponse } from '../../lib';
-import type { Tab } from '../../hooks/useKaronNavigation';
+import type { Tab } from '../../hooks';
 
 export interface ConsoleNavItem {
   id: Tab;

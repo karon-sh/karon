@@ -32,7 +32,7 @@ interface OnboardCmdOpts {
 const ONBOARD_COMMAND_BUILDERS: Record<string, (o: OnboardCmdOpts) => string> = {
   linux: ({ cleanApp, cleanEnv, cleanTeam, cleanServer, dryRun }) =>
     dryRun
-      ? `# Safe zero-send dry-run on Linux (amd64 / arm64 — RHEL / Ubuntu / SLES / Oracle Linux):\nARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"\ncurl -fsSL -o /tmp/karon-agent "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-linux-\${ARCH}"\nchmod +x /tmp/karon-agent\n/tmp/karon-agent --once --dry-run --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`
+      ? `# Safe zero-send dry-run on Linux (amd64 / arm64: RHEL, Ubuntu, SLES, Oracle Linux):\nARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"\ncurl -fsSL -o /tmp/karon-agent "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-linux-\${ARCH}"\nchmod +x /tmp/karon-agent\n/tmp/karon-agent --once --dry-run --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`
       : `# 1-line hardened systemd/cron installer on Linux (amd64/arm64/s390x/ppc64le):\ncurl -fsSL https://karon.sh/install.sh | \\\n  sudo KARON_SERVER_URL="${cleanServer}" KARON_APP_NAME="${cleanApp}" KARON_ENV="${cleanEnv}" KARON_TEAM="${cleanTeam}" sh`,
   windows: ({ cleanApp, cleanEnv, cleanTeam, cleanServer, dryRun }) =>
     dryRun

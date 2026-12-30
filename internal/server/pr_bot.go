@@ -160,7 +160,7 @@ func canExecutePRBot(acc AccessContext) bool {
 	return acc.CanAdmin || acc.CanWriteVEX || role == "operator" || role == "appsec"
 }
 
-func (s *Server) executeRemediationPR(ctx context.Context, req RemediationPRRequest, acc AccessContext, actor, sourceIP string) (*RemediationPRResponse, error) {
+func normalizeRemediationPRRequest(req *RemediationPRRequest) {
 	req.AppID = strings.TrimSpace(req.AppID)
 	req.PackageName = strings.TrimSpace(req.PackageName)
 	req.CurrentVersion = strings.TrimSpace(req.CurrentVersion)
@@ -168,184 +168,251 @@ func (s *Server) executeRemediationPR(ctx context.Context, req RemediationPRRequ
 	req.CVEID = strings.ToUpper(strings.TrimSpace(req.CVEID))
 	req.RepoURL = strings.TrimSpace(req.RepoURL)
 	req.ManifestPath = strings.TrimSpace(req.ManifestPath)
+}
 
-	recordDenied := func(target, reason string) {
-		s.audit.Record(AuditEvent{
-			Action:   "bot.pr.denied",
-			Actor:    actor,
-			Role:     acc.Role,
-			SourceIP: sourceIP,
-			Target:   target,
-			Status:   "denied",
-			Details:  map[string]any{"reason": sanitizeBotText(reason), "dry_run": req.DryRun},
-		})
-	}
+func (s *Server) recordPRBotDenied(acc AccessContext, actor, sourceIP, target, reason string, dryRun bool) {
+	s.audit.Record(AuditEvent{
+		Action:   "bot.pr.denied",
+		Actor:    actor,
+		Role:     acc.Role,
+		SourceIP: sourceIP,
+		Target:   target,
+		Status:   "denied",
+		Details:  map[string]any{"reason": sanitizeBotText(reason), "dry_run": dryRun},
+	})
+}
 
+func (s *Server) validatePRRequest(req RemediationPRRequest, acc AccessContext, actor, sourceIP string) error {
 	if !canExecutePRBot(acc) {
 		reason := fmt.Sprintf("current RBAC role (%s) is read-only and cannot invoke remediation PR bot", acc.Role)
-		recordDenied(firstNonEmpty(req.AppID, req.PackageName), reason)
+		s.recordPRBotDenied(acc, actor, sourceIP, firstNonEmpty(req.AppID, req.PackageName), reason, req.DryRun)
+		return &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
+	}
+	if req.PackageName == "" && req.CVEID == "" {
+		return &prBotHTTPDeniedError{status: http.StatusBadRequest, msg: "package_name or cve_id is required"}
+	}
+	return nil
+}
+
+func (s *Server) resolveRemediationPRApp(ctx context.Context, req *RemediationPRRequest, acc AccessContext, actor, sourceIP string) (*AppDetailResponse, error) {
+	if req.AppID == "" {
+		return nil, nil
+	}
+	resolvedID, d, err := s.resolveAppForMCP(ctx, req.AppID, acc)
+	if err == nil {
+		req.AppID = resolvedID
+		return d, nil
+	}
+	// Check whether the app exists outside the caller's team scope -> 403 Forbidden
+	if existing, gerr := s.store.GetAppDetail(ctx, req.AppID); gerr == nil && existing != nil && !acc.CanAccessTeam(existing.App.Team) {
+		reason := "team scope prohibits opening remediation PRs for this application"
+		s.recordPRBotDenied(acc, actor, sourceIP, req.AppID, reason, req.DryRun)
 		return nil, &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
 	}
-
-	if req.PackageName == "" && req.CVEID == "" {
-		return nil, &prBotHTTPDeniedError{status: http.StatusBadRequest, msg: "package_name or cve_id is required"}
+	// If app doesn't exist in DB but caller provided manifest_content in dry-run, allow synthetic preview if not team-scoped
+	if acc.IsTeamScoped() {
+		reason := "application not found within caller RBAC team scope"
+		s.recordPRBotDenied(acc, actor, sourceIP, req.AppID, reason, req.DryRun)
+		return nil, &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
 	}
+	return nil, nil
+}
 
-	// Resolve application context & enforce team RBAC scope.
-	var detail *AppDetailResponse
-	if req.AppID != "" {
-		resolvedID, d, err := s.resolveAppForMCP(ctx, req.AppID, acc)
-		if err != nil {
-			// Check whether the app exists outside the caller's team scope -> 403 Forbidden
-			if existing, gerr := s.store.GetAppDetail(ctx, req.AppID); gerr == nil && existing != nil && !acc.CanAccessTeam(existing.App.Team) {
-				reason := "team scope prohibits opening remediation PRs for this application"
-				recordDenied(req.AppID, reason)
-				return nil, &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
-			}
-			// If app doesn't exist in DB but caller provided manifest_content in dry-run, allow synthetic preview if not team-scoped
-			if acc.IsTeamScoped() {
-				reason := "application not found within caller RBAC team scope"
-				recordDenied(req.AppID, reason)
-				return nil, &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
-			}
-		} else {
-			req.AppID = resolvedID
-			detail = d
-		}
+type prPlanContext struct {
+	appName           string
+	appEnv            string
+	appTeam           string
+	ecosystem         string
+	targetVer         string
+	confirmedLoaded   bool
+	cvesEliminated    int
+	kevEliminated     int
+	attackPathsBroken int
+	topFixHeadline    string
+	provider          string
+	owner             string
+	repo              string
+	repoSlug          string
+	parsedRepo        bool
+}
+
+func extractPRContextFromDetail(req *RemediationPRRequest, detail *AppDetailResponse) prPlanContext {
+	pc := prPlanContext{
+		appName: req.AppID,
+		appEnv:  "prod",
 	}
-
-	appName := req.AppID
-	appEnv := "prod"
-	appTeam := ""
-	ecosystem := ""
-	confirmedLoaded := false
 	if detail != nil {
-		appName = detail.App.Name
-		appEnv = firstNonEmpty(detail.App.Environment, "prod")
-		appTeam = detail.App.Team
-		if req.RepoURL == "" {
-			for _, p := range detail.Processes {
-				if p.GitRepo != "" {
-					req.RepoURL = p.GitRepo
-					break
-				}
-			}
-		}
-		for _, v := range detail.Vulnerabilities {
-			if req.CVEID != "" && !strings.EqualFold(v.ID, req.CVEID) {
-				continue
-			}
-			for _, br := range v.BlastRadius {
-				if br.AppID != detail.App.ID {
-					continue
-				}
-				if req.PackageName != "" && !strings.EqualFold(br.PackageName, req.PackageName) {
-					continue
-				}
-				if req.PackageName == "" {
-					req.PackageName = br.PackageName
-				}
-				if req.CurrentVersion == "" {
-					req.CurrentVersion = br.InstalledVersion
-				}
-				if req.TargetVersion == "" {
-					req.TargetVersion = br.FixedVersion
-				}
-				if req.CVEID == "" {
-					req.CVEID = v.ID
-				}
-				if ecosystem == "" {
-					ecosystem = br.Ecosystem
-				}
-				if br.LoadedInMemory {
-					confirmedLoaded = true
-				}
-			}
-		}
-		if !confirmedLoaded && req.PackageName != "" {
-			for _, c := range detail.Components {
-				if strings.EqualFold(c.Name, req.PackageName) {
-					if ecosystem == "" {
-						ecosystem = c.Ecosystem
-					}
-					if req.CurrentVersion == "" {
-						req.CurrentVersion = c.Version
-					}
-					if c.LoadedInMemory {
-						confirmedLoaded = true
-					}
-				}
-			}
-		}
+		pc.appName = detail.App.Name
+		pc.appEnv = firstNonEmpty(detail.App.Environment, "prod")
+		pc.appTeam = detail.App.Team
+		fillPRRepoFromProcesses(req, detail.Processes)
+		fillPRFieldsFromVulns(req, detail, &pc)
+		fillPRFieldsFromComponents(req, detail.Components, &pc)
 	}
-	if appName == "" {
-		appName = "application"
+	if pc.appName == "" {
+		pc.appName = "application"
 	}
 	if req.PackageName == "" {
 		req.PackageName = "dependency"
 	}
-	targetVer := firstNonEmpty(req.TargetVersion, "latest")
+	pc.targetVer = firstNonEmpty(req.TargetVersion, "latest")
+	return pc
+}
 
-	// Gather Top-3 Fixes blast-radius evidence (RBAC-scoped).
-	cvesEliminated := 0
-	kevEliminated := 0
-	attackPathsBroken := 0
-	topFixHeadline := ""
-	if sim, err := s.store.SimulateRemediationImpact(ctx, acc, 25); err == nil && sim != nil {
-		topFixHeadline = sim.Summary.Headline
-		for _, fx := range sim.TopFixes {
-			if strings.EqualFold(fx.PackageName, req.PackageName) {
-				cvesEliminated = fx.CVEsEliminated
-				kevEliminated = fx.KEVEliminated
-				attackPathsBroken = fx.AttackPathsBroken
-				if fx.ConfirmedLoadedEliminated > 0 {
-					confirmedLoaded = true
-				}
-				if ecosystem == "" {
-					ecosystem = fx.Ecosystem
-				}
-				if req.TargetVersion == "" && fx.RecommendedVersion != "" {
-					targetVer = fx.RecommendedVersion
-					req.TargetVersion = fx.RecommendedVersion
-				}
-				break
+func fillPRRepoFromProcesses(req *RemediationPRRequest, procs []ProcessView) {
+	if req.RepoURL != "" {
+		return
+	}
+	for _, p := range procs {
+		if p.GitRepo != "" {
+			req.RepoURL = p.GitRepo
+			return
+		}
+	}
+}
+
+func fillPRFieldsFromVulns(req *RemediationPRRequest, detail *AppDetailResponse, pc *prPlanContext) {
+	for _, v := range detail.Vulnerabilities {
+		if req.CVEID != "" && !strings.EqualFold(v.ID, req.CVEID) {
+			continue
+		}
+		for _, br := range v.BlastRadius {
+			if br.AppID != detail.App.ID {
+				continue
+			}
+			if req.PackageName != "" && !strings.EqualFold(br.PackageName, req.PackageName) {
+				continue
+			}
+			req.PackageName = firstNonEmpty(req.PackageName, br.PackageName)
+			req.CurrentVersion = firstNonEmpty(req.CurrentVersion, br.InstalledVersion)
+			req.TargetVersion = firstNonEmpty(req.TargetVersion, br.FixedVersion)
+			req.CVEID = firstNonEmpty(req.CVEID, v.ID)
+			pc.ecosystem = firstNonEmpty(pc.ecosystem, br.Ecosystem)
+			if br.LoadedInMemory {
+				pc.confirmedLoaded = true
 			}
 		}
 	}
-	if cvesEliminated == 0 && req.CVEID != "" {
-		cvesEliminated = 1
-	}
+}
 
-	manifestPath := req.ManifestPath
-	if manifestPath == "" {
-		manifestPath = defaultManifestPathForEcosystem(ecosystem)
+func fillPRFieldsFromComponents(req *RemediationPRRequest, comps []ComponentView, pc *prPlanContext) {
+	if pc.confirmedLoaded || req.PackageName == "" {
+		return
 	}
-
-	// Deterministic branch naming (never pushes to main/master/default branch).
-	targetSuffix := req.CVEID
-	if targetSuffix == "" {
-		targetSuffix = req.PackageName
+	for _, c := range comps {
+		if !strings.EqualFold(c.Name, req.PackageName) {
+			continue
+		}
+		pc.ecosystem = firstNonEmpty(pc.ecosystem, c.Ecosystem)
+		req.CurrentVersion = firstNonEmpty(req.CurrentVersion, c.Version)
+		if c.LoadedInMemory {
+			pc.confirmedLoaded = true
+		}
 	}
-	branch := fmt.Sprintf("karon/fix-%s-%s", sanitizeSlug(appName), sanitizeSlug(targetSuffix))
+}
 
-	// Parse repo URL.
-	provider, owner, repo, parsedRepo := ParseGitRepoURL(req.RepoURL)
-	repoSlug := ""
-	if parsedRepo {
-		repoSlug = owner + "/" + repo
+func (s *Server) enrichPRContextFromImpact(ctx context.Context, req *RemediationPRRequest, acc AccessContext, pc *prPlanContext) {
+	if sim, err := s.store.SimulateRemediationImpact(ctx, acc, 25); err == nil && sim != nil {
+		pc.topFixHeadline = sim.Summary.Headline
+		for _, fx := range sim.TopFixes {
+			if !strings.EqualFold(fx.PackageName, req.PackageName) {
+				continue
+			}
+			pc.cvesEliminated = fx.CVEsEliminated
+			pc.kevEliminated = fx.KEVEliminated
+			pc.attackPathsBroken = fx.AttackPathsBroken
+			if fx.ConfirmedLoadedEliminated > 0 {
+				pc.confirmedLoaded = true
+			}
+			pc.ecosystem = firstNonEmpty(pc.ecosystem, fx.Ecosystem)
+			if req.TargetVersion == "" && fx.RecommendedVersion != "" {
+				pc.targetVer = fx.RecommendedVersion
+				req.TargetVersion = fx.RecommendedVersion
+			}
+			break
+		}
+	}
+	if pc.cvesEliminated == 0 && req.CVEID != "" {
+		pc.cvesEliminated = 1
+	}
+}
+
+func (s *Server) buildRemediationPRPlan(ctx context.Context, req *RemediationPRRequest, acc AccessContext, detail *AppDetailResponse) (*RemediationPRResponse, prPlanContext) {
+	pc := extractPRContextFromDetail(req, detail)
+	s.enrichPRContextFromImpact(ctx, req, acc, &pc)
+
+	manifestPath := firstNonEmpty(req.ManifestPath, defaultManifestPathForEcosystem(pc.ecosystem))
+	targetSuffix := firstNonEmpty(req.CVEID, req.PackageName)
+	branch := fmt.Sprintf("karon/fix-%s-%s", sanitizeSlug(pc.appName), sanitizeSlug(targetSuffix))
+
+	pc.provider, pc.owner, pc.repo, pc.parsedRepo = ParseGitRepoURL(req.RepoURL)
+	if pc.parsedRepo {
+		pc.repoSlug = pc.owner + "/" + pc.repo
 	} else {
-		provider = "generic"
+		pc.provider = "generic"
 	}
 
-	// Deterministic manifest patching (or Renovate fallback when manifest content is absent in dry-run).
-	patchedContent := ""
-	unifiedDiff := ""
-	patched := false
+	manifestPath, patchedContent, unifiedDiff, patched := s.preparePRPatchPreview(ctx, *req, pc, manifestPath)
+	verifyCmd := buildPRVerificationCommand(pc.appName, pc.appEnv, pc.ecosystem)
+	title := buildRemediationPRTitle(req.PackageName, pc.targetVer, pc.appName, req.CVEID)
+	body := buildRemediationPRBody(prBodyParams{
+		AppID:               req.AppID,
+		AppName:             pc.appName,
+		Environment:         pc.appEnv,
+		Team:                pc.appTeam,
+		PackageName:         req.PackageName,
+		CurrentVersion:      req.CurrentVersion,
+		TargetVersion:       pc.targetVer,
+		CVEID:               req.CVEID,
+		ManifestPath:        manifestPath,
+		ConfirmedLoaded:     pc.confirmedLoaded,
+		CVEsEliminated:      pc.cvesEliminated,
+		KEVEliminated:       pc.kevEliminated,
+		AttackPathsBroken:   pc.attackPathsBroken,
+		TopFixHeadline:      pc.topFixHeadline,
+		VerificationCommand: verifyCmd,
+		UnifiedDiff:         unifiedDiff,
+	})
+	body, llmEnriched := s.maybeEnrichPRBodyWithLLM(ctx, *req, pc, unifiedDiff, body)
+
+	res := &RemediationPRResponse{
+		Mode:                "dry_run",
+		Provider:            pc.provider,
+		AppID:               req.AppID,
+		AppName:             pc.appName,
+		Environment:         pc.appEnv,
+		Team:                pc.appTeam,
+		PackageName:         req.PackageName,
+		CurrentVersion:      req.CurrentVersion,
+		TargetVersion:       pc.targetVer,
+		CVEID:               req.CVEID,
+		RepoURL:             sanitizeRepoURL(req.RepoURL),
+		RepoSlug:            pc.repoSlug,
+		Branch:              branch,
+		ManifestPath:        manifestPath,
+		Patched:             patched,
+		UnifiedDiff:         sanitizeBotText(unifiedDiff),
+		PatchedContent:      sanitizeBotText(patchedContent),
+		Title:               title,
+		Body:                sanitizeBotText(body),
+		VerificationCommand: sanitizeBotText(verifyCmd),
+		ConfirmedLoaded:     pc.confirmedLoaded,
+		AttackPathsBroken:   pc.attackPathsBroken,
+		CVEsEliminated:      pc.cvesEliminated,
+		KEVEliminated:       pc.kevEliminated,
+		LLMEnriched:         llmEnriched,
+		HumanMergeRequired:  true,
+	}
+	return res, pc
+}
+
+func (s *Server) preparePRPatchPreview(ctx context.Context, req RemediationPRRequest, pc prPlanContext, manifestPath string) (string, string, string, bool) {
+	patchedContent, unifiedDiff, patched := "", "", false
 	if req.ManifestContent != "" {
-		patchedContent, unifiedDiff, patched = patchManifestDeterministic(manifestPath, req.ManifestContent, req.PackageName, req.CurrentVersion, targetVer)
+		patchedContent, unifiedDiff, patched = patchManifestDeterministic(manifestPath, req.ManifestContent, req.PackageName, req.CurrentVersion, pc.targetVer)
 	}
 	if !patched && req.DryRun {
-		fallbackPath, fallbackContent := s.buildRenovateFallbackPatch(ctx, req.AppID, appName, appEnv, req.PackageName, req.CurrentVersion, targetVer, req.CVEID, ecosystem)
+		fallbackPath, fallbackContent := s.buildRenovateFallbackPatch(ctx, req.AppID, pc.appName, pc.appEnv, req.PackageName, req.CurrentVersion, pc.targetVer, req.CVEID, pc.ecosystem)
 		if req.ManifestContent == "" {
 			manifestPath = fallbackPath
 		}
@@ -353,113 +420,51 @@ func (s *Server) executeRemediationPR(ctx context.Context, req RemediationPRRequ
 		unifiedDiff = buildUnifiedDiff(manifestPath, req.ManifestContent, fallbackContent)
 		patched = true
 	}
+	return manifestPath, patchedContent, unifiedDiff, patched
+}
 
-	verifyCmd := buildPRVerificationCommand(appName, appEnv, ecosystem)
-	title := sanitizeBotText(fmt.Sprintf("[Karon Fix] Upgrade %s to %s on %s", req.PackageName, targetVer, appName))
-	if req.CVEID != "" {
-		title = sanitizeBotText(fmt.Sprintf("[Karon Fix] Remediate %s: upgrade %s to %s (%s)", req.CVEID, req.PackageName, targetVer, appName))
+func buildRemediationPRTitle(pkgName, targetVer, appName, cveID string) string {
+	if cveID != "" {
+		return sanitizeBotText(fmt.Sprintf("[Karon Fix] Remediate %s: upgrade %s to %s (%s)", cveID, pkgName, targetVer, appName))
 	}
+	return sanitizeBotText(fmt.Sprintf("[Karon Fix] Upgrade %s to %s on %s", pkgName, targetVer, appName))
+}
 
-	body := buildRemediationPRBody(prBodyParams{
-		AppID:               req.AppID,
-		AppName:             appName,
-		Environment:         appEnv,
-		Team:                appTeam,
-		PackageName:         req.PackageName,
-		CurrentVersion:      req.CurrentVersion,
-		TargetVersion:       targetVer,
-		CVEID:               req.CVEID,
-		ManifestPath:        manifestPath,
-		ConfirmedLoaded:     confirmedLoaded,
-		CVEsEliminated:      cvesEliminated,
-		KEVEliminated:       kevEliminated,
-		AttackPathsBroken:   attackPathsBroken,
-		TopFixHeadline:      topFixHeadline,
-		VerificationCommand: verifyCmd,
-		UnifiedDiff:         unifiedDiff,
-	})
-
-	// Optional opt-in BYO-LLM migration notes (strictly sanitized, fails gracefully back to deterministic output).
-	llmEnriched := false
-	if req.UseLLM && s.botLLM != nil && s.botLLM.Enabled() {
-		sysPrompt := "You are Karon's guardrailed remediation assistant. Provide 2-4 concise bullet points of upgrade migration notes and breaking-change checks. Never invent CVEs or suggest auto-merging."
-		userPrompt := fmt.Sprintf(
-			"Application: %s (%s)\nPackage: %s (%s -> %s)\nCVE: %s\nConfirmed Loaded In Memory: %v\nAttack Paths Broken: %d\nUnified Diff:\n%s",
-			appName, appEnv, req.PackageName, req.CurrentVersion, targetVer, req.CVEID, confirmedLoaded, attackPathsBroken, truncateStr(unifiedDiff, 2000),
-		)
-		if notes, lerr := s.botLLM.ChatCompletion(ctx, sysPrompt, userPrompt); lerr == nil && notes != "" {
-			body += "\n\n### AI-Assisted Migration Notes (Human Review Required)\n" + notes
-			llmEnriched = true
-		}
+func (s *Server) maybeEnrichPRBodyWithLLM(ctx context.Context, req RemediationPRRequest, pc prPlanContext, unifiedDiff, body string) (string, bool) {
+	if !req.UseLLM || s.botLLM == nil || !s.botLLM.Enabled() {
+		return body, false
 	}
-	body = sanitizeBotText(body)
-
-	res := &RemediationPRResponse{
-		Mode:                "dry_run",
-		Provider:            provider,
-		AppID:               req.AppID,
-		AppName:             appName,
-		Environment:         appEnv,
-		Team:                appTeam,
-		PackageName:         req.PackageName,
-		CurrentVersion:      req.CurrentVersion,
-		TargetVersion:       targetVer,
-		CVEID:               req.CVEID,
-		RepoURL:             sanitizeRepoURL(req.RepoURL),
-		RepoSlug:            repoSlug,
-		Branch:              branch,
-		ManifestPath:        manifestPath,
-		Patched:             patched,
-		UnifiedDiff:         sanitizeBotText(unifiedDiff),
-		PatchedContent:      sanitizeBotText(patchedContent),
-		Title:               title,
-		Body:                body,
-		VerificationCommand: sanitizeBotText(verifyCmd),
-		ConfirmedLoaded:     confirmedLoaded,
-		AttackPathsBroken:   attackPathsBroken,
-		CVEsEliminated:      cvesEliminated,
-		KEVEliminated:       kevEliminated,
-		LLMEnriched:         llmEnriched,
-		HumanMergeRequired:  true,
+	sysPrompt := "You are Karon's guardrailed remediation assistant. Provide 2-4 concise bullet points of upgrade migration notes and breaking-change checks. Never invent CVEs or suggest auto-merging."
+	userPrompt := fmt.Sprintf(
+		"Application: %s (%s)\nPackage: %s (%s -> %s)\nCVE: %s\nConfirmed Loaded In Memory: %v\nAttack Paths Broken: %d\nUnified Diff:\n%s",
+		pc.appName, pc.appEnv, req.PackageName, req.CurrentVersion, pc.targetVer, req.CVEID, pc.confirmedLoaded, pc.attackPathsBroken, truncateStr(unifiedDiff, 2000),
+	)
+	if notes, lerr := s.botLLM.ChatCompletion(ctx, sysPrompt, userPrompt); lerr == nil && notes != "" {
+		return body + "\n\n### AI-Assisted Migration Notes (Human Review Required)\n" + notes, true
 	}
+	return body, false
+}
 
-	if req.DryRun {
-		res.Note = "Dry-run preview generated deterministically (zero Git write API calls)."
-		s.audit.Record(AuditEvent{
-			Action:   "bot.pr.dry_run",
-			Actor:    actor,
-			Role:     acc.Role,
-			SourceIP: sourceIP,
-			Target:   firstNonEmpty(req.AppID, appName) + ":" + req.PackageName,
-			Status:   "ok",
-			Details: map[string]any{
-				"branch":           branch,
-				"cve_id":           req.CVEID,
-				"confirmed_loaded": confirmedLoaded,
-				"llm_enriched":     llmEnriched,
-			},
-		})
-		return res, nil
-	}
-
-	// --- Live PR Guardrails ---
+func (s *Server) checkLivePRGuardrails(ctx context.Context, req RemediationPRRequest, acc AccessContext, actor, sourceIP string, pc prPlanContext, branch string) error {
 	if s.offlineMode {
 		reason := "live PR creation disabled in strict air-gapped --offline mode"
-		recordDenied(repoSlug, reason)
-		return nil, &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
+		s.recordPRBotDenied(acc, actor, sourceIP, pc.repoSlug, reason, req.DryRun)
+		return &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
 	}
-	if !parsedRepo || (provider != "github" && provider != "gitlab") {
+	if !pc.parsedRepo || (pc.provider != "github" && pc.provider != "gitlab") {
 		reason := "live PR creation requires a valid GitHub or GitLab repo_url"
-		recordDenied(sanitizeRepoURL(req.RepoURL), reason)
-		return nil, &prBotHTTPDeniedError{status: http.StatusBadRequest, msg: reason}
+		s.recordPRBotDenied(acc, actor, sourceIP, sanitizeRepoURL(req.RepoURL), reason, req.DryRun)
+		return &prBotHTTPDeniedError{status: http.StatusBadRequest, msg: reason}
 	}
-	if !isRepoAllowed(repoSlug, s.prBotCfg.AllowedRepos) {
-		reason := fmt.Sprintf("repository %q is not in KARON_PR_BOT_ALLOWED_REPOS allowlist (fail-closed)", repoSlug)
-		recordDenied(repoSlug, reason)
-		return nil, &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
+	if !isRepoAllowed(pc.repoSlug, s.prBotCfg.AllowedRepos) {
+		reason := fmt.Sprintf("repository %q is not in KARON_PR_BOT_ALLOWED_REPOS allowlist (fail-closed)", pc.repoSlug)
+		s.recordPRBotDenied(acc, actor, sourceIP, pc.repoSlug, reason, req.DryRun)
+		return &prBotHTTPDeniedError{status: http.StatusForbidden, msg: reason}
 	}
+	return s.checkLivePRQuotaAndCooldown(ctx, req, acc, actor, sourceIP, pc.repoSlug, branch)
+}
 
-	// Idempotency / per-repo open-PR cap / cooldown via bot_actions table.
+func (s *Server) checkLivePRQuotaAndCooldown(ctx context.Context, req RemediationPRRequest, acc AccessContext, actor, sourceIP, repoSlug, branch string) error {
 	maxOpen := s.prBotCfg.MaxOpenPRs
 	if maxOpen <= 0 {
 		maxOpen = defaultPRBotMaxOpenPRs
@@ -469,125 +474,170 @@ func (s *Server) executeRemediationPR(ctx context.Context, req RemediationPRRequ
 		cooldown = defaultPRBotCooldown
 	}
 	hasExistingBranchPR, _ := s.store.hasOpenBotPRForBranch(ctx, repoSlug, branch)
-	if !hasExistingBranchPR {
-		openCount, _ := s.store.countOpenBotPRs(ctx, repoSlug)
-		if openCount >= maxOpen {
-			reason := fmt.Sprintf("per-repo open PR cap reached (%d/%d open Karon PRs on %s)", openCount, maxOpen, repoSlug)
-			recordDenied(repoSlug, reason)
-			return nil, &prBotHTTPDeniedError{status: http.StatusTooManyRequests, msg: reason}
-		}
-		if cooledDown, _ := s.store.hasRecentBotPRCooldown(ctx, repoSlug, req.AppID, req.PackageName, time.Now().UTC().Add(-cooldown)); cooledDown {
-			reason := fmt.Sprintf("remediation PR cooldown active for %s on %s (cooldown=%s)", req.PackageName, repoSlug, cooldown.String())
-			recordDenied(repoSlug, reason)
-			return nil, &prBotHTTPDeniedError{status: http.StatusTooManyRequests, msg: reason}
-		}
+	if hasExistingBranchPR {
+		return nil
 	}
+	openCount, _ := s.store.countOpenBotPRs(ctx, repoSlug)
+	if openCount >= maxOpen {
+		reason := fmt.Sprintf("per-repo open PR cap reached (%d/%d open Karon PRs on %s)", openCount, maxOpen, repoSlug)
+		s.recordPRBotDenied(acc, actor, sourceIP, repoSlug, reason, req.DryRun)
+		return &prBotHTTPDeniedError{status: http.StatusTooManyRequests, msg: reason}
+	}
+	if cooledDown, _ := s.store.hasRecentBotPRCooldown(ctx, repoSlug, req.AppID, req.PackageName, time.Now().UTC().Add(-cooldown)); cooledDown {
+		reason := fmt.Sprintf("remediation PR cooldown active for %s on %s (cooldown=%s)", req.PackageName, repoSlug, cooldown.String())
+		s.recordPRBotDenied(acc, actor, sourceIP, repoSlug, reason, req.DryRun)
+		return &prBotHTTPDeniedError{status: http.StatusTooManyRequests, msg: reason}
+	}
+	return nil
+}
 
-	switch provider {
+func (s *Server) dispatchLivePR(ctx context.Context, pc prPlanContext, req RemediationPRRequest, res *RemediationPRResponse) (bool, error) {
+	switch pc.provider {
 	case "github":
 		if strings.TrimSpace(s.gitConfig.GitHubToken) == "" {
 			res.Mode = "preview"
 			res.Note = "KARON_GITHUB_TOKEN is not configured; returning copyable remediation PR preview."
-			return res, nil
+			return false, nil
 		}
-		if err := s.executeGitHubRemediationPR(ctx, owner, repo, req, res); err != nil {
-			return nil, err
-		}
+		return true, s.executeGitHubRemediationPR(ctx, pc.owner, pc.repo, req, res)
 	case "gitlab":
 		if strings.TrimSpace(s.gitConfig.GitLabToken) == "" {
 			res.Mode = "preview"
 			res.Note = "KARON_GITLAB_TOKEN is not configured; returning copyable remediation MR preview."
-			return res, nil
+			return false, nil
 		}
-		if err := s.executeGitLabRemediationPR(ctx, owner, repo, req, res); err != nil {
-			return nil, err
-		}
+		return true, s.executeGitLabRemediationPR(ctx, pc.owner, pc.repo, req, res)
+	default:
+		return false, nil
 	}
+}
 
+func (s *Server) auditAndRecordLivePR(ctx context.Context, req RemediationPRRequest, res *RemediationPRResponse, pc prPlanContext, acc AccessContext, actor, sourceIP string) {
 	_ = s.store.recordBotPRAction(ctx, botActionRecord{
 		ActionType:  "pr_bot",
-		Provider:    provider,
+		Provider:    pc.provider,
 		RepoURL:     res.RepoURL,
-		RepoSlug:    strings.ToLower(repoSlug),
+		RepoSlug:    strings.ToLower(pc.repoSlug),
 		AppID:       req.AppID,
 		PackageName: req.PackageName,
 		CVEID:       req.CVEID,
-		Branch:      branch,
+		Branch:      res.Branch,
 		PRURL:       res.PRURL,
 		PRNumber:    res.PRNumber,
 		Status:      "open",
 		Actor:       actor,
 	})
-
 	s.audit.Record(AuditEvent{
 		Action:   "bot.pr.opened",
 		Actor:    actor,
 		Role:     acc.Role,
 		SourceIP: sourceIP,
-		Target:   repoSlug + "#" + fmt.Sprintf("%d", res.PRNumber),
+		Target:   pc.repoSlug + "#" + fmt.Sprintf("%d", res.PRNumber),
 		Status:   "ok",
 		Details: map[string]any{
 			"app_id":              req.AppID,
 			"package_name":        req.PackageName,
 			"cve_id":              req.CVEID,
-			"branch":              branch,
+			"branch":              res.Branch,
 			"pr_url":              res.PRURL,
 			"updated_existing_pr": res.UpdatedExistingPR,
-			"confirmed_loaded":    confirmedLoaded,
+			"confirmed_loaded":    pc.confirmedLoaded,
 		},
 	})
+}
+
+func (s *Server) executeRemediationPR(ctx context.Context, req RemediationPRRequest, acc AccessContext, actor, sourceIP string) (*RemediationPRResponse, error) {
+	normalizeRemediationPRRequest(&req)
+	if err := s.validatePRRequest(req, acc, actor, sourceIP); err != nil {
+		return nil, err
+	}
+	detail, err := s.resolveRemediationPRApp(ctx, &req, acc, actor, sourceIP)
+	if err != nil {
+		return nil, err
+	}
+	res, pc := s.buildRemediationPRPlan(ctx, &req, acc, detail)
+
+	if req.DryRun {
+		res.Note = "Dry-run preview generated deterministically (zero Git write API calls)."
+		s.audit.Record(AuditEvent{
+			Action:   "bot.pr.dry_run",
+			Actor:    actor,
+			Role:     acc.Role,
+			SourceIP: sourceIP,
+			Target:   firstNonEmpty(req.AppID, pc.appName) + ":" + req.PackageName,
+			Status:   "ok",
+			Details: map[string]any{
+				"branch":           res.Branch,
+				"cve_id":           req.CVEID,
+				"confirmed_loaded": pc.confirmedLoaded,
+				"llm_enriched":     res.LLMEnriched,
+			},
+		})
+		return res, nil
+	}
+
+	if err := s.checkLivePRGuardrails(ctx, req, acc, actor, sourceIP, pc, res.Branch); err != nil {
+		return nil, err
+	}
+	dispatched, err := s.dispatchLivePR(ctx, pc, req, res)
+	if err != nil || !dispatched {
+		return res, err
+	}
+	s.auditAndRecordLivePR(ctx, req, res, pc, acc, actor, sourceIP)
 	return res, nil
 }
 
 // --- Live GitHub PR Adapter ---
 
-func (s *Server) executeGitHubRemediationPR(ctx context.Context, owner, repo string, req RemediationPRRequest, res *RemediationPRResponse) error {
-	apiBase := strings.TrimRight(firstNonEmpty(s.gitConfig.GitHubAPIURL, "https://api.github.com"), "/")
-	if err := validateHTTPURL(apiBase); err != nil {
-		return fmt.Errorf("invalid GitHub API URL: %w", err)
+type githubPRClient struct {
+	server   *Server
+	repoBase string
+	owner    string
+	repo     string
+	token    string
+	client   *http.Client
+}
+
+func (g *githubPRClient) do(ctx context.Context, method, endpoint string, body any) ([]byte, int, error) {
+	var rdr io.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		rdr = bytes.NewReader(raw)
 	}
-	token := strings.TrimSpace(s.gitConfig.GitHubToken)
-	client := s.gitConfig.httpClient(15 * time.Second)
-
-	ghReq := func(method, endpoint string, body any) ([]byte, int, error) {
-		var rdr io.Reader
-		if body != nil {
-			raw, _ := json.Marshal(body)
-			rdr = bytes.NewReader(raw)
-		}
-		hreq, err := http.NewRequestWithContext(ctx, method, endpoint, rdr)
-		if err != nil {
-			return nil, 0, err
-		}
-		hreq.Header.Set("Authorization", "Bearer "+token)
-		hreq.Header.Set("Accept", "application/vnd.github+json")
-		if body != nil {
-			hreq.Header.Set("Content-Type", "application/json")
-		}
-		resp, err := client.Do(hreq)
-		if err != nil {
-			return nil, 0, err
-		}
-		rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		resp.Body.Close()
-		return rawBody, resp.StatusCode, nil
+	hreq, err := http.NewRequestWithContext(ctx, method, endpoint, rdr)
+	if err != nil {
+		return nil, 0, err
 	}
-
-	repoBase := fmt.Sprintf("%s/repos/%s/%s", apiBase, url.PathEscape(owner), url.PathEscape(repo))
-
-	// 1. Fetch default branch.
-	defaultBranch := "main"
-	if raw, code, err := ghReq(http.MethodGet, repoBase, nil); err == nil && code == http.StatusOK {
-		var meta struct {
-			DefaultBranch string `json:"default_branch"`
-		}
-		if json.Unmarshal(raw, &meta) == nil && meta.DefaultBranch != "" {
-			defaultBranch = meta.DefaultBranch
-		}
+	hreq.Header.Set("Authorization", "Bearer "+g.token)
+	hreq.Header.Set("Accept", "application/vnd.github+json")
+	if body != nil {
+		hreq.Header.Set("Content-Type", "application/json")
 	}
+	resp, err := g.client.Do(hreq)
+	if err != nil {
+		return nil, 0, err
+	}
+	rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	resp.Body.Close()
+	return rawBody, resp.StatusCode, nil
+}
 
-	// 2. Fetch default branch ref SHA.
-	refRaw, code, err := ghReq(http.MethodGet, repoBase+"/git/ref/heads/"+url.PathEscape(defaultBranch), nil)
+func (g *githubPRClient) fetchDefaultBranch(ctx context.Context) string {
+	raw, code, err := g.do(ctx, http.MethodGet, g.repoBase, nil)
+	if err != nil || code != http.StatusOK {
+		return "main"
+	}
+	var meta struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if json.Unmarshal(raw, &meta) == nil && meta.DefaultBranch != "" {
+		return meta.DefaultBranch
+	}
+	return "main"
+}
+
+func (g *githubPRClient) ensureBranch(ctx context.Context, defaultBranch, branch string) error {
+	refRaw, code, err := g.do(ctx, http.MethodGet, g.repoBase+"/git/ref/heads/"+url.PathEscape(defaultBranch), nil)
 	if err != nil {
 		return fmt.Errorf("github fetch default branch ref: %w", err)
 	}
@@ -602,10 +652,9 @@ func (s *Server) executeGitHubRemediationPR(ctx context.Context, owner, repo str
 	if err := json.Unmarshal(refRaw, &refResp); err != nil || refResp.Object.SHA == "" {
 		return fmt.Errorf("github ref response missing commit sha")
 	}
-
-	// 3. Create branch karon/fix-* (422 means branch already exists -> proceed idempotently).
-	_, code, err = ghReq(http.MethodPost, repoBase+"/git/refs", map[string]string{
-		"ref": "refs/heads/" + res.Branch,
+	// Create branch karon/fix-* (422 means branch already exists -> proceed idempotently).
+	_, code, err = g.do(ctx, http.MethodPost, g.repoBase+"/git/refs", map[string]string{
+		"ref": "refs/heads/" + branch,
 		"sha": refResp.Object.SHA,
 	})
 	if err != nil {
@@ -614,54 +663,41 @@ func (s *Server) executeGitHubRemediationPR(ctx context.Context, owner, repo str
 	if code != http.StatusCreated && code != http.StatusOK && code != http.StatusUnprocessableEntity {
 		return fmt.Errorf("github create branch returned HTTP %d", code)
 	}
+	return nil
+}
 
-	// 4. Fetch existing manifest from branch (if needed), patch deterministically, and commit.
+func (g *githubPRClient) fetchFile(ctx context.Context, path, branch string) (string, string) {
+	endpoint := fmt.Sprintf("%s/contents/%s?ref=%s", g.repoBase, escapeRepoFilePath(path), url.QueryEscape(branch))
+	raw, fcode, ferr := g.do(ctx, http.MethodGet, endpoint, nil)
+	if ferr != nil || fcode != http.StatusOK {
+		return "", ""
+	}
+	var cf struct {
+		SHA     string `json:"sha"`
+		Content string `json:"content"`
+	}
+	if json.Unmarshal(raw, &cf) != nil {
+		return "", ""
+	}
+	if cf.Content == "" {
+		return "", cf.SHA
+	}
+	dec, derr := base64.StdEncoding.DecodeString(strings.ReplaceAll(cf.Content, "\n", ""))
+	if derr != nil {
+		return "", cf.SHA
+	}
+	return string(dec), cf.SHA
+}
+
+func (g *githubPRClient) commitManifestPatch(ctx context.Context, req RemediationPRRequest, res *RemediationPRResponse) error {
 	targetPath := res.ManifestPath
-	existingSHA := ""
-	fileContent := req.ManifestContent
-	if raw, fcode, ferr := ghReq(http.MethodGet, fmt.Sprintf("%s/contents/%s?ref=%s", repoBase, escapeRepoFilePath(targetPath), url.QueryEscape(res.Branch)), nil); ferr == nil && fcode == http.StatusOK {
-		var cf struct {
-			SHA      string `json:"sha"`
-			Content  string `json:"content"`
-			Encoding string `json:"encoding"`
-		}
-		if json.Unmarshal(raw, &cf) == nil {
-			existingSHA = cf.SHA
-			if fileContent == "" && cf.Content != "" {
-				if dec, derr := base64.StdEncoding.DecodeString(strings.ReplaceAll(cf.Content, "\n", "")); derr == nil {
-					fileContent = string(dec)
-				}
-			}
-		}
-	}
+	fetchedContent, existingSHA := g.fetchFile(ctx, targetPath, res.Branch)
+	fileContent := firstNonEmpty(req.ManifestContent, fetchedContent)
 
-	var commitContent string
-	if fileContent != "" {
-		patchedStr, diffStr, changed := patchManifestDeterministic(targetPath, fileContent, res.PackageName, res.CurrentVersion, res.TargetVersion)
-		if changed {
-			commitContent = patchedStr
-			res.Patched = true
-			res.PatchedContent = sanitizeBotText(patchedStr)
-			res.UnifiedDiff = sanitizeBotText(diffStr)
-		}
-	}
+	commitContent := applyManifestPatchToResponse(targetPath, fileContent, res)
 	if commitContent == "" {
-		fbPath, fbContent := s.buildRenovateFallbackPatch(ctx, res.AppID, res.AppName, res.Environment, res.PackageName, res.CurrentVersion, res.TargetVersion, res.CVEID, "")
-		targetPath = fbPath
-		commitContent = fbContent
-		res.ManifestPath = fbPath
-		res.Patched = true
-		res.PatchedContent = sanitizeBotText(fbContent)
-		res.UnifiedDiff = sanitizeBotText(buildUnifiedDiff(fbPath, "", fbContent))
-		// Check SHA if renovate.json already exists on branch.
-		if raw, fcode, ferr := ghReq(http.MethodGet, fmt.Sprintf("%s/contents/%s?ref=%s", repoBase, escapeRepoFilePath(targetPath), url.QueryEscape(res.Branch)), nil); ferr == nil && fcode == http.StatusOK {
-			var cf struct {
-				SHA string `json:"sha"`
-			}
-			if json.Unmarshal(raw, &cf) == nil {
-				existingSHA = cf.SHA
-			}
-		}
+		targetPath, commitContent = g.server.applyRenovateFallbackToResponse(ctx, res)
+		_, existingSHA = g.fetchFile(ctx, targetPath, res.Branch)
 	}
 
 	putPayload := map[string]any{
@@ -672,43 +708,21 @@ func (s *Server) executeGitHubRemediationPR(ctx context.Context, owner, repo str
 	if existingSHA != "" {
 		putPayload["sha"] = existingSHA
 	}
-	putRaw, code, err := ghReq(http.MethodPut, fmt.Sprintf("%s/contents/%s", repoBase, escapeRepoFilePath(targetPath)), putPayload)
+	putRaw, code, err := g.do(ctx, http.MethodPut, fmt.Sprintf("%s/contents/%s", g.repoBase, escapeRepoFilePath(targetPath)), putPayload)
 	if err != nil {
 		return fmt.Errorf("github commit manifest: %w", err)
 	}
 	if code < 200 || code >= 300 {
 		return fmt.Errorf("github commit manifest returned HTTP %d: %s", code, truncateStr(string(putRaw), 200))
 	}
+	return nil
+}
 
-	// 5. Idempotently update existing open PR on this branch, or open a new PR (never auto-merge).
-	listURL := fmt.Sprintf("%s/pulls?state=open&head=%s", repoBase, url.QueryEscape(owner+":"+res.Branch))
-	if listRaw, lcode, lerr := ghReq(http.MethodGet, listURL, nil); lerr == nil && lcode == http.StatusOK {
-		var existingPRs []struct {
-			Number  int    `json:"number"`
-			HTMLURL string `json:"html_url"`
-		}
-		if json.Unmarshal(listRaw, &existingPRs) == nil && len(existingPRs) > 0 {
-			prNum := existingPRs[0].Number
-			updRaw, ucode, uerr := ghReq(http.MethodPatch, fmt.Sprintf("%s/pulls/%d", repoBase, prNum), map[string]string{
-				"title": res.Title,
-				"body":  res.Body,
-			})
-			if uerr != nil {
-				return fmt.Errorf("github update existing PR: %w", uerr)
-			}
-			if ucode < 200 || ucode >= 300 {
-				return fmt.Errorf("github update PR returned HTTP %d: %s", ucode, truncateStr(string(updRaw), 200))
-			}
-			res.Mode = "live"
-			res.PRNumber = prNum
-			res.PRURL = existingPRs[0].HTMLURL
-			res.UpdatedExistingPR = true
-			res.Note = fmt.Sprintf("Updated existing GitHub PR #%d on %s/%s (idempotent; human merge required).", prNum, owner, repo)
-			return nil
-		}
+func (g *githubPRClient) upsertPullRequest(ctx context.Context, defaultBranch string, res *RemediationPRResponse) error {
+	if updated, err := g.tryUpdateExistingPR(ctx, res); err != nil || updated {
+		return err
 	}
-
-	createRaw, code, err := ghReq(http.MethodPost, repoBase+"/pulls", map[string]any{
+	createRaw, code, err := g.do(ctx, http.MethodPost, g.repoBase+"/pulls", map[string]any{
 		"title": res.Title,
 		"body":  res.Body,
 		"head":  res.Branch,
@@ -731,113 +745,184 @@ func (s *Server) executeGitHubRemediationPR(ctx context.Context, owner, repo str
 	res.Mode = "live"
 	res.PRURL = ghPR.HTMLURL
 	res.PRNumber = ghPR.Number
-	res.Note = fmt.Sprintf("Opened GitHub PR #%d on %s/%s (human review & merge required).", ghPR.Number, owner, repo)
+	res.Note = fmt.Sprintf("Opened GitHub PR #%d on %s/%s (human review & merge required).", ghPR.Number, g.owner, g.repo)
 	return nil
+}
+
+func (g *githubPRClient) tryUpdateExistingPR(ctx context.Context, res *RemediationPRResponse) (bool, error) {
+	listURL := fmt.Sprintf("%s/pulls?state=open&head=%s", g.repoBase, url.QueryEscape(g.owner+":"+res.Branch))
+	listRaw, lcode, lerr := g.do(ctx, http.MethodGet, listURL, nil)
+	if lerr != nil || lcode != http.StatusOK {
+		return false, nil
+	}
+	var existingPRs []struct {
+		Number  int    `json:"number"`
+		HTMLURL string `json:"html_url"`
+	}
+	if json.Unmarshal(listRaw, &existingPRs) != nil || len(existingPRs) == 0 {
+		return false, nil
+	}
+	prNum := existingPRs[0].Number
+	updRaw, ucode, uerr := g.do(ctx, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", g.repoBase, prNum), map[string]string{
+		"title": res.Title,
+		"body":  res.Body,
+	})
+	if uerr != nil {
+		return false, fmt.Errorf("github update existing PR: %w", uerr)
+	}
+	if ucode < 200 || ucode >= 300 {
+		return false, fmt.Errorf("github update PR returned HTTP %d: %s", ucode, truncateStr(string(updRaw), 200))
+	}
+	res.Mode = "live"
+	res.PRNumber = prNum
+	res.PRURL = existingPRs[0].HTMLURL
+	res.UpdatedExistingPR = true
+	res.Note = fmt.Sprintf("Updated existing GitHub PR #%d on %s/%s (idempotent; human merge required).", prNum, g.owner, g.repo)
+	return true, nil
+}
+
+func (s *Server) executeGitHubRemediationPR(ctx context.Context, owner, repo string, req RemediationPRRequest, res *RemediationPRResponse) error {
+	apiBase := strings.TrimRight(firstNonEmpty(s.gitConfig.GitHubAPIURL, "https://api.github.com"), "/")
+	if err := validateHTTPURL(apiBase); err != nil {
+		return fmt.Errorf("invalid GitHub API URL: %w", err)
+	}
+	gh := &githubPRClient{
+		server:   s,
+		repoBase: fmt.Sprintf("%s/repos/%s/%s", apiBase, url.PathEscape(owner), url.PathEscape(repo)),
+		owner:    owner,
+		repo:     repo,
+		token:    strings.TrimSpace(s.gitConfig.GitHubToken),
+		client:   s.gitConfig.httpClient(15 * time.Second),
+	}
+	defaultBranch := gh.fetchDefaultBranch(ctx)
+	if err := gh.ensureBranch(ctx, defaultBranch, res.Branch); err != nil {
+		return err
+	}
+	if err := gh.commitManifestPatch(ctx, req, res); err != nil {
+		return err
+	}
+	return gh.upsertPullRequest(ctx, defaultBranch, res)
+}
+
+func applyManifestPatchToResponse(targetPath, fileContent string, res *RemediationPRResponse) string {
+	if fileContent == "" {
+		return ""
+	}
+	patchedStr, diffStr, changed := patchManifestDeterministic(targetPath, fileContent, res.PackageName, res.CurrentVersion, res.TargetVersion)
+	if !changed {
+		return ""
+	}
+	res.Patched = true
+	res.PatchedContent = sanitizeBotText(patchedStr)
+	res.UnifiedDiff = sanitizeBotText(diffStr)
+	return patchedStr
+}
+
+func (s *Server) applyRenovateFallbackToResponse(ctx context.Context, res *RemediationPRResponse) (string, string) {
+	fbPath, fbContent := s.buildRenovateFallbackPatch(ctx, res.AppID, res.AppName, res.Environment, res.PackageName, res.CurrentVersion, res.TargetVersion, res.CVEID, "")
+	res.ManifestPath = fbPath
+	res.Patched = true
+	res.PatchedContent = sanitizeBotText(fbContent)
+	res.UnifiedDiff = sanitizeBotText(buildUnifiedDiff(fbPath, "", fbContent))
+	return fbPath, fbContent
 }
 
 // --- Live GitLab Merge Request Adapter ---
 
-func (s *Server) executeGitLabRemediationPR(ctx context.Context, owner, repo string, req RemediationPRRequest, res *RemediationPRResponse) error {
-	apiBase := strings.TrimRight(firstNonEmpty(s.gitConfig.GitLabAPIURL, "https://gitlab.com"), "/")
-	if err := validateHTTPURL(apiBase); err != nil {
-		return fmt.Errorf("invalid GitLab API URL: %w", err)
+type gitlabPRClient struct {
+	server   *Server
+	projBase string
+	owner    string
+	repo     string
+	token    string
+	client   *http.Client
+}
+
+func (g *gitlabPRClient) do(ctx context.Context, method, endpoint string, body any) ([]byte, int, error) {
+	var rdr io.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		rdr = bytes.NewReader(raw)
 	}
-	token := strings.TrimSpace(s.gitConfig.GitLabToken)
-	client := s.gitConfig.httpClient(15 * time.Second)
-
-	glReq := func(method, endpoint string, body any) ([]byte, int, error) {
-		var rdr io.Reader
-		if body != nil {
-			raw, _ := json.Marshal(body)
-			rdr = bytes.NewReader(raw)
-		}
-		hreq, err := http.NewRequestWithContext(ctx, method, endpoint, rdr)
-		if err != nil {
-			return nil, 0, err
-		}
-		hreq.Header.Set("PRIVATE-TOKEN", token)
-		if body != nil {
-			hreq.Header.Set("Content-Type", "application/json")
-		}
-		resp, err := client.Do(hreq)
-		if err != nil {
-			return nil, 0, err
-		}
-		rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		resp.Body.Close()
-		return rawBody, resp.StatusCode, nil
+	hreq, err := http.NewRequestWithContext(ctx, method, endpoint, rdr)
+	if err != nil {
+		return nil, 0, err
 	}
-
-	projPath := url.PathEscape(owner + "/" + repo)
-	projBase := fmt.Sprintf("%s/api/v4/projects/%s", apiBase, projPath)
-
-	// 1. Default branch.
-	defaultBranch := "main"
-	if raw, code, err := glReq(http.MethodGet, projBase, nil); err == nil && code == http.StatusOK {
-		var meta struct {
-			DefaultBranch string `json:"default_branch"`
-		}
-		if json.Unmarshal(raw, &meta) == nil && meta.DefaultBranch != "" {
-			defaultBranch = meta.DefaultBranch
-		}
+	hreq.Header.Set("PRIVATE-TOKEN", g.token)
+	if body != nil {
+		hreq.Header.Set("Content-Type", "application/json")
 	}
+	resp, err := g.client.Do(hreq)
+	if err != nil {
+		return nil, 0, err
+	}
+	rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	resp.Body.Close()
+	return rawBody, resp.StatusCode, nil
+}
 
-	// 2. Create branch (idempotent if branch already exists).
-	brURL := fmt.Sprintf("%s/repository/branches?branch=%s&ref=%s", projBase, url.QueryEscape(res.Branch), url.QueryEscape(defaultBranch))
-	brRaw, code, err := glReq(http.MethodPost, brURL, nil)
+func (g *gitlabPRClient) fetchDefaultBranch(ctx context.Context) string {
+	raw, code, err := g.do(ctx, http.MethodGet, g.projBase, nil)
+	if err != nil || code != http.StatusOK {
+		return "main"
+	}
+	var meta struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if json.Unmarshal(raw, &meta) == nil && meta.DefaultBranch != "" {
+		return meta.DefaultBranch
+	}
+	return "main"
+}
+
+func (g *gitlabPRClient) ensureBranch(ctx context.Context, defaultBranch, branch string) error {
+	brURL := fmt.Sprintf("%s/repository/branches?branch=%s&ref=%s", g.projBase, url.QueryEscape(branch), url.QueryEscape(defaultBranch))
+	brRaw, code, err := g.do(ctx, http.MethodPost, brURL, nil)
 	if err != nil {
 		return fmt.Errorf("gitlab create branch: %w", err)
 	}
-	if code != http.StatusCreated && code != http.StatusOK && !(code == http.StatusBadRequest && strings.Contains(strings.ToLower(string(brRaw)), "already exists")) {
+	alreadyExists := code == http.StatusBadRequest && strings.Contains(strings.ToLower(string(brRaw)), "already exists")
+	if code != http.StatusCreated && code != http.StatusOK && !alreadyExists {
 		return fmt.Errorf("gitlab create branch returned HTTP %d: %s", code, truncateStr(string(brRaw), 200))
 	}
+	return nil
+}
 
-	// 3. Fetch file if needed, patch deterministically, commit.
+func (g *gitlabPRClient) fetchFile(ctx context.Context, path, branch string) (string, bool) {
+	endpoint := fmt.Sprintf("%s/repository/files/%s?ref=%s", g.projBase, url.PathEscape(path), url.QueryEscape(branch))
+	raw, fcode, ferr := g.do(ctx, http.MethodGet, endpoint, nil)
+	if ferr != nil || fcode != http.StatusOK {
+		return "", false
+	}
+	var gf struct {
+		Content string `json:"content"`
+	}
+	if json.Unmarshal(raw, &gf) != nil || gf.Content == "" {
+		return "", true
+	}
+	dec, derr := base64.StdEncoding.DecodeString(strings.ReplaceAll(gf.Content, "\n", ""))
+	if derr != nil {
+		return "", true
+	}
+	return string(dec), true
+}
+
+func (g *gitlabPRClient) commitManifestPatch(ctx context.Context, req RemediationPRRequest, res *RemediationPRResponse) error {
 	targetPath := res.ManifestPath
-	fileContent := req.ManifestContent
-	fileExists := false
-	if raw, fcode, ferr := glReq(http.MethodGet, fmt.Sprintf("%s/repository/files/%s?ref=%s", projBase, url.PathEscape(targetPath), url.QueryEscape(res.Branch)), nil); ferr == nil && fcode == http.StatusOK {
-		fileExists = true
-		var gf struct {
-			Content string `json:"content"`
-		}
-		if json.Unmarshal(raw, &gf) == nil && fileContent == "" && gf.Content != "" {
-			if dec, derr := base64.StdEncoding.DecodeString(strings.ReplaceAll(gf.Content, "\n", "")); derr == nil {
-				fileContent = string(dec)
-			}
-		}
-	}
+	fetchedContent, fileExists := g.fetchFile(ctx, targetPath, res.Branch)
+	fileContent := firstNonEmpty(req.ManifestContent, fetchedContent)
 
-	var commitContent string
-	if fileContent != "" {
-		patchedStr, diffStr, changed := patchManifestDeterministic(targetPath, fileContent, res.PackageName, res.CurrentVersion, res.TargetVersion)
-		if changed {
-			commitContent = patchedStr
-			res.Patched = true
-			res.PatchedContent = sanitizeBotText(patchedStr)
-			res.UnifiedDiff = sanitizeBotText(diffStr)
-		}
-	}
+	commitContent := applyManifestPatchToResponse(targetPath, fileContent, res)
 	if commitContent == "" {
-		fbPath, fbContent := s.buildRenovateFallbackPatch(ctx, res.AppID, res.AppName, res.Environment, res.PackageName, res.CurrentVersion, res.TargetVersion, res.CVEID, "")
-		targetPath = fbPath
-		commitContent = fbContent
-		res.ManifestPath = fbPath
-		res.Patched = true
-		res.PatchedContent = sanitizeBotText(fbContent)
-		res.UnifiedDiff = sanitizeBotText(buildUnifiedDiff(fbPath, "", fbContent))
-		if _, fcode, ferr := glReq(http.MethodGet, fmt.Sprintf("%s/repository/files/%s?ref=%s", projBase, url.PathEscape(targetPath), url.QueryEscape(res.Branch)), nil); ferr == nil && fcode == http.StatusOK {
-			fileExists = true
-		} else {
-			fileExists = false
-		}
+		targetPath, commitContent = g.server.applyRenovateFallbackToResponse(ctx, res)
+		_, fileExists = g.fetchFile(ctx, targetPath, res.Branch)
 	}
 
 	action := "create"
 	if fileExists {
 		action = "update"
 	}
-	commitRaw, code, err := glReq(http.MethodPost, projBase+"/repository/commits", map[string]any{
+	commitRaw, code, err := g.do(ctx, http.MethodPost, g.projBase+"/repository/commits", map[string]any{
 		"branch":         res.Branch,
 		"commit_message": fmt.Sprintf("fix(security): upgrade %s to %s (%s)", res.PackageName, res.TargetVersion, firstNonEmpty(res.CVEID, "karon")),
 		"actions": []map[string]string{
@@ -854,36 +939,14 @@ func (s *Server) executeGitLabRemediationPR(ctx context.Context, owner, repo str
 	if code < 200 || code >= 300 {
 		return fmt.Errorf("gitlab commit manifest returned HTTP %d: %s", code, truncateStr(string(commitRaw), 200))
 	}
+	return nil
+}
 
-	// 4. Idempotently update existing open MR or create a new MR (never auto-merge).
-	listURL := fmt.Sprintf("%s/merge_requests?state=opened&source_branch=%s", projBase, url.QueryEscape(res.Branch))
-	if listRaw, lcode, lerr := glReq(http.MethodGet, listURL, nil); lerr == nil && lcode == http.StatusOK {
-		var existingMRs []struct {
-			IID    int    `json:"iid"`
-			WebURL string `json:"web_url"`
-		}
-		if json.Unmarshal(listRaw, &existingMRs) == nil && len(existingMRs) > 0 {
-			mrIID := existingMRs[0].IID
-			updRaw, ucode, uerr := glReq(http.MethodPut, fmt.Sprintf("%s/merge_requests/%d", projBase, mrIID), map[string]string{
-				"title":       res.Title,
-				"description": res.Body,
-			})
-			if uerr != nil {
-				return fmt.Errorf("gitlab update existing MR: %w", uerr)
-			}
-			if ucode < 200 || ucode >= 300 {
-				return fmt.Errorf("gitlab update MR returned HTTP %d: %s", ucode, truncateStr(string(updRaw), 200))
-			}
-			res.Mode = "live"
-			res.PRNumber = mrIID
-			res.PRURL = existingMRs[0].WebURL
-			res.UpdatedExistingPR = true
-			res.Note = fmt.Sprintf("Updated existing GitLab MR !%d on %s/%s (idempotent; human merge required).", mrIID, owner, repo)
-			return nil
-		}
+func (g *gitlabPRClient) upsertMergeRequest(ctx context.Context, defaultBranch string, res *RemediationPRResponse) error {
+	if updated, err := g.tryUpdateExistingMR(ctx, res); err != nil || updated {
+		return err
 	}
-
-	createRaw, code, err := glReq(http.MethodPost, projBase+"/merge_requests", map[string]any{
+	createRaw, code, err := g.do(ctx, http.MethodPost, g.projBase+"/merge_requests", map[string]any{
 		"source_branch": res.Branch,
 		"target_branch": defaultBranch,
 		"title":         res.Title,
@@ -905,8 +968,64 @@ func (s *Server) executeGitLabRemediationPR(ctx context.Context, owner, repo str
 	res.Mode = "live"
 	res.PRURL = glMR.WebURL
 	res.PRNumber = glMR.IID
-	res.Note = fmt.Sprintf("Opened GitLab MR !%d on %s/%s (human review & merge required).", glMR.IID, owner, repo)
+	res.Note = fmt.Sprintf("Opened GitLab MR !%d on %s/%s (human review & merge required).", glMR.IID, g.owner, g.repo)
 	return nil
+}
+
+func (g *gitlabPRClient) tryUpdateExistingMR(ctx context.Context, res *RemediationPRResponse) (bool, error) {
+	listURL := fmt.Sprintf("%s/merge_requests?state=opened&source_branch=%s", g.projBase, url.QueryEscape(res.Branch))
+	listRaw, lcode, lerr := g.do(ctx, http.MethodGet, listURL, nil)
+	if lerr != nil || lcode != http.StatusOK {
+		return false, nil
+	}
+	var existingMRs []struct {
+		IID    int    `json:"iid"`
+		WebURL string `json:"web_url"`
+	}
+	if json.Unmarshal(listRaw, &existingMRs) != nil || len(existingMRs) == 0 {
+		return false, nil
+	}
+	mrIID := existingMRs[0].IID
+	updRaw, ucode, uerr := g.do(ctx, http.MethodPut, fmt.Sprintf("%s/merge_requests/%d", g.projBase, mrIID), map[string]string{
+		"title":       res.Title,
+		"description": res.Body,
+	})
+	if uerr != nil {
+		return false, fmt.Errorf("gitlab update existing MR: %w", uerr)
+	}
+	if ucode < 200 || ucode >= 300 {
+		return false, fmt.Errorf("gitlab update MR returned HTTP %d: %s", ucode, truncateStr(string(updRaw), 200))
+	}
+	res.Mode = "live"
+	res.PRNumber = mrIID
+	res.PRURL = existingMRs[0].WebURL
+	res.UpdatedExistingPR = true
+	res.Note = fmt.Sprintf("Updated existing GitLab MR !%d on %s/%s (idempotent; human merge required).", mrIID, g.owner, g.repo)
+	return true, nil
+}
+
+func (s *Server) executeGitLabRemediationPR(ctx context.Context, owner, repo string, req RemediationPRRequest, res *RemediationPRResponse) error {
+	apiBase := strings.TrimRight(firstNonEmpty(s.gitConfig.GitLabAPIURL, "https://gitlab.com"), "/")
+	if err := validateHTTPURL(apiBase); err != nil {
+		return fmt.Errorf("invalid GitLab API URL: %w", err)
+	}
+	projPath := url.PathEscape(owner + "/" + repo)
+	gl := &gitlabPRClient{
+		server:   s,
+		projBase: fmt.Sprintf("%s/api/v4/projects/%s", apiBase, projPath),
+		owner:    owner,
+		repo:     repo,
+		token:    strings.TrimSpace(s.gitConfig.GitLabToken),
+		client:   s.gitConfig.httpClient(15 * time.Second),
+	}
+	defaultBranch := gl.fetchDefaultBranch(ctx)
+	if err := gl.ensureBranch(ctx, defaultBranch, res.Branch); err != nil {
+		return err
+	}
+	if err := gl.commitManifestPatch(ctx, req, res); err != nil {
+		return err
+	}
+	return gl.upsertMergeRequest(ctx, defaultBranch, res)
 }
 
 func escapeRepoFilePath(p string) string {
