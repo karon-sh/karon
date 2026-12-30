@@ -15,8 +15,9 @@ Karon is designed to sit cleanly inside your existing engineering, security, ITS
 | **Slack & Microsoft Teams (Two-Way SOC & Fix Bot + Alerts)** | Real-time KEV/Shadow/TLS/mTLS alerts, weekly digests (`--digest-interval=168h`), and **two-way Interactive Zero-Day SOC & Fix Bot** (`/api/v1/bots/slack/*`, `/api/v1/bots/teams/events`) with `/karon` triage, 1-click Fix PR / Draft OpenVEX / Draft Incident buttons & Adaptive Cards 1.4 | `KARON_SLACK_SIGNING_SECRET`, `KARON_SLACK_BOT_TOKEN`, `KARON_SLACK_WEBHOOK_URL`, `KARON_SOC_BOT_CHANNEL_SCOPES`, `KARON_TEAMS_HMAC_SECRET`, `KARON_TEAMS_WEBHOOK_URL` | Signed Two-Way Bot & Outbound Webhook |
 | **GitHub / GitLab Remediation PR Bot** | Deterministic 1-click & opt-in event-triggered Fix PRs (`POST /api/v1/remediation/pr`) from Top-3 Fixes & Slack buttons (human merge required, optional BYO-LLM / Ollama) | `KARON_PR_BOT_ALLOWED_REPOS`, `KARON_GITHUB_TOKEN`, `KARON_GITLAB_TOKEN`, optional `KARON_LLM_*` | Scoped Branch & PR Only |
 | **ServiceNow (Bidirectional CMDB & ITSM)** | Pulls authoritative CMDB metadata (`team`/`owner`/`business_unit`/`criticality`), idempotent `cmdb_ci_appl` + `incident` upsert, and auto-resolves cleared CVEs (`--servicenow-sync-interval`) | `KARON_SERVICENOW_INSTANCE`, `_USER`, `_PASSWORD` | Bidirectional Table API |
-| **Jira Remediation Epics** | Idempotent Jira epics (`POST /api/v1/integrations/jira/sync`) embedding live Renovate + Claude Code + Copilot fix prompts | `KARON_JIRA_URL`, `_EMAIL`, `_TOKEN`, `_PROJECT` | Jira REST API |
-| **PagerDuty (Events API v2)** | Deterministic `karon-kev::<app>::<cve>` P1 KEV escalations with per-team routing (`POST /api/v1/integrations/pagerduty/trigger`) | `KARON_PAGERDUTY_ROUTING_KEY` | Events API v2 |
+| **Jira Remediation Epics** | Idempotent Jira epics/tasks (`POST /api/v1/integrations/jira/sync`) via `/rest/api/3/search/jql` with team-managed `"Task"` fallback, embedding live Renovate + Claude Code + Copilot fix prompts | `KARON_JIRA_URL`, `_EMAIL`, `_TOKEN`, `_PROJECT`, optional `KARON_JIRA_ISSUE_TYPE` | Jira REST API |
+| **Linear Remediation Issues** | Idempotent GraphQL issue sync (`POST /api/v1/integrations/linear/sync`) deduplicated via `karon-dedup` markers, embedding Renovate + secret-free Claude Code & Copilot fix prompts | `KARON_LINEAR_API_KEY`, optional `KARON_LINEAR_TEAM_KEY`, `KARON_LINEAR_TEAM_ID`, `KARON_LINEAR_ENDPOINT` | Dry-Run Preview & Linear GraphQL API |
+| **PagerDuty (Events API v2)** | Deterministic `karon-kev::<app>::<cve>` P1 KEV escalations with per-team routing (`POST /api/v1/integrations/pagerduty/trigger`) | `KARON_PAGERDUTY_ROUTING_KEY`, optional `KARON_PAGERDUTY_EVENTS_URL` (EU: `https://events.eu.pagerduty.com/v2/enqueue`) | Events API v2 |
 | **SCIM 2.0 (Entra / Okta / Google)** | Dynamic group-to-RBAC sync (`karon-admin`, `karon-team-<slug>`) & instant `active=false` deprovisioning (`/scim/v2/Users`, `/Groups`) | `KARON_SCIM_TOKEN` | RFC 7643/7644 SCIM 2.0 |
 | **Multi-Enclave Federation & 1-Click mTLS** | Signed gzipped spoke-to-hub rollups (`POST /api/v1/federation/rollup`) & bootstrap mTLS enrollment + zero-restart rotation (`POST /api/v1/enrollment/*`) | `KARON_HUB_URL`, `KARON_HUB_SIGNING_SECRET`, `KARON_ENROLL_CA_CERT` | HMAC-SHA256 / PKI mTLS |
 | **DX (`getdx.com`)** | `GET /api/v1/scorecards` (`dx_catalog_preview`) + scheduled HA-locked `POST /api/v1/integrations/dx/sync` (`--dx-sync-interval`) | `KARON_READ_API_KEY`, `KARON_DX_API_TOKEN` | Catalog & Scorecards Sync |
@@ -508,3 +509,59 @@ curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/defectdojo/sy
 ```
 
 When `KARON_DEFECTDOJO_URL` and `KARON_DEFECTDOJO_API_KEY` are unset, Karon returns a dry-run count and preview metadata with zero outbound network calls. Outbound URLs enforce SSRF protection unless `KARON_DEFECTDOJO_ALLOW_PRIVATE_NET=true` is explicitly set.
+
+---
+
+## 16. Linear Remediation Issues (GraphQL Sync)
+
+Push idempotent, production-grounded remediation issues into Linear directly via GraphQL (`POST /api/v1/integrations/linear/sync`, zero external Go dependencies). Each issue maps apps with Critical CVEs to Priority `1` (Urgent) and High CVEs or EOL runtimes to Priority `2` (High), embedding a drop-in Mend Renovate `renovate.json` config plus secret-free Claude Code and GitHub Copilot fix prompts.
+
+### Configuration (`karon-server` Environment Variables)
+
+- `KARON_LINEAR_API_KEY`: Linear Personal API Key (sent as raw `Authorization: <API_KEY>` without `Bearer`). When unset, the endpoint runs in offline dry-run preview mode with zero outbound requests.
+- `KARON_LINEAR_TEAM_KEY`: Target Linear team key (e.g., `KAR`; defaults to `KAR`).
+- `KARON_LINEAR_TEAM_ID`: Optional direct Linear team UUID override (if omitted, Karon resolves the team UUID via GraphQL `teams` query).
+- `KARON_LINEAR_ENDPOINT`: Optional GraphQL endpoint override (defaults to `https://api.linear.app/graphql`; protected by Karon's SSRF guard against private/loopback targets).
+
+### Idempotent Dedup, RBAC Scoping & Usage
+
+- **Idempotency**: Every issue description starts with an HTML comment marker `<!-- karon-dedup: karon-app-<sanitized-id> -->`. Before creating issues, Karon queries open (non-completed, non-canceled) issues on the target team and updates existing matches in place via `issueUpdate` (0 duplicates across repeated runs).
+- **RBAC & Audit**: Requires an authorized AppSec/admin/team sync role (`POST /api/v1/integrations/linear/sync`), scopes applications strictly to the caller's RBAC teams, sanitizes ticket content before export, and logs `integration.linear.sync` to the SHA-256 SIEM audit stream.
+- **App Filtering**: Pass an optional `{"app_id": "<app-id>"}` JSON body (or `?app_id=<app-id>` query parameter) to scope sync to a single application.
+
+```bash
+export KARON_LINEAR_API_KEY="${LINEAR_PERSONAL_API_KEY}"
+export KARON_LINEAR_TEAM_KEY="KAR"
+
+# Sync all RBAC-accessible apps requiring Critical/High CVE or EOL remediation
+curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/linear/sync" \
+  -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{}' | jq '{live_connected, team_key, created_count, updated_count, sync_note}'
+
+# Scope sync to a single application (or run without KARON_LINEAR_API_KEY for dry-run preview)
+curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/linear/sync" \
+  -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"app_id": "checkout-api::prod"}' | jq '{live_connected, issues: (.issues | map({app_id, identifier, priority, status}))}'
+```
+
+---
+
+## 17. Jira Cloud / Data Center & PagerDuty (Events API v2)
+
+### Jira Remediation Epics (`POST /api/v1/integrations/jira/sync`)
+
+Configure `KARON_JIRA_URL`, `KARON_JIRA_EMAIL`, `KARON_JIRA_TOKEN`, `KARON_JIRA_PROJECT`, and optional `KARON_JIRA_ISSUE_TYPE` (default `"Epic"`).
+
+- **Jira Cloud v3 JQL Compatibility**: Karon queries existing open issues using `/rest/api/3/search/jql` (falling back to `/rest/api/2/search` only on HTTP `404` for legacy Jira Data Center / Server) and updates matches in place via `PUT /rest/api/2/issue/{key}` using label `karon-app-<sanitized-id>`.
+- **Team-Managed Board `"Task"` Fallback**: When `KARON_JIRA_ISSUE_TYPE` is not explicitly pinned and Jira Cloud rejects `"Epic"` with HTTP `400`, Karon automatically retries creation once with issue type `"Task"`.
+- Preview without credentials via `GET /api/v1/integrations/jira/preview` or sync live via `POST /api/v1/integrations/jira/sync`.
+
+### PagerDuty P1 CISA KEV Escalations (`POST /api/v1/integrations/pagerduty/trigger`)
+
+Configure `KARON_PAGERDUTY_ROUTING_KEY` (supports per-team routing keys) and optional `KARON_PAGERDUTY_EVENTS_URL`:
+
+- **US Region (default)**: `https://events.pagerduty.com/v2/enqueue`
+- **EU Service Region**: Set `KARON_PAGERDUTY_EVENTS_URL="https://events.eu.pagerduty.com/v2/enqueue"` for PagerDuty EU accounts (e.g., `*.eu.pagerduty.com`).
+- Events use deterministic `dedup_key` values (`karon-kev::<app>::<cve>`) so repeated triggers deduplicate cleanly inside PagerDuty without alert storms. Preview via `GET /api/v1/integrations/pagerduty/preview`.

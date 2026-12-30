@@ -12,6 +12,7 @@ type integrationConfigs struct {
 	dx              server.DXConfig
 	teams           server.TeamsConfig
 	jira            server.JiraConfig
+	linear          server.LinearConfig
 	pagerDuty       server.PagerDutyConfig
 	dependencyTrack server.DependencyTrackConfig
 	defectDojo      server.DefectDojoConfig
@@ -50,6 +51,12 @@ func buildIntegrationConfigs(getenv func(string) string) integrationConfigs {
 			APIToken:   getenv("KARON_JIRA_TOKEN"),
 			ProjectKey: getenv("KARON_JIRA_PROJECT"),
 			IssueType:  getenv("KARON_JIRA_ISSUE_TYPE"),
+		},
+		linear: server.LinearConfig{
+			APIKey:   getenv("KARON_LINEAR_API_KEY"),
+			TeamKey:  getenv("KARON_LINEAR_TEAM_KEY"),
+			TeamID:   getenv("KARON_LINEAR_TEAM_ID"),
+			Endpoint: getenv("KARON_LINEAR_ENDPOINT"),
 		},
 		pagerDuty: server.PagerDutyConfig{
 			RoutingKey: getenv("KARON_PAGERDUTY_ROUTING_KEY"),

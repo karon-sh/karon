@@ -2,7 +2,24 @@ package server
 
 import "net/http"
 
-// --- Enterprise Connectors & Operational Integration Handlers (Slack, ServiceNow, DX, Teams, Jira, PagerDuty) ---
+// --- Enterprise Connectors & Operational Integration Handlers (Slack, ServiceNow, DX, Teams, Jira, Linear, PagerDuty) ---
+
+func (s *Server) registerIntegrationRoutes() {
+	s.mux.HandleFunc("GET /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSlackDigest))
+	s.mux.HandleFunc("POST /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSendSlackDigest))
+	s.mux.HandleFunc("GET /api/v1/integrations/servicenow/preview", s.withReadAuth(s.handleServiceNowPreview))
+	s.mux.HandleFunc("POST /api/v1/integrations/servicenow/sync", s.withReadAuth(s.handleServiceNowSync))
+	s.mux.HandleFunc("POST /api/v1/integrations/dx/sync", s.withReadAuth(s.handleDXSync))
+	s.mux.HandleFunc("GET /api/v1/integrations/teams/digest", s.withReadAuth(s.handleTeamsDigest))
+	s.mux.HandleFunc("POST /api/v1/integrations/teams/digest", s.withReadAuth(s.handleSendTeamsDigest))
+	s.mux.HandleFunc("GET /api/v1/integrations/jira/preview", s.withReadAuth(s.handleJiraPreview))
+	s.mux.HandleFunc("POST /api/v1/integrations/jira/sync", s.withReadAuth(s.handleJiraSync))
+	s.mux.HandleFunc("POST /api/v1/integrations/linear/sync", s.withReadAuth(s.handleLinearSync))
+	s.mux.HandleFunc("GET /api/v1/integrations/pagerduty/preview", s.withReadAuth(s.handlePagerDutyPreview))
+	s.mux.HandleFunc("POST /api/v1/integrations/pagerduty/trigger", s.withReadAuth(s.handlePagerDutyTrigger))
+	s.mux.HandleFunc("POST /api/v1/integrations/dependency-track/sync", s.withReadAuth(s.handleDependencyTrackSync))
+	s.mux.HandleFunc("POST /api/v1/integrations/defectdojo/sync", s.withReadAuth(s.handleDefectDojoSync))
+}
 
 func (s *Server) handleSlackDigest(w http.ResponseWriter, r *http.Request) {
 	digest, err := s.store.BuildSlackDigestForAccess(r.Context(), s.webhookURL != "", s.accessContext(r))

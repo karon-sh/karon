@@ -308,3 +308,15 @@ func TestParseServerConfig_V220RollupsAndOTelFlags(t *testing.T) {
 		t.Fatalf("unexpected cli overrides: rollups=%v ttl=%s", cfgCLI.enableMaterializedRollups, cfgCLI.otelMetricsTTL)
 	}
 }
+
+func TestBuildIntegrationConfigs_LinearEnv(t *testing.T) {
+	integ := buildIntegrationConfigs(mapGetenv(map[string]string{
+		"KARON_LINEAR_API_KEY":  "lin_api_abc123",
+		"KARON_LINEAR_TEAM_KEY": "SEC",
+		"KARON_LINEAR_TEAM_ID":  "team-uuid-1",
+		"KARON_LINEAR_ENDPOINT": "https://api.linear.app/graphql",
+	}))
+	if !integ.linear.Enabled() || integ.linear.APIKey != "lin_api_abc123" || integ.linear.TeamKey != "SEC" || integ.linear.TeamID != "team-uuid-1" || integ.linear.Endpoint != "https://api.linear.app/graphql" {
+		t.Fatalf("unexpected linear integration config: %+v", integ.linear)
+	}
+}

@@ -105,6 +105,7 @@ type ServerOptions struct {
 	DX                   DXConfig             // Optional live DX (getdx.com) Web API credentials for catalog upsert
 	Teams                TeamsConfig           // Optional Microsoft Teams Adaptive Card webhook configuration
 	Jira                 JiraConfig            // Optional Jira remediation epic/issue sync configuration
+	Linear               LinearConfig          // Optional Linear GraphQL remediation issue sync configuration
 	PagerDuty            PagerDutyConfig       // Optional PagerDuty Events API v2 KEV escalation configuration
 	DependencyTrack      DependencyTrackConfig // Optional OWASP Dependency-Track CycloneDX BOM upload configuration
 	DefectDojo           DefectDojoConfig      // Optional OWASP DefectDojo SARIF import configuration
@@ -155,6 +156,7 @@ type Server struct {
 	dx                DXConfig
 	teams             TeamsConfig
 	jira              JiraConfig
+	linear            LinearConfig
 	pagerDuty         PagerDutyConfig
 	dependencyTrack   DependencyTrackConfig
 	defectDojo        DefectDojoConfig
@@ -282,6 +284,7 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		dx:               opts.DX,
 		teams:            opts.Teams,
 		jira:             opts.Jira,
+		linear:           opts.Linear,
 		pagerDuty:        opts.PagerDuty,
 		dependencyTrack:  opts.DependencyTrack,
 		defectDojo:       opts.DefectDojo,
@@ -447,19 +450,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/vex/drafts/{id}/reject", s.withReadAuth(s.handleRejectVEXDraft))
 	s.mux.HandleFunc("GET /api/v1/briefing", s.withReadAuth(s.handleBriefing))
 	s.mux.HandleFunc("GET /api/v1/briefing/diff", s.withReadAuth(s.handleBriefingDiff))
-	s.mux.HandleFunc("GET /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSlackDigest))
-	s.mux.HandleFunc("POST /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSendSlackDigest))
-	s.mux.HandleFunc("GET /api/v1/integrations/servicenow/preview", s.withReadAuth(s.handleServiceNowPreview))
-	s.mux.HandleFunc("POST /api/v1/integrations/servicenow/sync", s.withReadAuth(s.handleServiceNowSync))
-	s.mux.HandleFunc("POST /api/v1/integrations/dx/sync", s.withReadAuth(s.handleDXSync))
-	s.mux.HandleFunc("GET /api/v1/integrations/teams/digest", s.withReadAuth(s.handleTeamsDigest))
-	s.mux.HandleFunc("POST /api/v1/integrations/teams/digest", s.withReadAuth(s.handleSendTeamsDigest))
-	s.mux.HandleFunc("GET /api/v1/integrations/jira/preview", s.withReadAuth(s.handleJiraPreview))
-	s.mux.HandleFunc("POST /api/v1/integrations/jira/sync", s.withReadAuth(s.handleJiraSync))
-	s.mux.HandleFunc("GET /api/v1/integrations/pagerduty/preview", s.withReadAuth(s.handlePagerDutyPreview))
-	s.mux.HandleFunc("POST /api/v1/integrations/pagerduty/trigger", s.withReadAuth(s.handlePagerDutyTrigger))
-	s.mux.HandleFunc("POST /api/v1/integrations/dependency-track/sync", s.withReadAuth(s.handleDependencyTrackSync))
-	s.mux.HandleFunc("POST /api/v1/integrations/defectdojo/sync", s.withReadAuth(s.handleDefectDojoSync))
+	s.registerIntegrationRoutes()
 
 	// 1-Click Agent Enrollment & Automated mTLS Rotation
 	s.mux.HandleFunc("POST /api/v1/enrollment/tokens", s.withReadAuth(s.handleCreateEnrollmentToken))

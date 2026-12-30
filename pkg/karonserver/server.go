@@ -115,6 +115,10 @@ type (
 	DefectDojoConfig             = server.DefectDojoConfig
 	DefectDojoSyncRequest        = server.DefectDojoSyncRequest
 	DefectDojoSyncResponse       = server.DefectDojoSyncResponse
+	LinearConfig                 = server.LinearConfig
+	LinearSyncRequest            = server.LinearSyncRequest
+	LinearIssuePreview           = server.LinearIssuePreview
+	LinearSyncResponse           = server.LinearSyncResponse
 )
 
 func OpenStore(dbPathOrDSN string) (*Store, error) {

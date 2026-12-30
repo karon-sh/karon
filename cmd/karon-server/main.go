@@ -445,6 +445,7 @@ func buildServerRuntime(cfg *serverConfig, getenv func(string) string) (*serverR
 		DX:               integ.dx,
 		Teams:            integ.teams,
 		Jira:             integ.jira,
+		Linear:           integ.linear,
 		PagerDuty:        integ.pagerDuty,
 		DependencyTrack:  integ.dependencyTrack,
 		DefectDojo:       integ.defectDojo,
