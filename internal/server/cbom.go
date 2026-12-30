@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +22,9 @@ type CBOMSummary struct {
 	WeakTLSCount           int `json:"weak_tls_count"`
 	CryptoLibrariesCount   int `json:"crypto_libraries_count"`
 	QuantumReadinessScore  int `json:"quantum_readiness_score"`
+	HybridPQCCount         int `json:"hybrid_pqc_count,omitempty"`
+	LegacyFallbackCount    int `json:"legacy_fallback_count,omitempty"`
+	UnverifiedChainCount   int `json:"unverified_chain_count,omitempty"`
 }
 
 // CBOMAlgorithmBreakdown counts observed cryptographic key algorithms and key sizes.
@@ -113,9 +115,10 @@ func (s *Store) getCBOMReportWithData(ctx context.Context, acc AccessContext, pr
 	if err != nil {
 		return nil, err
 	}
+	tenantID := TenantFromContext(ctx)
+	s.mergeSnapshotTLSProperties(ctx, tenantID, certs)
 	report.Certificates = certs
 
-	tenantID := TenantFromContext(ctx)
 	report.CryptoLibraries = s.loadCBOMCryptoLibraries(ctx, tenantID, appByID, hostNameByID)
 
 	algoCounts := map[string]*CBOMAlgorithmBreakdown{}
@@ -316,18 +319,39 @@ func scoreCBOMCertificates(report *CBOMReport, certs []TLSCertView, appByID map[
 	readinessPoints := 0
 	for _, c := range certs {
 		qs := c.QuantumStatus
+		if qs == "" {
+			qs = classifyServerTLSViewQuantumStatus(c)
+		}
+		if c.LegacyTLSFallback {
+			qs = "weak_classic"
+		}
 		report.Summary.TotalCryptoAssets++
 		readinessPoints += addCBOMAssetScore(&report.Summary, qs, c.IsExpired || c.Status == "expired" || c.Status == "expiring_soon")
 		if c.IsExpired || c.Status == "expired" || c.Status == "expiring_soon" || c.Status == "warning" {
 			report.Summary.ExpiringCertsCount++
 		}
-		weakTLS := isServerWeakTLSVersion(c.TLSVersion)
+		weakTLS := isServerWeakTLSVersion(c.TLSVersion) || c.LegacyTLSFallback
 		if weakTLS {
 			report.Summary.WeakTLSCount++
 		}
-		pub, algoLabel := recordCBOMCertAlgo(algoCounts, c, qs)
-		if qs != "quantum_safe" || c.IsExpired || weakTLS {
-			*migrations = append(*migrations, buildCertPriorityMigration(c, appByID[c.AppID], expByApp[c.AppID], pub, algoLabel, qs, weakTLS))
+		if c.LegacyTLSFallback {
+			report.Summary.LegacyFallbackCount++
+		}
+		if c.HybridPQC && qs == "quantum_safe" {
+			report.Summary.HybridPQCCount++
+		}
+		chainFailed := isCertChainVerificationFailed(c)
+		if chainFailed {
+			report.Summary.UnverifiedChainCount++
+		}
+		algoStatus := qs
+		if c.HybridPQC && qs == "quantum_safe" {
+			algoStatus = classifyServerQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, c.SignatureAlgo, c.WeakAlgo, "")
+			recordCBOMCertKeyExchange(algoCounts, c)
+		}
+		pub, algoLabel := recordCBOMCertAlgo(algoCounts, c, algoStatus)
+		if qs != "quantum_safe" || c.IsExpired || weakTLS || chainFailed {
+			*migrations = append(*migrations, buildCertPriorityMigration(c, appByID[c.AppID], expByApp[c.AppID], pub, algoLabel, qs, weakTLS, chainFailed))
 		}
 	}
 	return readinessPoints
@@ -372,7 +396,7 @@ func recordCBOMCertAlgo(algoCounts map[string]*CBOMAlgorithmBreakdown, c TLSCert
 	return pub, algoLabel
 }
 
-func buildCertPriorityMigration(c TLSCertView, app AppSummary, rawExp, pub, algoLabel, qs string, weakTLS bool) cbomScoredMigration {
+func buildCertPriorityMigration(c TLSCertView, app AppSummary, rawExp, pub, algoLabel, qs string, weakTLS, chainFailed bool) cbomScoredMigration {
 	exp := firstNonEmpty(rawExp, "local-only")
 	score := 0
 	sev := "MEDIUM"
@@ -384,6 +408,16 @@ func buildCertPriorityMigration(c TLSCertView, app AppSummary, rawExp, pub, algo
 		sev = "CRITICAL"
 		reasons = append(reasons, weakClassicCertReasons(c, pub, weakTLS)...)
 		rec = "Immediately re-issue with ECDSA P-256/P-384 or RSA >= 2048 + SHA-256 and disable TLS 1.0/1.1"
+	}
+	if chainFailed {
+		score += 220
+		if sev == "MEDIUM" {
+			sev = "HIGH"
+		}
+		reasons = append(reasons, fmt.Sprintf("Unverified TLS trust-anchor chain (%s)", firstNonEmpty(c.ChainError, "invalid_chain")))
+		if qs == "quantum_safe" {
+			rec = "Install a valid CA-signed certificate chain and remove untrusted or self-signed leaf certificates"
+		}
 	}
 	if c.IsExpired || c.Status == "expired" {
 		score += 250
@@ -420,6 +454,9 @@ func buildCertPriorityMigration(c TLSCertView, app AppSummary, rawExp, pub, algo
 	if c.TLSVersion != "" {
 		currCrypto += " / " + c.TLSVersion
 	}
+	if c.KeyExchangeGroup != "" {
+		currCrypto += " / " + c.KeyExchangeGroup
+	}
 	return cbomScoredMigration{
 		score: score,
 		item: CBOMPriorityMigration{
@@ -442,7 +479,9 @@ func weakClassicCertReasons(c TLSCertView, pub string, weakTLS bool) []string {
 	if c.WeakAlgo || isServerWeakSigAlgo(strings.ToUpper(c.SignatureAlgo)) {
 		reasons = append(reasons, fmt.Sprintf("Weak signature algorithm (%s)", firstNonEmpty(c.SignatureAlgo, "SHA1/MD5")))
 	}
-	if weakTLS {
+	if c.LegacyTLSFallback {
+		reasons = append(reasons, fmt.Sprintf("Accepts deprecated fallback protocol (%s)", firstNonEmpty(c.LegacyTLSVersion, "TLS 1.0/1.1")))
+	} else if weakTLS {
 		reasons = append(reasons, fmt.Sprintf("Deprecated TLS protocol (%s)", c.TLSVersion))
 	}
 	return reasons
@@ -632,213 +671,4 @@ func buildAppCBOMComponents(certs []TLSCertView, comps []ComponentView) []model.
 		add(buildCBOMComponentFromCryptoLib(lib))
 	}
 	return out
-}
-
-func buildCBOMComponentsFromCerts(certs []TLSCertView) []model.CycloneDXComponent {
-	var out []model.CycloneDXComponent
-	seen := map[string]bool{}
-	add := func(c model.CycloneDXComponent) {
-		if c.BOMRef != "" {
-			if seen[c.BOMRef] {
-				return
-			}
-			seen[c.BOMRef] = true
-		}
-		out = append(out, c)
-	}
-
-	for _, c := range certs {
-		pub := strings.TrimSpace(c.PublicKeyAlgo)
-		if pub == "" {
-			pub = inferAlgoFromSignature(c.SignatureAlgo)
-		}
-		qs := c.QuantumStatus
-		if qs == "" {
-			qs = classifyServerQuantumStatus(pub, c.KeySizeBits, c.SignatureAlgo, c.WeakAlgo, c.TLSVersion)
-		}
-
-		// Public-key algorithm asset
-		algoName := pub
-		if c.KeySizeBits > 0 {
-			algoName = fmt.Sprintf("%s-%d", pub, c.KeySizeBits)
-		}
-		if algoName == "" {
-			algoName = "UNKNOWN"
-		}
-		pubRef := fmt.Sprintf("cbom:algo:%s", sanitizeCBOMToken(strings.ToLower(algoName)))
-		paramSet := ""
-		if c.KeySizeBits > 0 {
-			paramSet = strconv.Itoa(c.KeySizeBits)
-		}
-		add(model.CycloneDXComponent{
-			BOMRef:  pubRef,
-			Type:    "cryptographic-asset",
-			Name:    algoName,
-			Version: paramSet,
-			CryptoProperties: &model.CycloneDXCryptoProperties{
-				AssetType: "algorithm",
-				AlgorithmProperties: &model.CycloneDXAlgorithmProperties{
-					Primitive:                serverCBOMPrimitiveForAlgo(pub),
-					ParameterSetIdentifier:   paramSet,
-					CryptoFunctions:          serverCBOMFunctionsForAlgo(pub),
-					ClassicalSecurityLevel:   serverCBOMClassicalLevel(pub, c.KeySizeBits),
-					NistQuantumSecurityLevel: serverCBOMNISTQuantumLevel(pub, c.KeySizeBits),
-				},
-			},
-			Properties: []model.CycloneDXProperty{
-				{Name: "karon:ecosystem", Value: "cbom"},
-				{Name: "karon:cbom_asset_type", Value: "algorithm"},
-				{Name: "karon:quantum_status", Value: qs},
-			},
-		})
-
-		// Signature algorithm asset
-		sigRef := ""
-		if strings.TrimSpace(c.SignatureAlgo) != "" {
-			sigRef = fmt.Sprintf("cbom:sig:%s", sanitizeCBOMToken(strings.ToLower(c.SignatureAlgo)))
-			sigQS := "quantum_vulnerable"
-			if c.WeakAlgo || isServerWeakSigAlgo(strings.ToUpper(c.SignatureAlgo)) {
-				sigQS = "weak_classic"
-			} else if isServerPQCAlgorithm(strings.ToUpper(c.SignatureAlgo)) {
-				sigQS = "quantum_safe"
-			}
-			add(model.CycloneDXComponent{
-				BOMRef: sigRef,
-				Type:   "cryptographic-asset",
-				Name:   c.SignatureAlgo,
-				CryptoProperties: &model.CycloneDXCryptoProperties{
-					AssetType: "algorithm",
-					AlgorithmProperties: &model.CycloneDXAlgorithmProperties{
-						Primitive:       "signature",
-						CryptoFunctions: []string{"sign", "verify"},
-					},
-				},
-				Properties: []model.CycloneDXProperty{
-					{Name: "karon:ecosystem", Value: "cbom"},
-					{Name: "karon:cbom_asset_type", Value: "algorithm"},
-					{Name: "karon:quantum_status", Value: sigQS},
-				},
-			})
-		}
-
-		// Certificate asset
-		certName := firstNonEmpty(c.SubjectCN, "tls-certificate")
-		certRef := fmt.Sprintf("cbom:cert:%s:%s:%d:%s",
-			sanitizeCBOMToken(strings.ToLower(c.AppID)),
-			sanitizeCBOMToken(strings.ToLower(certName)),
-			c.Port,
-			sanitizeCBOMToken(c.NotAfter))
-		certProps := []model.CycloneDXProperty{
-			{Name: "karon:ecosystem", Value: "cbom"},
-			{Name: "karon:cbom_asset_type", Value: "certificate"},
-			{Name: "karon:quantum_status", Value: qs},
-			{Name: "karon:app_id", Value: c.AppID},
-			{Name: "karon:hostname", Value: c.Hostname},
-		}
-		if pub != "" {
-			certProps = append(certProps, model.CycloneDXProperty{Name: "karon:public_key_algo", Value: pub})
-		}
-		if c.KeySizeBits > 0 {
-			certProps = append(certProps, model.CycloneDXProperty{Name: "karon:key_size_bits", Value: strconv.Itoa(c.KeySizeBits)})
-		}
-		add(model.CycloneDXComponent{
-			BOMRef:  certRef,
-			Type:    "cryptographic-asset",
-			Name:    certName,
-			Version: algoName,
-			CryptoProperties: &model.CycloneDXCryptoProperties{
-				AssetType: "certificate",
-				CertificateProperties: &model.CycloneDXCertificateProperties{
-					SubjectName:           c.SubjectCN,
-					IssuerName:            c.Issuer,
-					NotValidBefore:        c.NotBefore,
-					NotValidAfter:         c.NotAfter,
-					SignatureAlgorithmRef: sigRef,
-					SubjectPublicKeyRef:   pubRef,
-				},
-			},
-			Properties: certProps,
-		})
-
-		// TLS Protocol asset
-		if strings.TrimSpace(c.TLSVersion) != "" {
-			protoVer := serverNormalizeTLSVersion(c.TLSVersion)
-			var suites []model.CycloneDXCipherSuite
-			if strings.TrimSpace(c.CipherSuite) != "" {
-				suites = []model.CycloneDXCipherSuite{{Name: c.CipherSuite}}
-			}
-			protoQS := "quantum_vulnerable"
-			if isServerWeakTLSVersion(c.TLSVersion) {
-				protoQS = "weak_classic"
-			}
-			protoRef := fmt.Sprintf("cbom:protocol:tls-%s:%s:%d:%s",
-				sanitizeCBOMToken(protoVer),
-				sanitizeCBOMToken(strings.ToLower(c.AppID)),
-				c.Port,
-				sanitizeCBOMToken(strings.ToLower(c.CipherSuite)))
-			add(model.CycloneDXComponent{
-				BOMRef:  protoRef,
-				Type:    "cryptographic-asset",
-				Name:    c.TLSVersion,
-				Version: protoVer,
-				CryptoProperties: &model.CycloneDXCryptoProperties{
-					AssetType: "protocol",
-					ProtocolProperties: &model.CycloneDXProtocolProperties{
-						Type:         "tls",
-						Version:      protoVer,
-						CipherSuites: suites,
-					},
-				},
-				Properties: []model.CycloneDXProperty{
-					{Name: "karon:ecosystem", Value: "cbom"},
-					{Name: "karon:cbom_asset_type", Value: "protocol"},
-					{Name: "karon:quantum_status", Value: protoQS},
-					{Name: "karon:app_id", Value: c.AppID},
-					{Name: "karon:hostname", Value: c.Hostname},
-				},
-			})
-		}
-	}
-	return out
-}
-
-func buildCBOMComponentFromCryptoLib(lib CBOMCryptoLibrary) model.CycloneDXComponent {
-	ref := fmt.Sprintf("cbom:lib:%s@%s:%s",
-		sanitizeCBOMToken(strings.ToLower(lib.Name)),
-		sanitizeCBOMToken(lib.Version),
-		sanitizeCBOMToken(strings.ToLower(lib.AppID)))
-	props := []model.CycloneDXProperty{
-		{Name: "karon:ecosystem", Value: "cbom"},
-		{Name: "karon:cbom_asset_type", Value: "related-crypto-material"},
-		{Name: "karon:crypto_library", Value: lib.Family},
-		{Name: "karon:quantum_status", Value: lib.QuantumStatus},
-		{Name: "karon:app_id", Value: lib.AppID},
-		{Name: "karon:hostname", Value: lib.Hostname},
-	}
-	if lib.PURL != "" {
-		props = append(props, model.CycloneDXProperty{Name: "karon:crypto_library_purl", Value: lib.PURL})
-	}
-	if lib.LoadedInMemory {
-		props = append(props, model.CycloneDXProperty{Name: "karon:loaded_in_memory", Value: "true"})
-	}
-	if lib.PQCProvider != "" {
-		props = append(props, model.CycloneDXProperty{Name: "karon:pqc_provider", Value: lib.PQCProvider})
-	}
-	if lib.PQCFFI {
-		props = append(props, model.CycloneDXProperty{Name: "karon:pqc_ffi", Value: "true"})
-	}
-	if len(lib.PQCAlgorithms) > 0 {
-		props = append(props, model.CycloneDXProperty{Name: "karon:pqc_algorithms", Value: strings.Join(lib.PQCAlgorithms, ",")})
-	}
-	return model.CycloneDXComponent{
-		BOMRef:  ref,
-		Type:    "cryptographic-asset",
-		Name:    lib.Name,
-		Version: lib.Version,
-		PURL:    lib.PURL,
-		CryptoProperties: &model.CycloneDXCryptoProperties{
-			AssetType: "related-crypto-material",
-		},
-		Properties: props,
-	}
 }

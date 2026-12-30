@@ -487,7 +487,7 @@ func TestV210DeepHardening_LinuxSSHDWeakConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfgA := filepath.Join(dirA, "sshd_config")
-		if err := os.WriteFile(cfgA, []byte("Include sshd_config.d/*.conf\nPermitRootLogin no\n"), 0o600); err != nil {
+		if err := os.WriteFile(cfgA, []byte("Include sshd_config.d/*.conf\nPermitRootLogin no\nPasswordAuthentication no\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		hitsA := findFindingsByCheck(AuditDeepHardening(host, []model.ProcessInfo{sshdPublic}, DeepHardeningOptions{SSHDConfigPath: cfgA}), "linux-sshd-weak-config")
@@ -497,7 +497,7 @@ func TestV210DeepHardening_LinuxSSHDWeakConfig(t *testing.T) {
 
 		// Case B: Global 'no' BEFORE Include -> global 'no' wins over included 'yes'!
 		cfgB := filepath.Join(dirA, "sshd_config_after")
-		if err := os.WriteFile(cfgB, []byte("PermitRootLogin no\nInclude sshd_config.d/*.conf\n"), 0o600); err != nil {
+		if err := os.WriteFile(cfgB, []byte("PermitRootLogin no\nPasswordAuthentication no\nInclude sshd_config.d/*.conf\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		hitsB := findFindingsByCheck(AuditDeepHardening(host, []model.ProcessInfo{sshdPublic}, DeepHardeningOptions{SSHDConfigPath: cfgB}), "linux-sshd-weak-config")
@@ -583,7 +583,7 @@ func TestV210DeepHardening_LinuxSSHDWeakConfig(t *testing.T) {
 			_ = os.WriteFile(filepath.Join(drop64, fmt.Sprintf("%03d.conf", i)), []byte(content), 0o600)
 		}
 		cfg64 := filepath.Join(dir64, "sshd_config")
-		_ = os.WriteFile(cfg64, []byte("Include sshd_config.d/*.conf\n"), 0o600)
+		_ = os.WriteFile(cfg64, []byte("PasswordAuthentication no\nInclude sshd_config.d/*.conf\n"), 0o600)
 		if hits64 := findFindingsByCheck(AuditDeepHardening(host, []model.ProcessInfo{sshdPublic}, DeepHardeningOptions{SSHDConfigPath: cfg64}), "linux-sshd-weak-config"); len(hits64) != 0 {
 			t.Fatalf("65th file must be skipped by 64-file cap, got %+v", hits64)
 		}
@@ -600,7 +600,7 @@ func TestV210DeepHardening_LinuxSSHDWeakConfig(t *testing.T) {
 	t.Run("posture_wiring_via_sshd_dash_f_flag", func(t *testing.T) {
 		dir := t.TempDir()
 		cfgPath := filepath.Join(dir, "custom_sshd_config")
-		_ = os.WriteFile(cfgPath, []byte("PermitRootLogin yes\n"), 0o600)
+		_ = os.WriteFile(cfgPath, []byte("PermitRootLogin yes\nPasswordAuthentication no\n"), 0o600)
 		p := sshdPublic
 		p.Cmdline = "/usr/sbin/sshd -D -f " + cfgPath
 		findings := AuditProcessPosture(host, []model.ProcessInfo{p})

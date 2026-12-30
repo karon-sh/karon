@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Snapshot is the periodic inventory report submitted by karon-agent to karon-server.
 type Snapshot struct {
@@ -118,11 +121,21 @@ type TLSCertInfo struct {
 	Status          string `json:"status"` // expired, expiring_soon, warning, valid
 	ProcessName     string `json:"process_name,omitempty"`
 	ServedDir       string `json:"served_dir,omitempty"`
-	PublicKeyAlgo   string `json:"public_key_algo,omitempty"` // RSA, ECDSA, Ed25519, DSA, ML-DSA, UNKNOWN
-	KeySizeBits     int    `json:"key_size_bits,omitempty"`   // e.g. 1024, 2048, 4096, 256, 384
-	TLSVersion      string `json:"tls_version,omitempty"`     // e.g. TLS 1.3, TLS 1.2, TLS 1.1, TLS 1.0
-	CipherSuite     string `json:"cipher_suite,omitempty"`    // e.g. TLS_AES_256_GCM_SHA384
-	QuantumStatus   string `json:"quantum_status,omitempty"`  // quantum_safe, quantum_vulnerable, weak_classic
+	PublicKeyAlgo            string `json:"public_key_algo,omitempty"`            // RSA, ECDSA, Ed25519, DSA, ML-DSA, UNKNOWN
+	KeySizeBits              int    `json:"key_size_bits,omitempty"`              // e.g. 1024, 2048, 4096, 256, 384
+	TLSVersion               string `json:"tls_version,omitempty"`                // e.g. TLS 1.3, TLS 1.2, TLS 1.1, TLS 1.0
+	CipherSuite              string `json:"cipher_suite,omitempty"`               // e.g. TLS_AES_256_GCM_SHA384
+	QuantumStatus            string `json:"quantum_status,omitempty"`             // quantum_safe, quantum_vulnerable, weak_classic
+	KeyExchangeGroup         string `json:"key_exchange_group,omitempty"`         // e.g. X25519MLKEM768, X25519, P-256, P-384, P-521
+	HybridPQC                bool   `json:"hybrid_pqc,omitempty"`                 // true when negotiated TLS key exchange uses hybrid PQC (e.g. X25519MLKEM768)
+	ChainVerified            bool   `json:"chain_verified,omitempty"`             // true when PeerCertificates verified against RootCAs / system trust store
+	ChainLength              int    `json:"chain_length,omitempty"`               // number of peer certificates presented in handshake
+	ChainError               string `json:"chain_error,omitempty"`                // sanitized reason: self_signed, expired, unknown_authority, hostname_mismatch, not_yet_valid, invalid_chain
+	LegacyTLSFallback        bool   `json:"legacy_tls_fallback,omitempty"`        // opt-in probe proved server accepts deprecated TLS 1.0 or TLS 1.1
+	LegacyTLSVersion         string `json:"legacy_tls_version,omitempty"`         // e.g. TLS 1.0 or TLS 1.1
+	ClassicalFallbackAllowed bool   `json:"classical_fallback_allowed,omitempty"` // opt-in probe proved hybrid PQC server allows classical non-PQC fallback
+	HopScope                 string `json:"hop_scope,omitempty"`                  // local_listener or east_west_hop
+	TargetHost               string `json:"target_host,omitempty"`                // target IP/host for east_west_hop probes (sanitized)
 }
 
 // ScannerInfo describes which SBOM extraction engines were used by the agent.
@@ -237,12 +250,50 @@ func (c CycloneDXComponent) PrimaryLicense() string {
 	return c.GetProperty("karon:license")
 }
 
-// MakeLicenseChoices constructs a standard CycloneDX 1.5 licenses[] array from an SPDX string.
+// MakeLicenseChoices constructs a standard CycloneDX 1.5/1.6 licenses[] array.
+// Compound SPDX expressions (OR/AND/WITH/parentheses) are emitted via the
+// CycloneDX `expression` field, non-SPDX custom strings via `license.name`,
+// and single SPDX identifiers via `license.id` for strict validator compatibility
+// (e.g., OWASP Dependency-Track).
 func MakeLicenseChoices(raw string) []CycloneDXLicenseChoice {
-	if raw == "" {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
 		return nil
 	}
-	return []CycloneDXLicenseChoice{{License: &CycloneDXLicense{ID: raw}}}
+	upper := strings.ToUpper(trimmed)
+	if strings.Contains(upper, " OR ") ||
+		strings.Contains(upper, " AND ") ||
+		strings.Contains(upper, " WITH ") ||
+		strings.ContainsAny(trimmed, "()") {
+		return []CycloneDXLicenseChoice{{Expression: trimmed}}
+	}
+	if !isLikelySPDXLicenseID(trimmed) {
+		return []CycloneDXLicenseChoice{{License: &CycloneDXLicense{Name: trimmed}}}
+	}
+	return []CycloneDXLicenseChoice{{License: &CycloneDXLicense{ID: trimmed}}}
+}
+
+var knownSPDXLicenseIDs = map[string]struct{}{
+	"0BSD": {}, "AFL-2.1": {}, "AFL-3.0": {}, "AGPL-1.0": {}, "AGPL-1.0-only": {}, "AGPL-1.0-or-later": {},
+	"AGPL-3.0": {}, "AGPL-3.0-only": {}, "AGPL-3.0-or-later": {}, "Apache-1.0": {}, "Apache-1.1": {}, "Apache-2.0": {},
+	"Artistic-1.0": {}, "Artistic-2.0": {}, "BlueOak-1.0.0": {}, "BSD-1-Clause": {}, "BSD-2-Clause": {},
+	"BSD-2-Clause-FreeBSD": {}, "BSD-2-Clause-Patent": {}, "BSD-3-Clause": {}, "BSD-3-Clause-Clear": {},
+	"BSD-4-Clause": {}, "BSL-1.0": {}, "BUSL-1.1": {}, "CC0-1.0": {}, "CC-BY-3.0": {}, "CC-BY-4.0": {},
+	"CC-BY-SA-3.0": {}, "CC-BY-SA-4.0": {}, "CDDL-1.0": {}, "CDDL-1.1": {}, "CPAL-1.0": {}, "CPL-1.0": {},
+	"Elastic-2.0": {}, "EPL-1.0": {}, "EPL-2.0": {}, "EUPL-1.1": {}, "EUPL-1.2": {}, "FTL": {},
+	"GPL-1.0": {}, "GPL-1.0-only": {}, "GPL-1.0-or-later": {}, "GPL-2.0": {}, "GPL-2.0-only": {}, "GPL-2.0-or-later": {},
+	"GPL-3.0": {}, "GPL-3.0-only": {}, "GPL-3.0-or-later": {}, "HPND": {}, "IPL-1.0": {}, "ISC": {},
+	"LGPL-2.0": {}, "LGPL-2.0-only": {}, "LGPL-2.0-or-later": {}, "LGPL-2.1": {}, "LGPL-2.1-only": {}, "LGPL-2.1-or-later": {},
+	"LGPL-3.0": {}, "LGPL-3.0-only": {}, "LGPL-3.0-or-later": {}, "Libpng": {}, "MIT": {}, "MIT-0": {},
+	"MPL-1.1": {}, "MPL-2.0": {}, "MS-PL": {}, "MS-RL": {}, "NCSA": {}, "OFL-1.1": {}, "OpenSSL": {},
+	"OSL-3.0": {}, "PHP-3.0": {}, "PHP-3.01": {}, "PostgreSQL": {}, "PSF-2.0": {}, "Python-2.0": {},
+	"Ruby": {}, "SSPL-1.0": {}, "Unlicense": {}, "UPL-1.0": {}, "Vim": {}, "W3C": {}, "WTFPL": {},
+	"X11": {}, "Zlib": {}, "ZPL-2.0": {}, "ZPL-2.1": {},
+}
+
+func isLikelySPDXLicenseID(s string) bool {
+	_, ok := knownSPDXLicenseIDs[s]
+	return ok
 }
 
 type CycloneDXProperty struct {

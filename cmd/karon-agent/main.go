@@ -56,8 +56,9 @@ type cliOptions struct {
 	CloudPaaSOnly   bool
 	ScanImage       string
 	PolicyFailOn    string
-	NetConntrack    bool
-	ProbeAIVRAM     bool
+	NetConntrack     bool
+	ProbeAIVRAM      bool
+	ProbeTLSFallback bool
 	EnrollToken     string
 	EnrollDir       string
 	Once            bool
@@ -115,6 +116,7 @@ func parseCLIFlags(args []string, getenv func(string) string, stderr io.Writer) 
 	fs.StringVar(&opts.PolicyFailOn, "policy-fail-on", "high", "Severity threshold for --scan-image CI gate (critical, high, medium, low)")
 	fs.BoolVar(&opts.NetConntrack, "net-conntrack", false, "Opt-in read-only Linux conntrack (/proc/net/nf_conntrack) capture for short-lived outbound TCP flows")
 	fs.BoolVar(&opts.ProbeAIVRAM, "probe-ai-vram", false, "Opt-in read-only loopback probe of live Ollama (/api/ps) and vLLM/TGI/LiteLLM (/v1/models) VRAM-loaded models")
+	fs.BoolVar(&opts.ProbeTLSFallback, "probe-tls-fallback", false, "Opt-in read-only secondary TLS probe for legacy TLS 1.0/1.1 and classical non-PQC fallback")
 	fs.StringVar(&opts.EnrollToken, "enroll-token", getenv("KARON_ENROLL_TOKEN"), "Optional short-lived bootstrap token for 1-click host-scoped mTLS certificate enrollment")
 	fs.StringVar(&opts.EnrollDir, "enroll-dir", getenv("KARON_ENROLL_DIR"), "Directory to persist enrolled mTLS client cert/key & CA for zero-restart rotation")
 	fs.BoolVar(&opts.Once, "once", false, "Run a single discovery & submission cycle and exit")
@@ -252,6 +254,9 @@ func applyCLIOverrides(cfg *agent.Config, opts *cliOptions) {
 	}
 	if opts.ProbeAIVRAM {
 		cfg.Scan.ProbeAIVRAM = true
+	}
+	if opts.ProbeTLSFallback {
+		cfg.Scan.ProbeTLSFallback = true
 	}
 }
 
@@ -442,7 +447,11 @@ func runWithHTTPClient(args []string, getenv func(string) string, stdout, stderr
 				if err != nil {
 					log.Printf("[karon-agent] process crawl error: %v", err)
 				}
-				tlsCerts := agent.CollectTLSCerts(procs, cfg.Scan.ScanTLSCerts)
+				tlsCerts := agent.CollectTLSCertsWithOptions(procs, agent.TLSProbeOptions{
+					EnableLoopbackProbe: cfg.Scan.ScanTLSCerts,
+					EnableEastWestProbe: cfg.Scan.ScanTLSCerts,
+					ProbeFallback:       cfg.Scan.ProbeTLSFallback,
+				})
 				sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
 				agent.AppendCBOMComponents(&sbom, tlsCerts)
 				if cfg.Scan.ProbeAIVRAM {

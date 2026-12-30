@@ -670,3 +670,61 @@ func TestV230_LiboqsAndPQCFFICBOMScoring(t *testing.T) {
 		t.Fatalf("expected karon:pqc_algorithms in CBOM export, got %s", string(rawExport))
 	}
 }
+
+func TestV230_CycloneDXLicenseChoicesAndDependencyTrackClassifierNormalization(t *testing.T) {
+	t.Parallel()
+
+	// 1. SPDX license choice mapping (strict CycloneDX 1.5/1.6 validator parity)
+	single := model.MakeLicenseChoices("Apache-2.0")
+	if len(single) != 1 || single[0].License == nil || single[0].License.ID != "Apache-2.0" || single[0].Expression != "" {
+		t.Fatalf("expected single SPDX ID, got %+v", single)
+	}
+	expr := model.MakeLicenseChoices("Apache-2.0 OR BSD-3-Clause")
+	if len(expr) != 1 || expr[0].Expression != "Apache-2.0 OR BSD-3-Clause" || expr[0].License != nil {
+		t.Fatalf("expected CycloneDX expression for compound SPDX string, got %+v", expr)
+	}
+	nonSPDX := model.MakeLicenseChoices("BSL-1.1")
+	if len(nonSPDX) != 1 || nonSPDX[0].License == nil || nonSPDX[0].License.Name != "BSL-1.1" || nonSPDX[0].License.ID != "" {
+		t.Fatalf("expected license.name fallback for non-SPDX ID, got %+v", nonSPDX)
+	}
+	if (model.CycloneDXComponent{Licenses: expr}).PrimaryLicense() != "Apache-2.0 OR BSD-3-Clause" {
+		t.Fatalf("PrimaryLicense failed to read Expression")
+	}
+	if (model.CycloneDXComponent{Licenses: nonSPDX}).PrimaryLicense() != "BSL-1.1" {
+		t.Fatalf("PrimaryLicense failed to read License.Name")
+	}
+
+	// 2. Dependency-Track 4.x Classifier normalization for cryptographic-asset components
+	bom := &model.CycloneDXBOM{
+		BOMFormat:   "CycloneDX",
+		SpecVersion: "1.6",
+		Components: []model.CycloneDXComponent{
+			{
+				Type:             "cryptographic-asset",
+				Name:             "TLS 1.1",
+				Version:          "1.1",
+				CryptoProperties: &model.CycloneDXCryptoProperties{AssetType: "protocol"},
+				Properties:       []model.CycloneDXProperty{{Name: "karon:quantum_status", Value: "weak_classic"}},
+			},
+			{
+				Type:       "library",
+				Name:       "log4j-core",
+				Version:    "2.14.1",
+				Properties: []model.CycloneDXProperty{{Name: "karon:loaded_in_memory", Value: "true"}},
+			},
+		},
+	}
+	loaded := ensureDependencyTrackRuntimeProps(bom)
+	if loaded != 1 {
+		t.Fatalf("expected 1 loaded component, got %d", loaded)
+	}
+	if bom.Components[0].Type != "library" || bom.Components[0].CryptoProperties != nil {
+		t.Fatalf("expected cryptographic-asset normalized to library with nil CryptoProperties, got %+v", bom.Components[0])
+	}
+	if bom.Components[0].GetProperty("karon:original_cdx_type") != "cryptographic-asset" {
+		t.Fatalf("expected karon:original_cdx_type=cryptographic-asset preserved, got %+v", bom.Components[0].Properties)
+	}
+	if bom.Components[0].GetProperty("karon:serving_now") != "true" || bom.Components[1].GetProperty("karon:serving_now") != "true" {
+		t.Fatalf("expected karon:serving_now=true stamped on all components")
+	}
+}

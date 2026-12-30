@@ -56,11 +56,12 @@ type ZOSMFTarget struct {
 
 // ScanConfig tunes how processes, folders, and SBOMs are collected.
 type ScanConfig struct {
-	ScanOSPackages  bool     `yaml:"scan_os_packages"`
-	ScanServedDirs  bool     `yaml:"scan_served_dirs"`
-	ScanTLSCerts    bool     `yaml:"scan_tls_certs"`
-	NetConntrack    bool     `yaml:"net_conntrack,omitempty"` // Opt-in read-only Linux /proc/net/nf_conntrack short-lived TCP flow capture
-	ProbeAIVRAM     bool     `yaml:"probe_ai_vram,omitempty"` // Opt-in read-only loopback probe of Ollama (/api/ps) and vLLM/TGI/LiteLLM (/v1/models)
+	ScanOSPackages   bool     `yaml:"scan_os_packages"`
+	ScanServedDirs   bool     `yaml:"scan_served_dirs"`
+	ScanTLSCerts     bool     `yaml:"scan_tls_certs"`
+	ProbeTLSFallback bool     `yaml:"probe_tls_fallback,omitempty"` // Opt-in read-only secondary probe for legacy TLS 1.0/1.1 & classical non-PQC fallback
+	NetConntrack     bool     `yaml:"net_conntrack,omitempty"`      // Opt-in read-only Linux /proc/net/nf_conntrack short-lived TCP flow capture
+	ProbeAIVRAM      bool     `yaml:"probe_ai_vram,omitempty"`      // Opt-in read-only loopback probe of Ollama (/api/ps) and vLLM/TGI/LiteLLM (/v1/models)
 	UseSyft         bool     `yaml:"use_syft"`
 	SyftPath        string   `yaml:"syft_path"`
 	IncludeAllProcs bool     `yaml:"include_all_procs"` // false = only detected runtimes/services
@@ -155,6 +156,9 @@ func applyServerEnv(cfg *Config) {
 	}
 	if envBool("KARON_PROBE_AI_VRAM") {
 		cfg.Scan.ProbeAIVRAM = true
+	}
+	if envBool("KARON_PROBE_TLS_FALLBACK") {
+		cfg.Scan.ProbeTLSFallback = true
 	}
 }
 

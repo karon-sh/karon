@@ -63,6 +63,7 @@ func TestParseCLIFlagsDefaultsAndEnvFallback(t *testing.T) {
 		"--dry-run",
 		"--net-conntrack",
 		"--probe-ai-vram",
+		"--probe-tls-fallback",
 	}, getenv, &stderr)
 	if err != nil {
 		t.Fatalf("parseCLIFlags error: %v", err)
@@ -70,7 +71,7 @@ func TestParseCLIFlagsDefaultsAndEnvFallback(t *testing.T) {
 	if opts.ServerURL != "https://karon.example:8443/" || opts.AppName != "payments-api" || opts.EnvName != "prod" || opts.TeamName != "core-fin" {
 		t.Fatalf("unexpected core flags: %+v", opts)
 	}
-	if opts.Interval != 2*time.Minute || !opts.Once || !opts.DryRun || !opts.NetConntrack || !opts.ProbeAIVRAM {
+	if opts.Interval != 2*time.Minute || !opts.Once || !opts.DryRun || !opts.NetConntrack || !opts.ProbeAIVRAM || !opts.ProbeTLSFallback {
 		t.Fatalf("unexpected bool/duration flags: %+v", opts)
 	}
 	if opts.ZOSMFUser != "zosuser" || opts.ZOSMFPassword != "zospass" || opts.VCenterUser != "vcuser" || opts.VCenterPassword != "vcpass" {

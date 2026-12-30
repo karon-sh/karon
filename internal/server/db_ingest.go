@@ -365,8 +365,8 @@ func (s *Store) insertTLSCertsTx(ctx context.Context, tx *sql.Tx, tenantID, host
 			weakInt = 1
 		}
 		qStatus := strings.TrimSpace(tc.QuantumStatus)
-		if qStatus == "" {
-			qStatus = classifyServerQuantumStatus(tc.PublicKeyAlgo, tc.KeySizeBits, tc.SignatureAlgo, tc.WeakAlgo, tc.TLSVersion)
+		if qStatus == "" || tc.LegacyTLSFallback || tc.HybridPQC {
+			qStatus = classifyServerTLSCertInfoQuantumStatus(tc)
 		}
 		_, err := s.txExec(ctx, tx, `
 			INSERT INTO tls_certs (tenant_id, app_id, host_id, port, source, subject_cn, issuer, not_before, not_after,

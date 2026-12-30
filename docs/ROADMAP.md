@@ -6,16 +6,24 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Built on `main` (`v2.3.0` - Community Runtime Depth, AI/PQC Intelligence & OSS AppSec Integrations)
+## Built & QA-Approved on `main` (`v2.3.0` Ready to Tag - All 6 Community Runtime Capabilities + 7 Live-Verified Integrations)
 
-- [x] **Entrypoint-to-Symbol Static Reachability (Pure-JS, Python & Go)**: Bounded, read-only entrypoint import-graph traversal (`internal/agent/reachability_static.go`) stamping `karon:statically_imported=true` and `karon:reachability_evidence=entrypoint_import_graph` on imported pure-JS `node_modules`, pure-Python packages, and Go `debug/buildinfo` + AST modules that close file descriptors after startup.
-- [x] **Live VRAM-Loaded AI Model Probing (`--probe-ai-vram`)**: Opt-in, strictly read-only loopback inspection (`internal/agent/ai_vram_probe.go`) of Ollama (`/api/ps`) and vLLM/TGI/LiteLLM (`/v1/models`) protected by a loopback-only SSRF guard and 256 KiB / 1.5s caps, stamping actively serving CycloneDX ML-BOM models with `karon:serving_now=true`.
-- [x] **Post-Quantum FFI / `liboqs` Runtime CBOM Detection**: Read-only `/proc/<pid>/maps`, ELF `DT_NEEDED`, and lockfile FFI wrapper detection (`internal/agent/cbom_pqc_ffi.go`, `internal/server/cbom.go`, `internal/server/cbom_classify.go`) covering `liboqs.so`, `oqsprovider.so`, `liboqs-python`, `oqs-rs`, and `pqcrypto` to emit CycloneDX 1.6 `cryptographic-asset` entries (`karon:pqc_provider=liboqs`, `ML-KEM,ML-DSA`).
-- [x] **IPv6 IMDS (`fd00:ec2::254`) & ECS Task Metadata (`169.254.170.2`) Socket Detection**: Passive `/proc/net/tcp6` (little-endian and `s390x` big-endian) and conntrack posture checks (`internal/agent/posture_imds.go`) raising `ipv6-imds-egress` and `ecs-task-metadata-egress` findings for unexpected metadata-service egress.
-- [x] **OSS AppSec & Observability Pack (Code/Assets Built, Awaiting Live Proof Videos)**:
-  - **GitHub Code Scanning SARIF 2.1.0**: Fleet (`GET /api/v1/sarif`) and per-app (`GET /api/v1/apps/{id}/sarif`) RBAC-scoped, secret-sanitized SARIF 2.1.0 export (`internal/server/sarif.go`) plus reusable workflow [`deploy/github-actions/karon-sarif-upload.yml`](../deploy/github-actions/karon-sarif-upload.yml).
-  - **OWASP Dependency-Track & DefectDojo Native Sync**: Native CycloneDX 1.5/1.6 BOM push (`POST /api/v1/integrations/dependency-track/sync`, preserving `karon:loaded_in_memory` and `karon:serving_now`) and DefectDojo SARIF import (`POST /api/v1/integrations/defectdojo/sync`) in `internal/server/oss_appsec_sync.go` with dry-run previews and SSRF guards.
-  - **Drop-In Grafana 10/11 Dashboard & Jira Cloud v3 Compatibility**: Upgraded [`deploy/grafana/karon-dashboard.json`](../deploy/grafana/karon-dashboard.json) + [`deploy/grafana/README.md`](../deploy/grafana/README.md) for all 25 `/metrics` gauges/counters, plus Jira Cloud `/rest/api/3/search/jql` and team-managed `"Task"` issue-type fallback (`internal/server/connectors.go`).
+All 6 community-sourced `v2.3.0` Apache-2.0 Open-Core capabilities (`@elvismei627`, `@Killa_RunaX`, `@appseclab`, `@ironfisto`, `@Auqib92`, `@MrDineshPatro`) and 7 live-verified integrations (with AI-voiced proof videos) are complete and QA-approved (`docs/qa/v2.3.0-audit.md`) on `main`, ready to tag `v2.3.0`.
+
+- [x] **Entrypoint-to-Symbol Static Reachability (Pure-JS, Python & Go - `@elvismei627` feedback)**: Bounded, read-only entrypoint import-graph traversal (`internal/agent/reachability_static.go`) stamping `karon:statically_imported=true` and `karon:reachability_evidence=entrypoint_import_graph` on imported pure-JS `node_modules`, pure-Python packages, and Go `debug/buildinfo` + AST modules that close file descriptors after startup.
+- [x] **Live VRAM-Loaded AI Model Probing (`--probe-ai-vram` - `@Killa_RunaX` feedback)**: Opt-in, strictly read-only loopback inspection (`internal/agent/ai_vram_probe.go`) of Ollama (`/api/ps`) and vLLM/TGI/LiteLLM (`/v1/models`) protected by a loopback-only SSRF guard and 256 KiB / 1.5s caps, stamping actively serving CycloneDX ML-BOM models with `karon:serving_now=true`.
+- [x] **Post-Quantum FFI / `liboqs` Runtime CBOM Detection (`@appseclab` feedback)**: Read-only `/proc/<pid>/maps`, ELF `DT_NEEDED`, and lockfile FFI wrapper detection (`internal/agent/cbom_pqc_ffi.go`, `internal/server/cbom.go`, `internal/server/cbom_classify.go`) covering `liboqs.so`, `oqsprovider.so`, `liboqs-python`, `oqs-rs`, and `pqcrypto` to emit CycloneDX 1.6 `cryptographic-asset` entries (`karon:pqc_provider=liboqs`, `ML-KEM,ML-DSA`).
+- [x] **IPv6 IMDS (`fd00:ec2::254`) & ECS Task Metadata (`169.254.170.2`) Socket Detection (`@ironfisto` feedback)**: Passive `/proc/net/tcp6` (little-endian and `s390x` big-endian) and conntrack posture checks (`internal/agent/posture_imds.go`) raising `ipv6-imds-egress` and `ecs-task-metadata-egress` findings for unexpected metadata-service egress.
+- [x] **Negotiated TLS Key-Exchange, Trust-Anchor Chain, East-West Hop & Fallback Verification (`@Auqib92` feedback)**: Read-only TLS 1.3 handshake and CycloneDX 1.6 CBOM enrichment (`internal/agent/tls_cbom_probe.go`, `internal/agent/tls_cbom_emit.go`, `internal/server/cbom_tls_enrich.go`) recording `X25519MLKEM768` hybrid PQC vs. classical key exchange, verifying full `PeerCertificates` chains against trust anchors, testing opt-in legacy fallback paths (`--probe-tls-fallback`), enforcing strict IMDS/public-IP SSRF guards for east-west service hops, and preserving zero DB migrations.
+- [x] **Linux `sshd` Effective-Config Completeness (`@MrDineshPatro` feedback)**: Pure-Go, zero-subprocess (`sshd -T` never invoked) effective-config auditing (`internal/agent/deep_hardening_sshd.go`) covering `sshd -o Key=Value` CLI overrides from `/proc/<pid>/cmdline`, upstream OpenSSH implicit `PasswordAuthentication yes`, `PermitEmptyPasswords`/`KbdInteractiveAuthentication`/`ChallengeResponseAuthentication`, and high-risk conditional `Match` blocks (`Match User root`, `Match Address 0.0.0.0/0`).
+- [x] **7 Live-Verified Integrations + AI-Voiced Proof Videos**:
+  - **Slack Interactive SOC & Fix Bot**: Live verified in `karon-ops.slack.com` / `#karon-secops` and wired to `https://demo.karon.sh` (`karon-slack-fix-bot-1080p.mp4`).
+  - **Atlassian Jira Cloud v3**: Live verified on `https://karon-ops.atlassian.net` with `/rest/api/3/search/jql`, team-managed `"Task"` fallback, and 0 duplicates across 17 Epics (`internal/server/connectors.go`, `karon-jira-proof-1080p.mp4`).
+  - **PagerDuty EU Events API v2**: Live verified on `https://karon.eu.pagerduty.com` with 6 P1 CISA KEV incidents and clean dedup (`karon-pagerduty-proof-1080p.mp4`).
+  - **GitHub Code Scanning SARIF 2.1.0**: Dogfooded live via `.github/workflows/karon-sarif.yml` (`GET /api/v1/sarif`, `GET /api/v1/apps/{id}/sarif`, `internal/server/sarif.go`, `karon-github-sarif-proof-1080p.mp4`).
+  - **Linear GraphQL Issue Sync**: Live verified on `https://linear.app/karon-ops` via zero-dependency GraphQL `POST /api/v1/integrations/linear/sync` (`internal/server/linear_sync.go`, 17 issues with 0 duplicates, `karon-linear-proof-1080p.mp4`).
+  - **Grafana 11 + Prometheus `/metrics`**: Live verified with `prom/prometheus` + `grafana/grafana:11.4.0` scraping 28 live series across all 25 metric families after fixing 16 dual `instant`+`range` targets in [`deploy/grafana/karon-dashboard.json`](../deploy/grafana/karon-dashboard.json) (`karon-grafana-proof-1080p.mp4`).
+  - **OWASP Dependency-Track `4.14.8`**: Live verified with `19/19` CycloneDX 1.6 projects synced and indexed cleanly (`karon:serving_now=true`, `karon:source_dir`, `karon:quantum_status`) after SPDX license and `cryptographic-asset` normalization fixes in `internal/model/types.go` and `internal/server/oss_appsec_sync.go` (`karon-dtrack-proof-1080p.mp4`). *(OWASP DefectDojo `POST /api/v1/integrations/defectdojo/sync` is built and unit-tested; live Docker verification is queued next.)*
 
 ---
 
@@ -62,12 +70,12 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ## Prioritized Backlog (Open Core & Karon Cloud)
 
-### Apache-2.0 Open Core (`v2.3.x` Remaining)
+### Apache-2.0 Open Core (`v2.4.0` Horizon)
 
-1. **Negotiated TLS Key-Exchange, Trust-Anchor Chain, East-West Hop & Fallback Verification**
-   - Record negotiated TLS 1.3 key-exchange groups (`X25519MLKEM768` vs. classical `X25519`/`P-256`), verify full `PeerCertificates` chains against system/configured trust anchors, test opt-in legacy TLS 1.0/1.1 and non-PQC fallback paths, and cover observed east-west service hops within `<10 MiB` RAM & zero-CGO bounds.
-2. **Linux `sshd` Effective-Config Completeness Beyond `Include` First-Match-Wins**
-   - Evaluate `sshd -o Key=Value` CLI overrides from `/proc/<pid>/cmdline`, OpenSSH implicit defaults, `KbdInteractiveAuthentication` / `PermitEmptyPasswords`, and high-risk conditional `Match` blocks in pure Go without spawning `sshd -T`.
+1. **Linux Landlock LSM Read-Only Filesystem Scoping for `karon-agent` (`@_sumeetc` feedback)**
+   - Enforce opt-in / default-safe Linux 5.13+ Landlock kernel path rules inside `karon-agent` (`CGO_ENABLED=0` pure-Go syscalls) so the kernel itself blocks reading `~/.ssh`, `~/.aws`, `/etc/shadow`, and `.env` files even if a manifest/SBOM parser were ever compromised, complementing existing mTLS egress pinning and on-host redaction.
+2. **Remaining Live Integration Verifications & Backstage Live Entity Card**
+   - Complete live Docker verification + AI-voiced proof video for OWASP DefectDojo (`POST /api/v1/integrations/defectdojo/sync`), live ServiceNow PDI verification once `developer.servicenow.com` provisioning reopens, and a live Backstage entity card plugin surfacing KEVs, EOL status, and Attack Paths.
 
 ### Karon Cloud (Founder Gate Required)
 

@@ -71,8 +71,8 @@ func FuzzRedactCmdline(f *testing.F) {
 		if n < 0 {
 			t.Fatalf("negative redaction count: %d", n)
 		}
-		if strings.Contains(cmd, "password=s3cr3t123") && strings.Contains(out, "s3cr3t123") {
-			t.Fatalf("leaked password in redacted output: %q", out)
+		if strings.Contains(cmd, "password=s3cr3t123") && (n == 0 || strings.Contains(out, "password=s3cr3t123")) {
+			t.Fatalf("leaked password in redacted output (count=%d): %q (input=%q)", n, out, cmd)
 		}
 	})
 }

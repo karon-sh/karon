@@ -24,6 +24,28 @@ func classifyServerQuantumStatus(pubAlgo string, keyBits int, sigAlgo string, we
 	return "quantum_vulnerable"
 }
 
+func classifyServerTLSCertInfoQuantumStatus(tc model.TLSCertInfo) string {
+	base := classifyServerQuantumStatus(tc.PublicKeyAlgo, tc.KeySizeBits, tc.SignatureAlgo, tc.WeakAlgo, tc.TLSVersion)
+	if base == "weak_classic" || tc.LegacyTLSFallback {
+		return "weak_classic"
+	}
+	if base == "quantum_safe" || tc.HybridPQC || isServerPQCAlgorithm(strings.ToUpper(tc.KeyExchangeGroup)) {
+		return "quantum_safe"
+	}
+	return base
+}
+
+func classifyServerTLSViewQuantumStatus(c TLSCertView) string {
+	base := classifyServerQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, c.SignatureAlgo, c.WeakAlgo, c.TLSVersion)
+	if base == "weak_classic" || c.LegacyTLSFallback {
+		return "weak_classic"
+	}
+	if base == "quantum_safe" || c.HybridPQC || isServerPQCAlgorithm(strings.ToUpper(c.KeyExchangeGroup)) {
+		return "quantum_safe"
+	}
+	return base
+}
+
 func inferAlgoFromSignature(sigAlgo string) string {
 	u := strings.ToUpper(sigAlgo)
 	switch {
@@ -64,7 +86,7 @@ func isServerWeakTLSVersion(tlsVer string) bool {
 }
 
 func isServerPQCAlgorithm(upper string) bool {
-	for _, tok := range []string{"ML-KEM", "ML-DSA", "SLH-DSA", "KYBER", "DILITHIUM", "SPHINCS", "FALCON"} {
+	for _, tok := range []string{"ML-KEM", "MLKEM", "ML-DSA", "SLH-DSA", "KYBER", "DILITHIUM", "SPHINCS", "FALCON"} {
 		if strings.Contains(upper, tok) {
 			return true
 		}
@@ -351,7 +373,7 @@ func recordCBOMPQCAlgo(algoCounts map[string]*CBOMAlgorithmBreakdown, lib CBOMCr
 func serverCBOMPrimitiveForAlgo(algo string) string {
 	u := strings.ToUpper(strings.TrimSpace(algo))
 	switch {
-	case strings.Contains(u, "ML-KEM") || strings.Contains(u, "KYBER"):
+	case strings.Contains(u, "ML-KEM") || strings.Contains(u, "MLKEM") || strings.Contains(u, "KYBER"):
 		return "kem"
 	case u == "RSA":
 		return "pke"

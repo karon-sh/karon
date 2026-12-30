@@ -281,6 +281,18 @@ func ensureDependencyTrackRuntimeProps(bom *model.CycloneDXBOM) int {
 	loadedCount := 0
 	for i := range bom.Components {
 		comp := &bom.Components[i]
+		// OWASP Dependency-Track 4.x Classifier enum does not yet accept CycloneDX 1.6
+		// "cryptographic-asset" component types. Preserve original type as a property
+		// and map to "library" so BOM ingestion never fails with IllegalArgumentException.
+		if strings.EqualFold(comp.Type, "cryptographic-asset") {
+			comp.Type = "library"
+			comp.CryptoProperties = nil
+			if comp.GetProperty("karon:original_cdx_type") == "" {
+				comp.Properties = append(comp.Properties, model.CycloneDXProperty{Name: "karon:original_cdx_type", Value: "cryptographic-asset"})
+			}
+		} else if strings.TrimSpace(comp.Type) == "" {
+			comp.Type = "library"
+		}
 		hasServing := false
 		hasLoaded := false
 		for _, p := range comp.Properties {

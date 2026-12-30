@@ -158,12 +158,14 @@ func TestProbeLocalTLSPortCapturesVersionAndCipherSuite(t *testing.T) {
 	// Verify full TLS 1.3 handshake state extraction via in-memory net.Pipe (works in any sandbox)
 	clientPipe, serverPipe := net.Pipe()
 	serverTLS := tls.Server(serverPipe, &tls.Config{
-		Certificates: []tls.Certificate{tlsCert},
-		MinVersion:   tls.VersionTLS13,
+		Certificates:     []tls.Certificate{tlsCert},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519},
 	})
 	clientTLS := tls.Client(clientPipe, &tls.Config{
 		InsecureSkipVerify: true,
 		MinVersion:         tls.VersionTLS10,
+		CurvePreferences:   []tls.CurveID{tls.X25519},
 	})
 	srvDone := make(chan error, 1)
 	go func() {

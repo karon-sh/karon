@@ -33,12 +33,21 @@ type TLSCertView struct {
 	Status          string `json:"status"`
 	ProcessName     string `json:"process_name"`
 	ServedDir       string `json:"served_dir"`
-	PublicKeyAlgo   string `json:"public_key_algo,omitempty"`
-	KeySizeBits     int    `json:"key_size_bits,omitempty"`
-	TLSVersion      string `json:"tls_version,omitempty"`
-	CipherSuite     string `json:"cipher_suite,omitempty"`
-	QuantumStatus   string `json:"quantum_status,omitempty"`
-	LastSeenAt      string `json:"last_seen_at"`
+	PublicKeyAlgo            string `json:"public_key_algo,omitempty"`
+	KeySizeBits              int    `json:"key_size_bits,omitempty"`
+	TLSVersion               string `json:"tls_version,omitempty"`
+	CipherSuite              string `json:"cipher_suite,omitempty"`
+	QuantumStatus            string `json:"quantum_status,omitempty"`
+	KeyExchangeGroup         string `json:"key_exchange_group,omitempty"`
+	HybridPQC                bool   `json:"hybrid_pqc,omitempty"`
+	ChainVerified            bool   `json:"chain_verified,omitempty"`
+	ChainLength              int    `json:"chain_length,omitempty"`
+	ChainError               string `json:"chain_error,omitempty"`
+	LegacyTLSFallback        bool   `json:"legacy_tls_fallback,omitempty"`
+	LegacyTLSVersion         string `json:"legacy_tls_version,omitempty"`
+	ClassicalFallbackAllowed bool   `json:"classical_fallback_allowed,omitempty"`
+	HopScope                 string `json:"hop_scope,omitempty"`
+	LastSeenAt               string `json:"last_seen_at"`
 }
 
 // ChangeEvent records a detected runtime, process, shadow IT, or SBOM drift event between consecutive sweeps.
