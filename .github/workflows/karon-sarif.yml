@@ -1,0 +1,151 @@
+# Karon Code Scanning (SARIF 2.1.0)
+#
+# Dogfoods Karon's own agent and server against this repository (Go modules in "."
+# and frontend packages in "web"), enriches discovered dependencies via live OSV.dev
+# + CISA KEV + EPSS intelligence, exports a SARIF 2.1.0 report, and uploads real
+# findings directly to GitHub Security -> Code Scanning.
+#
+# Never passes --seed-demo so zero synthetic vulnerabilities ever reach the
+# repository's GitHub Security tab.
+
+name: Karon Code Scanning (SARIF)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Run weekly every Monday at 06:00 UTC to catch newly disclosed CVEs
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: karon-sarif-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  karon-sarif:
+    name: Scan repository with Karon & upload SARIF 2.1.0
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+
+      - name: Build static zero-CGO karon-agent and karon-server
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/karon-agent ./cmd/karon-agent
+          CGO_ENABLED=0 go build -o /tmp/karon-server ./cmd/karon-server
+
+      - name: Run ephemeral karon-server, scan repository, enrich CVEs, and export SARIF 2.1.0
+        run: |
+          set -euo pipefail
+
+          rm -f /tmp/karon-sarif.db /tmp/karon-sarif.db-wal /tmp/karon-sarif.db-shm \
+                /tmp/karon-snap-root.json /tmp/karon-snap-web.json /tmp/karon-server.log
+
+          /tmp/karon-server \
+            --addr=127.0.0.1:18085 \
+            --db=/tmp/karon-sarif.db \
+            --enable-grype=false >/tmp/karon-server.log 2>&1 &
+          SRV_PID=$!
+
+          cleanup() {
+            kill "${SRV_PID}" 2>/dev/null || true
+            wait "${SRV_PID}" 2>/dev/null || true
+            rm -f /tmp/karon-sarif.db /tmp/karon-sarif.db-wal /tmp/karon-sarif.db-shm \
+                  /tmp/karon-snap-root.json /tmp/karon-snap-web.json /tmp/karon-server.log
+          }
+          trap cleanup EXIT
+
+          READY=0
+          for i in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:18085/healthz" >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "${READY}" -ne 1 ]; then
+            echo "::error::karon-server failed to become ready within 30s"
+            cat /tmp/karon-server.log || true
+            exit 1
+          fi
+
+          # Scan real repository dependencies (read-only, zero host OS package bleed).
+          # Using --scan-image with --dry-run emits the standard Snapshot JSON so we can
+          # ingest it via POST /api/v1/snapshots without triggering the CI fail-on gate;
+          # GitHub Code Scanning itself tracks and reports every finding.
+          /tmp/karon-agent \
+            --scan-image="dir:." \
+            --dry-run \
+            --app="karon" \
+            --env="ci" \
+            --team="platform-security" > /tmp/karon-snap-root.json
+
+          /tmp/karon-agent \
+            --scan-image="dir:web" \
+            --dry-run \
+            --app="karon-web" \
+            --env="ci" \
+            --team="platform-security" > /tmp/karon-snap-web.json
+
+          ROOT_RESP="$(curl -fsS -X POST \
+            -H "Content-Type: application/json" \
+            --data-binary @/tmp/karon-snap-root.json \
+            "http://127.0.0.1:18085/api/v1/snapshots")"
+          echo "Ingested root snapshot: ${ROOT_RESP}"
+
+          WEB_RESP="$(curl -fsS -X POST \
+            -H "Content-Type: application/json" \
+            --data-binary @/tmp/karon-snap-web.json \
+            "http://127.0.0.1:18085/api/v1/snapshots")"
+          echo "Ingested web snapshot: ${WEB_RESP}"
+
+          # Wait for any async CVE sync triggered by snapshot ingestion to settle
+          for i in $(seq 1 60); do
+            SYNCING="$(curl -fsS "http://127.0.0.1:18085/api/v1/vulnerabilities/status" | jq -r '.syncing')"
+            if [ "${SYNCING}" = "false" ]; then
+              break
+            fi
+            sleep 1
+          done
+
+          # Run a synchronous full OSV.dev + CISA KEV + EPSS enrichment pass across all ingested components
+          SYNC_RESP="$(curl -fsS -X POST "http://127.0.0.1:18085/api/v1/vulnerabilities/sync")"
+          echo "CVE enrichment response: ${SYNC_RESP}"
+
+          # Ensure no follow-up background sync is still running before exporting SARIF
+          for i in $(seq 1 60); do
+            SYNCING="$(curl -fsS "http://127.0.0.1:18085/api/v1/vulnerabilities/status" | jq -r '.syncing')"
+            if [ "${SYNCING}" = "false" ]; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS "http://127.0.0.1:18085/api/v1/sarif" -o karon-findings.sarif
+
+          jq -e '.version == "2.1.0" and (.runs | length) >= 1 and (.runs[0].tool.driver.name == "Karon")' karon-findings.sarif >/dev/null
+
+          DRIVER_VERSION="$(jq -r '.runs[0].tool.driver.version // "unknown"' karon-findings.sarif)"
+          RULES_COUNT="$(jq '[.runs[]?.tool.driver.rules[]?] | length' karon-findings.sarif)"
+          RESULTS_COUNT="$(jq '[.runs[]?.results[]?] | length' karon-findings.sarif)"
+          echo "Validated SARIF 2.1.0 report (driver=Karon v${DRIVER_VERSION}, rules=${RULES_COUNT}, results=${RESULTS_COUNT})."
+
+      - name: Upload SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: karon-findings.sarif
+          category: karon-runtime-sbom
