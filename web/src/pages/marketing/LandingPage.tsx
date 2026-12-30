@@ -16,6 +16,30 @@ interface Props {
   onGoHome?: () => void;
 }
 
+const YOUTUBE_CHANNEL_VIDEOS_URL = 'https://www.youtube.com/@karon-sh/videos';
+const CLOUD_SIGNUP_URL = '/cloud?mode=signup';
+
+const WALKTHROUGH_VIDEOS = [
+  {
+    id: '7baBbC7aqzY',
+    duration: '2:22',
+    badge: 'Cloud & Enterprise',
+    title: 'Karon Cloud & Enterprise (AWS · GCP · GKE · Azure)',
+    summary:
+      'Live multi-cloud inventory across AWS, GKE, and Azure with isolated per-tenant KMS mTLS CAs, Postgres 16 FORCE RLS, and sovereign residency.',
+    url: 'https://youtu.be/7baBbC7aqzY',
+  },
+  {
+    id: 'W09u85rXL6I',
+    duration: '1:54',
+    badge: 'Runtime & Shadow AI',
+    title: 'Backends, Brokers & Shadow AI in 71ms',
+    summary:
+      'Passive /proc inspection across Kafka, RabbitMQ, Elasticsearch, Ollama, and vLLM in 71ms with CycloneDX ML-BOMs and zero workload writes.',
+    url: 'https://youtu.be/W09u85rXL6I',
+  },
+];
+
 const SHOWCASE_VIEWS = [
   {
     id: 'overview',
@@ -66,8 +90,9 @@ const WORKFLOW_TABS = [
     snippetTitle: 'karon-agent --once --dry-run',
     snippet: `host:   prod-payments-01 (rhel 9.8 · selinux enforcing)
 proc:   java 17.0.9  pid=1842  port=8443  dir=/opt/payments
-sbom:   142 CycloneDX 1.5 components (native + ELF)
+sbom:   142 CycloneDX 1.5/1.6 components (SBOM · ML-BOM · CBOM)
 loaded: log4j-core-2.14.1.jar confirmed in /proc/1842/maps
+harden: IIS web.config/SCHANNEL & Linux sshd/systemd read-only checks
 tls:    checkout.corp.internal expires in 9 days`,
   },
   {
@@ -95,16 +120,17 @@ tls:    checkout.corp.internal expires in 9 days`,
     label: 'Remediate & Prove',
     heading: 'Hand engineers fixes and auditors signed evidence.',
     body: [
-      'Export an org-wide Mend Renovate preset, expose live production context to Claude Code or Copilot via a read-only MCP server, and gate CI builds before deploy.',
-      'Continuous EU DORA and PCI-DSS 4.0 control packs replace manual CMDB spreadsheets with SHA-256 hash-chained evidence.',
+      'Open deterministic 1-click GitHub/GitLab Fix PRs (go.mod, package.json, pom.xml, requirements.txt, pyproject.toml, Dockerfile + Renovate fallback), triage zero-days in Slack or MS Teams with 3-bucket Noise-vs-Signal RBAC, and block OpenVEX suppression (409) on CONFIRMED LOADED KEVs.',
+      'Expose 14 read-only MCP tools (plus opt-in BYO-LLM / local Ollama), track closed-loop Remediation Campaigns (catching stale_deploy drift & SBOM diffs), and export CycloneDX 1.6 Post-Quantum CBOMs alongside EU DORA and PCI-DSS 4.0 evidence.',
     ],
     insightSlug: 'dora-pci-runtime-evidence',
     insightLabel: 'Field guide to EU DORA & PCI-DSS 4.0 evidence',
-    snippetTitle: 'karon-server · automation endpoints',
-    snippet: `Renovate preset:   GET  /api/v1/renovate-preset.json
-Read-only MCP:     POST /api/v1/mcp (RBAC-scoped, 7 tools)
-SBOM drift diff:   GET  /api/v1/apps/{id}/sbom-diff
-DORA audit pack:   GET  /api/v1/compliance?framework=dora`,
+    snippetTitle: 'karon-server · v2.1 guardrailed remediation & CBOM',
+    snippet: `Fix PR Bot:      POST /api/v1/remediation/pr (GitHub/GitLab)
+SOC Bot:         /karon cve <CVE> (Slack & MS Teams · HMAC)
+OpenVEX guard:   409 Conflict if CVE is CONFIRMED LOADED
+Read-only MCP:   POST /api/v1/mcp (RBAC-scoped, 14 tools)
+Quantum CBOM:    GET  /api/v1/cbom (CycloneDX 1.6 · 0-100 score)`,
   },
 ];
 
@@ -159,7 +185,7 @@ export function LandingPage({
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '2.0.0'
+    '2.1.0'
   ).replace(/^v/, '');
 
   const featuredInsights = INSIGHT_ARTICLES.slice(0, 3);
@@ -203,8 +229,8 @@ export function LandingPage({
             </h1>
 
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
-              Read-only runtime discovery, CycloneDX SBOMs, and reachable CVE paths across Kubernetes, Linux, Windows,
-              cloud PaaS, and IBM Z.
+              Read-only runtime discovery, CycloneDX 1.5/1.6 SBOMs &amp; Post-Quantum CBOMs, reachable CVE attack paths,
+              and deterministic Fix PR bots across Kubernetes, Linux, Windows, cloud PaaS, and IBM Z.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -215,12 +241,18 @@ export function LandingPage({
                 Launch Interactive Demo <ArrowRight className="h-4 w-4" />
               </button>
               <a
-                href="https://youtu.be/ekjd72LrMoQ"
+                href={YOUTUBE_CHANNEL_VIDEOS_URL}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-2 rounded-md border border-white/15 bg-white/[0.03] px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-white/25 hover:bg-white/[0.06]"
               >
-                <Play className="h-3.5 w-3.5 fill-current" /> Watch 2-min live proof
+                <Play className="h-3.5 w-3.5 fill-current" /> Watch Walkthroughs
+              </a>
+              <a
+                href={CLOUD_SIGNUP_URL}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-3.5 py-2.5 text-sm font-medium text-zinc-300 transition hover:border-white/25 hover:text-white"
+              >
+                Start Free on Cloud <ArrowRight className="h-3.5 w-3.5" />
               </a>
               <button
                 onClick={openPlatform}
@@ -291,10 +323,10 @@ export function LandingPage({
         <section className="border-y border-white/[0.08] bg-white/[0.015]">
           <div className="mx-auto grid max-w-6xl grid-cols-2 divide-y divide-white/[0.08] px-6 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
-              { value: '< 10 MiB', label: 'Static zero-CGO agent binary' },
-              { value: 'Read-only', label: 'Never writes or signals workloads' },
-              { value: '21+ runtimes', label: 'K8s, VMs, IIS, AIX, and IBM Z' },
-              { value: 'Zero telemetry', label: 'Self-hosted SQLite or Postgres' },
+              { value: '8.7 MB', label: 'Static zero-CGO binary · <10 MiB RAM' },
+              { value: 'Read-only', label: 'Never writes · IIS & sshd/systemd checks' },
+              { value: '21+ runtimes', label: 'K8s, VMs, IIS, AIX, IBM Z & Shadow AI' },
+              { value: '0 cycles', label: 'Archify v3.5.0 clean · 52,481 fuzz execs' },
             ].map((stat, idx) => (
               <div
                 key={stat.value}
@@ -369,6 +401,70 @@ export function LandingPage({
                   {activeWorkflow.snippet}
                 </pre>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Live Walkthrough Videos Band */}
+        <section className="border-t border-white/[0.08] py-20">
+          <div className="mx-auto max-w-6xl px-6">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">Live Walkthrough Videos</div>
+                <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+                  100% real-telemetry narrated walkthroughs.
+                </h2>
+              </div>
+              <a
+                href={YOUTUBE_CHANNEL_VIDEOS_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-zinc-300 transition hover:text-white"
+              >
+                All videos on @karon-sh <ArrowUpRight className="h-4 w-4" />
+              </a>
+            </div>
+
+            <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2">
+              {WALKTHROUGH_VIDEOS.map((video) => (
+                <a
+                  key={video.id}
+                  href={video.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="group overflow-hidden rounded-xl border border-white/[0.08] bg-[#0d0f14] transition hover:border-white/25"
+                >
+                  <div className="relative aspect-video w-full overflow-hidden bg-[#0a0c10]">
+                    <img
+                      src={`https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`}
+                      alt={video.title}
+                      loading="lazy"
+                      className="h-full w-full object-cover opacity-85 transition duration-300 group-hover:scale-[1.02] group-hover:opacity-100"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                    <span className="absolute left-3.5 top-3.5 rounded border border-white/15 bg-black/70 px-2 py-0.5 font-mono text-[11px] text-zinc-200 backdrop-blur-sm">
+                      {video.badge}
+                    </span>
+                    <span className="absolute bottom-3.5 right-3.5 rounded bg-black/80 px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                      {video.duration}
+                    </span>
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <span className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white backdrop-blur-sm transition group-hover:scale-105 group-hover:bg-white group-hover:text-zinc-950">
+                        <Play className="ml-0.5 h-5 w-5 fill-current" />
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-5">
+                    <h3 className="text-base font-semibold text-white transition group-hover:text-zinc-200">
+                      {video.title}
+                    </h3>
+                    <p className="mt-2 text-xs leading-relaxed text-zinc-400">{video.summary}</p>
+                    <span className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-zinc-300 group-hover:text-white">
+                      Watch narrated walkthrough <ArrowUpRight className="h-3.5 w-3.5" />
+                    </span>
+                  </div>
+                </a>
+              ))}
             </div>
           </div>
         </section>
@@ -496,62 +592,63 @@ export function LandingPage({
                     {
                       name: 'Community',
                       tag: 'Apache-2.0 · $0 Forever',
-                      desc: 'Full self-hosted agent, SQLite or Postgres HA, OSV + Grype, Renovate, and read-only MCP.',
+                      desc: 'Full self-hosted agent, Fix PR & Slack/Teams SOC bots, CycloneDX 1.6 CBOM, Renovate, and 14 read-only MCP tools.',
                       actionLabel: 'Install docs',
                       onClick: () => openDocs('getting-started'),
                     },
                     {
                       name: 'Karon Cloud Free',
-                      tag: 'Managed SaaS · 10 Active Hosts',
-                      desc: 'Zero-ops workspace, dedicated isolated per-tenant mTLS CA, and 7-day live drift history.',
-                      actionLabel: 'View pricing',
-                      onClick: onOpenPricing ? openPricing : undefined,
-                      href: 'https://github.com/karon-sh/karon/discussions',
+                      tag: 'Managed SaaS · $0 / 10 Active Hosts',
+                      desc: 'Zero-ops workspace, isolated per-tenant KMS mTLS CA, zero-standing-access /admin, and 7-day drift history.',
+                      actionLabel: 'Start free',
+                      href: CLOUD_SIGNUP_URL,
                     },
                     {
                       name: 'Karon Cloud Pro',
                       tag: '$49/mo (50 hosts) + $1/extra host',
                       desc: '100 hosts = $99/mo. 90-day drift history, dead K8s pods >2h excluded ($0), 10% overage grace, and Slack/Jira/DX.',
-                      actionLabel: 'Compare plans',
-                      onClick: onOpenPricing ? openPricing : undefined,
-                      href: 'https://github.com/karon-sh/karon/discussions',
+                      actionLabel: 'Start Pro',
+                      href: CLOUD_SIGNUP_URL,
                     },
                     {
                       name: 'Enterprise',
                       tag: 'EU/UK & US Cloud · or Air-Gapped',
-                      desc: 'Self-serve Okta/Entra SSO + SCIM 2.0, 1–7yr S3 WORM Evidence Vault, hybrid enclaves & offline Ed25519 license.',
+                      desc: 'Okta/Entra SSO + SCIM 2.0, Owner Break-Glass (<1s revoke), 1–7yr S3 WORM Vault & GDPR Art. 17(3)(b) certs.',
                       actionLabel: 'Security & plans',
                       onClick: onOpenPricing ? openPricing : undefined,
                       href: 'https://github.com/karon-sh/karon/blob/main/docs/EXECUTIVE_BRIEF.md',
                     },
-                  ].map((tier) => (
-                    <div key={tier.name} className="flex items-start justify-between gap-4 p-4">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="text-sm font-semibold text-white">{tier.name}</span>
-                          <span className="font-mono text-[11px] text-zinc-500">{tier.tag}</span>
+                  ].map((tier) => {
+                    const isExternal = Boolean(tier.href && tier.href.startsWith('http'));
+                    return (
+                      <div key={tier.name} className="flex items-start justify-between gap-4 p-4">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="text-sm font-semibold text-white">{tier.name}</span>
+                            <span className="font-mono text-[11px] text-zinc-500">{tier.tag}</span>
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-zinc-400">{tier.desc}</p>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-zinc-400">{tier.desc}</p>
+                        {tier.onClick ? (
+                          <button
+                            onClick={tier.onClick}
+                            className="shrink-0 text-xs font-medium text-zinc-300 transition hover:text-white"
+                          >
+                            {tier.actionLabel} →
+                          </button>
+                        ) : (
+                          <a
+                            href={tier.href}
+                            target={isExternal ? '_blank' : undefined}
+                            rel={isExternal ? 'noreferrer' : undefined}
+                            className="shrink-0 text-xs font-medium text-zinc-300 transition hover:text-white"
+                          >
+                            {tier.actionLabel} →
+                          </a>
+                        )}
                       </div>
-                      {tier.onClick ? (
-                        <button
-                          onClick={tier.onClick}
-                          className="shrink-0 text-xs font-medium text-zinc-300 transition hover:text-white"
-                        >
-                          {tier.actionLabel} →
-                        </button>
-                      ) : (
-                        <a
-                          href={tier.href}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="shrink-0 text-xs font-medium text-zinc-300 transition hover:text-white"
-                        >
-                          {tier.actionLabel} →
-                        </a>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

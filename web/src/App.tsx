@@ -269,7 +269,7 @@ export default function App() {
   const nav = useKaronNavigation();
   const inventory = useKaronInventory(nav.clearSelectedAppOnRoleChange);
 
-  const fallbackVersion = typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '2.0.0';
+  const fallbackVersion = typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '2.1.0';
   const appVersion = (inventory.overview?.server_version || fallbackVersion).replace(/^v/, '');
 
   if (nav.view.kind !== 'app') {

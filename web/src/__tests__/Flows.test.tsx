@@ -1496,16 +1496,40 @@ describe('End-to-End Karon UI Flows', () => {
     });
   });
 
-  it('navigates from Landing Page to Pricing & Cloud Security page (/pricing)', async () => {
+  it('navigates from Landing Page to Pricing & Cloud Security page (/pricing) with v2.1 & Phase 5 assertions', async () => {
     window.history.pushState({}, '', '/');
-    render(<App />);
+    const { container } = render(<App />);
     await waitFor(() => screen.getByText(/See what is actually running in production/i));
 
+    // Verify YouTube channel & both narrated walkthrough video cards (and zero stale single-video link)
+    const links = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(links).toContain('https://www.youtube.com/@karon-sh/videos');
+    expect(links).toContain('https://youtu.be/7baBbC7aqzY');
+    expect(links).toContain('https://youtu.be/W09u85rXL6I');
+    expect(links).toContain('/cloud?mode=signup');
+    expect(links.some((href) => href?.includes('ekjd72LrMoQ'))).toBe(false);
+    expect(links.some((href) => href?.includes('github.com/karon-sh/karon/discussions'))).toBe(false);
+
+    // Verify v2.1 Remediate & Prove workflow tab
+    fireEvent.click(screen.getByRole('button', { name: /Remediate & Prove/i }));
+    expect(screen.getAllByText(/14 read-only MCP tools/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/409 Conflict if CVE is CONFIRMED LOADED/i)).toBeInTheDocument();
+
+    // Navigate to Pricing & verify Phase 5 Zero Standing Access + Break-Glass + GDPR Art. 17(3)(b)
     fireEvent.click(screen.getAllByText('Pricing')[0]);
     await waitFor(() => {
       expect(screen.getByText(/Transparent pricing built for real production fleets/i)).toBeInTheDocument();
       expect(screen.getByText(/PostgreSQL 16 FORCE ROW LEVEL SECURITY/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Zero Standing Operator Access/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/Owner-Consented Break-Glass/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/karon_operator_ro/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/Art\. 17\(3\)\(b\)/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText(/Isolated Per-Tenant mTLS PKI \+ AWS KMS/i)).toBeInTheDocument();
     });
+
+    const pricingLinks = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(pricingLinks).toContain('/cloud?mode=signup');
+    expect(pricingLinks).toContain('https://www.youtube.com/@karon-sh/videos');
+    expect(pricingLinks.some((href) => href?.includes('github.com/karon-sh/karon/discussions'))).toBe(false);
   });
 });

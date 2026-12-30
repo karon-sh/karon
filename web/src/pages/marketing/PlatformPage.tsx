@@ -1,6 +1,9 @@
-import { ArrowRight, Check } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Play } from 'lucide-react';
 import { SiteHeader } from '../../components/ui';
 import { SiteFooter } from '../../components/ui';
+
+const YOUTUBE_CHANNEL_VIDEOS_URL = 'https://www.youtube.com/@karon-sh/videos';
+const CLOUD_SIGNUP_URL = '/cloud?mode=signup';
 
 interface Props {
   version: string;
@@ -37,17 +40,17 @@ const RUNTIME_GROUPS = [
 
 const PLATFORM_TARGETS = [
   { target: 'Kubernetes', mechanism: 'Read-only hostPID DaemonSet (Cosign-signed OCI Helm chart)', extras: 'EKS, GKE, AKS, OpenShift, /version EOL, Service/Ingress topology' },
-  { target: 'Linux & Bare Metal', mechanism: 'Static zero-CGO binary (amd64, arm64, s390x, ppc64le)', extras: 'RHEL, SLES, Ubuntu, Debian, Alpine, SELinux enforcing, Kernel 2.6 SSH probe' },
-  { target: 'Windows Server & IIS', mechanism: 'Native Windows Service binary (windows/amd64)', extras: 'IIS w3wp app pools, .NET packages.lock.json, BIOS cloud DMI detection' },
+  { target: 'Linux & Bare Metal', mechanism: 'Static zero-CGO binary (amd64, arm64, s390x, ppc64le)', extras: 'RHEL, SLES, Ubuntu, Debian, Alpine, SELinux enforcing, deep read-only sshd_config & systemd unit hardening, Kernel 2.6 SSH probe' },
+  { target: 'Windows Server & IIS', mechanism: 'Native Windows Service binary (windows/amd64)', extras: 'IIS w3wp app pools, .NET packages.lock.json, deep read-only web.config / AppPool identity / SCHANNEL TLS 1.0–1.1 checks' },
   { target: 'Cloud Serverless & PaaS', mechanism: 'Agentless read-only cloud API collector', extras: 'AWS Lambda/RDS/MSK/ElastiCache, GCP Cloud Run/SQL, Azure Functions/Postgres' },
   { target: 'VMware & Mainframe', mechanism: 'Agentless vCenter & z/OSMF REST collectors', extras: 'ESXi 6.0–8.0 EOL, z/OS 2.4 EOL, CICS, Db2, MQ without installing host agents' },
 ];
 
 const SECURITY_GUARANTEES = [
-  { metric: '< 10 MiB RAM', label: 'Agent Memory Budget', detail: 'GOMAXPROCS(1), nice 19, CPUQuota=10%, 0.00 MB retained heap delta on 500-process CI benchmark.' },
-  { metric: 'Zero Writes', label: 'Strictly Read-Only', detail: 'Inspects /proc, configs, and served directories read-only; never mutates application files or signals workloads.' },
-  { metric: 'On-Host Redaction', label: 'Secret Scrubbing', detail: 'Tokens, passwords, and private keys in process command lines are redacted before JSON leaves the host.' },
-  { metric: 'mTLS + SHA-256', label: 'Zero-Trust & Audit', detail: 'X.509 client certificates, OIDC SSO + 3-tier RBAC, Postgres 16 RLS, and hash-chained SIEM audit logs.' },
+  { metric: '8.7 MB / <10 MiB', label: 'Agent Footprint & Archify Clean', detail: 'Static zero-CGO binary, GOMAXPROCS(1), 0.00 MB retained heap delta on 500-process benchmark, 0 Archify v3.5.0 cycles/warnings.' },
+  { metric: 'Zero Writes', label: 'Strictly Read-Only', detail: 'Inspects /proc, Windows IIS web.config/SCHANNEL, Linux sshd/systemd, and served dirs read-only; never mutates files or signals workloads.' },
+  { metric: 'On-Host Redaction', label: 'Fuzz-Verified Scrubbing', detail: 'Tokens, passwords, and private keys in process command lines are scrubbed on-host (52,481 fuzz execs / 0 panics) before export.' },
+  { metric: 'Zero Standing Access', label: 'Cloud RLS & Break-Glass', detail: 'Per-tenant KMS mTLS CAs, Postgres 16 FORCE RLS, karon_operator_ro (NOBYPASSRLS; 17 tables & 9 secret cols revoked), and Owner Break-Glass (<1s revoke).' },
 ];
 
 export function PlatformPage({
@@ -93,24 +96,58 @@ export function PlatformPage({
             {[
               {
                 step: '01 · Collect',
-                title: 'karon-agent (Zero-CGO Go)',
-                desc: 'Crawls running processes, served folders, TLS certs, /proc/<pid>/maps reachability, and TCP sockets. Extracts CycloneDX 1.5 SBOMs and ML-BOMs natively or via Syft, redacts CLI secrets, and ships gzipped JSON over mTLS.',
+                title: 'karon-agent (8.7 MB Zero-CGO Go)',
+                desc: 'Crawls running processes, served folders, TLS certs, /proc/<pid>/maps reachability, deep read-only IIS & sshd/systemd hardening, and TCP sockets. Extracts CycloneDX 1.5/1.6 SBOMs, AI ML-BOMs, and Post-Quantum CBOMs, redacts CLI secrets on-host, and ships gzipped JSON over mTLS.',
               },
               {
                 step: '02 · Correlate',
                 title: 'karon-server (SQLite or Postgres 16)',
-                desc: 'Ingests snapshots at 1,000+ snaps/sec, enriches PURLs against OSV.dev, Anchore Grype, CISA KEV, FIRST EPSS, and live endoflife.date cycles, and computes service-to-datastore attack paths and SBOM drift diffs.',
+                desc: 'Ingests snapshots at 1,000+ snaps/sec, enriches PURLs against OSV.dev, Anchore Grype, CISA KEV, FIRST EPSS, and live endoflife.date cycles, computes service-to-datastore attack paths, tracks closed-loop Remediation Campaigns (stale_deploy drift), and computes SBOM drift diffs.',
               },
               {
                 step: '03 · Act & Prove',
-                title: 'Console, API, Renovate & MCP',
-                desc: 'Serves the RBAC-scoped web console, Top-3 Fixes impact simulator, org-wide Mend Renovate presets, read-only MCP server, Slack/Teams/Jira/PagerDuty/ServiceNow connectors, and EU DORA / PCI-DSS 4.0 reports.',
+                title: 'AI Remediation Bots, CBOM & 14 MCP Tools',
+                desc: 'Opens deterministic 1-click GitHub/GitLab Fix PRs (go.mod, package.json, pom.xml, requirements.txt, pyproject.toml, Dockerfile + Renovate fallback), runs Interactive Slack & MS Teams SOC triage (HMAC-SHA256 + fail-closed RBAC), enforces Fail-Closed OpenVEX (409 on loaded KEVs), exposes 14 read-only MCP tools (plus opt-in BYO-LLM / local Ollama), and generates EU DORA / PCI-DSS 4.0 evidence.',
               },
             ].map((stage) => (
               <div key={stage.step} className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-6">
                 <div className="font-mono text-xs text-zinc-500">{stage.step}</div>
                 <h3 className="mt-2 text-base font-semibold text-white">{stage.title}</h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-zinc-400">{stage.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* v2.1 Guardrailed Remediation, Post-Quantum CBOM & Verified Architecture */}
+        <section className="mt-16 border-t border-white/[0.08] pt-12">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">v2.1 Remediation &amp; Cryptography Plane</div>
+              <h2 className="mt-2 text-lg font-semibold text-white">Deterministic bots, Post-Quantum CBOM, and verified architecture</h2>
+            </div>
+            <span className="font-mono text-xs text-zinc-400">
+              Archify v3.5.0: 0 cycles · 0 complexity warnings · 52,481 fuzz execs / 0 panics
+            </span>
+          </div>
+          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-3">
+            {[
+              {
+                title: 'Deterministic Fix PR & SOC Responder Bots',
+                body: 'Patches go.mod, package.json, pom.xml, requirements.txt, pyproject.toml, and Dockerfiles on isolated karon/fix-* branches with repo allowlists, 24h cooldown, and human_merge_required (Renovate fallback). Slack & MS Teams /karon cve splits live blast radius into 3 Noise-vs-Signal buckets with HMAC-SHA256 verification and fail-closed channel-to-team RBAC.',
+              },
+              {
+                title: 'Fail-Closed OpenVEX & 14 Read-Only MCP Tools',
+                body: 'OpenVEX drafts stay isolated in vex_drafts, reject bot self-approval, and fail closed with HTTP 409 if a CVE is CONFIRMED LOADED in memory. Expose 14 RBAC-scoped read-only MCP tools to Claude Code, Copilot, or Cursor alongside opt-in SSRF-hardened BYO-LLM / local Ollama.',
+              },
+              {
+                title: 'CycloneDX 1.6 Post-Quantum CBOM & Campaigns',
+                body: 'Maps live X.509 certificates, TLS 1.0–1.3 cipher suites, and 18+ crypto libraries into a 0–100 Quantum Readiness Score (ML-KEM / ML-DSA / SLH-DSA readiness). Closed-loop Remediation Campaigns track detected → pr_opened → pr_merged → stale_deploy → verified_eliminated with SBOM Drift Diffs.',
+              },
+            ].map((card) => (
+              <div key={card.title} className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-6">
+                <h3 className="text-sm font-semibold text-white">{card.title}</h3>
+                <p className="mt-2.5 text-xs leading-relaxed text-zinc-400">{card.body}</p>
               </div>
             ))}
           </div>
@@ -168,110 +205,172 @@ export function PlatformPage({
           </div>
         </section>
 
-        {/* Full Editions Comparison */}
+        {/* Full Editions Comparison (Aligned 4-Tier Model) */}
         <section className="mt-16 border-t border-white/[0.08] pt-12">
-          <h2 className="text-lg font-semibold text-white">Editions</h2>
-          <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <h2 className="text-lg font-semibold text-white">Editions</h2>
+            {onOpenPricing && (
+              <button
+                onClick={onOpenPricing}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-zinc-300 transition hover:text-white"
+              >
+                Full pricing &amp; security comparison <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
             {[
               {
-                name: 'Community',
-                tag: 'Apache-2.0 · Free Forever',
+                name: 'Community OSS',
+                tag: 'Apache-2.0 · $0 Forever',
                 features: [
                   'Unlimited hosts across K8s, VMs, IIS, AIX, and IBM Z',
                   'SQLite or multi-replica PostgreSQL 16 HA',
-                  'OSV.dev, Anchore Grype, CISA KEV, EPSS, and OpenVEX',
-                  'Renovate presets, read-only MCP server, and CI policy gate',
+                  'CycloneDX 1.5/1.6 SBOM, ML-BOM & Post-Quantum CBOM',
+                  'Fix PR Bot, Slack/Teams SOC Bot, Fail-Closed OpenVEX & 14 MCP tools',
                   'EU DORA, PCI-DSS 4.0, ISO 27001, and NIS2 evidence exports',
                 ],
                 cta: 'Self-host guide',
                 onClick: () => onOpenDocs('getting-started'),
               },
               {
-                name: 'Karon Cloud',
-                tag: 'Managed SaaS · Early Access',
+                name: 'Karon Cloud Free',
+                tag: 'Managed SaaS · $0 / 10 Hosts',
                 features: [
-                  'Managed multi-tenant control plane with zero server ops',
-                  'One-click agent enrollment tokens and automatic mTLS rotation',
-                  'Continuous Grype, KEV, EPSS, and EOL feed updates',
-                  '365-day historical SBOM drift and CVE burn-down archive',
-                  'Managed Slack, Teams, Jira, ServiceNow, and DX syncs',
+                  'Up to 10 active hosts, VMs, or cloud PaaS targets',
+                  'Dedicated isolated per-tenant KMS mTLS Intermediate CA',
+                  'Zero-standing-access /admin (karon_operator_ro NOBYPASSRLS)',
+                  '7-day live drift & SBOM change history',
+                  'Real-time OSV.dev, Grype, CISA KEV & EPSS enrichment',
                 ],
-                cta: 'Join early access',
-                href: 'https://github.com/karon-sh/karon/discussions',
+                cta: 'Start free workspace',
+                href: CLOUD_SIGNUP_URL,
               },
               {
-                name: 'Enterprise',
-                tag: 'Self-Hosted · Regulated & Air-Gapped',
+                name: 'Karon Cloud Pro',
+                tag: '$49/mo (50 hosts) + $1/extra',
                 features: [
-                  'Hub-and-spoke multi-enclave federation (PCI CDE, mainframe DMZ)',
-                  'Automated Entra ID / Okta SCIM 2.0 RBAC team sync',
-                  'Bidirectional ServiceNow CMDB ownership and auto-closing incidents',
-                  'Multi-year immutable auditor evidence vaults',
-                  'Signed FIPS builds, onboarding, and enterprise SLA',
+                  'Includes 50 active hosts, then $1 / extra active host / mo',
+                  'Dead K8s/Docker pods (>2h unseen) excluded ($0)',
+                  '90-day drift history, SBOM diffing & Remediation Campaigns',
+                  'Owner-consented 15–60m Break-Glass with <1s Revoke kill switch',
+                  'Managed Slack, Teams, Jira, PagerDuty, ServiceNow & DX syncs',
                 ],
-                cta: 'Read executive brief',
+                cta: 'Start Pro workspace',
+                href: CLOUD_SIGNUP_URL,
+              },
+              {
+                name: 'Karon Enterprise',
+                tag: 'Custom · Cloud or Air-Gapped',
+                features: [
+                  'Okta / Entra ID OIDC & SAML 2.0 + SCIM 2.0 team sync',
+                  'Sovereign EU/UK & US shards + hybrid air-gapped enclaves',
+                  '1–7yr S3 Object Lock COMPLIANCE WORM Vault & Auditor Links',
+                  'Two-step GDPR Art. 17 erasure + Art. 17(3)(b) SHA-256 Legal-Hold Certs',
+                  'Dual-audit SIEM streaming & offline Ed25519 license',
+                ],
+                cta: onOpenPricing ? 'Compare plans & trust' : 'Read executive brief',
+                onClick: onOpenPricing ? onOpenPricing : undefined,
                 href: 'https://github.com/karon-sh/karon/blob/main/docs/EXECUTIVE_BRIEF.md',
               },
-            ].map((tier) => (
-              <div
-                key={tier.name}
-                className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-white/[0.02] p-6"
-              >
-                <div>
-                  <div className="font-mono text-xs text-zinc-500">{tier.tag}</div>
-                  <h3 className="mt-2 text-lg font-semibold text-white">{tier.name}</h3>
-                  <ul className="mt-5 space-y-2.5 text-xs text-zinc-300">
-                    {tier.features.map((f) => (
-                      <li key={f} className="flex items-start gap-2">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
+            ].map((tier) => {
+              const isExternal = Boolean(tier.href && tier.href.startsWith('http'));
+              return (
+                <div
+                  key={tier.name}
+                  className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-white/[0.02] p-6"
+                >
+                  <div>
+                    <div className="font-mono text-xs text-zinc-500">{tier.tag}</div>
+                    <h3 className="mt-2 text-lg font-semibold text-white">{tier.name}</h3>
+                    <ul className="mt-5 space-y-2.5 text-xs text-zinc-300">
+                      {tier.features.map((f) => (
+                        <li key={f} className="flex items-start gap-2">
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          <span>{f}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  {'onClick' in tier && tier.onClick ? (
+                    <button
+                      onClick={tier.onClick}
+                      className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-white transition hover:text-zinc-300"
+                    >
+                      {tier.cta} <ArrowRight className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <a
+                      href={tier.href}
+                      target={isExternal ? '_blank' : undefined}
+                      rel={isExternal ? 'noreferrer' : undefined}
+                      className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-white transition hover:text-zinc-300"
+                    >
+                      {tier.cta} {isExternal ? <ArrowUpRight className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+                    </a>
+                  )}
                 </div>
-                {'onClick' in tier && tier.onClick ? (
-                  <button
-                    onClick={tier.onClick}
-                    className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-white transition hover:text-zinc-300"
-                  >
-                    {tier.cta} <ArrowRight className="h-4 w-4" />
-                  </button>
-                ) : (
-                  <a
-                    href={tier.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-white transition hover:text-zinc-300"
-                  >
-                    {tier.cta} <ArrowRight className="h-4 w-4" />
-                  </a>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
         {/* Bottom CTA */}
-        <section className="mt-16 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-white/[0.02] p-7">
-          <div>
-            <h2 className="text-base font-semibold text-white">Explore live telemetry right now</h2>
-            <p className="mt-1 text-sm text-zinc-400">
-              No signup required. Inspect SBOM diffs, Top-3 Fixes, and RBAC scoping in the live console.
-            </p>
+        <section className="mt-16 rounded-xl border border-white/[0.08] bg-white/[0.02] p-7">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-white">Explore live telemetry or watch narrated walkthroughs</h2>
+              <p className="mt-1 text-sm text-zinc-400">
+                Inspect live SBOM diffs, Top-3 Fixes, and RBAC scoping without login, or create a free Karon Cloud workspace.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <button
+                onClick={() => onLaunchDemo('overview')}
+                className="inline-flex items-center gap-2 rounded-md bg-white px-4 py-2 text-sm font-medium text-zinc-950 transition hover:bg-zinc-200"
+              >
+                Launch Interactive Demo <ArrowRight className="h-4 w-4" />
+              </button>
+              <a
+                href={CLOUD_SIGNUP_URL}
+                className="inline-flex items-center gap-2 rounded-md border border-white/15 bg-white/[0.04] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.1]"
+              >
+                Start Free on Cloud <ArrowRight className="h-4 w-4" />
+              </a>
+              <a
+                href={YOUTUBE_CHANNEL_VIDEOS_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 rounded-md border border-white/15 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/5"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" /> YouTube Videos
+              </a>
+              <button
+                onClick={() => onOpenDocs('getting-started')}
+                className="inline-flex items-center gap-2 rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-zinc-300 transition hover:bg-white/5 hover:text-white"
+              >
+                Read Docs
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-3">
-            <button
-              onClick={() => onLaunchDemo('overview')}
-              className="inline-flex items-center gap-2 rounded-md bg-white px-4 py-2 text-sm font-medium text-zinc-950 transition hover:bg-zinc-200"
+          <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/[0.08] pt-4 text-xs text-zinc-400">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-500">Narrated Walkthroughs:</span>
+            <a
+              href="https://youtu.be/7baBbC7aqzY"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-zinc-300 transition hover:text-white"
             >
-              Launch Interactive Demo <ArrowRight className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => onOpenDocs('getting-started')}
-              className="inline-flex items-center gap-2 rounded-md border border-white/15 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/5"
+              Karon Cloud &amp; Enterprise (AWS · GCP · GKE · Azure · 2:22) <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href="https://youtu.be/W09u85rXL6I"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-zinc-300 transition hover:text-white"
             >
-              Read Docs
-            </button>
+              Backends, Brokers &amp; Shadow AI in 71ms (1:54) <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
           </div>
         </section>
       </main>

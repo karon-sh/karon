@@ -74,6 +74,12 @@ export function SiteHeader({
         </nav>
 
         <div className="flex items-center gap-2.5">
+          <a
+            href="/cloud?mode=signup"
+            className="hidden rounded-md border border-white/15 bg-white/[0.03] px-3 py-1.5 text-[13px] font-medium text-zinc-200 transition hover:border-white/25 hover:bg-white/[0.08] hover:text-white sm:inline-flex"
+          >
+            Start Free
+          </a>
           <button
             onClick={() => onLaunchDemo('overview')}
             className="rounded-md bg-white px-3.5 py-1.5 text-[13px] font-medium text-zinc-950 transition hover:bg-zinc-200"
@@ -132,12 +138,26 @@ export function SiteHeader({
               Docs
             </button>
             <a
+              href="https://www.youtube.com/@karon-sh/videos"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[13px] font-medium text-zinc-400 hover:text-white"
+            >
+              YouTube Videos
+            </a>
+            <a
               href={GITHUB_URL}
               target="_blank"
               rel="noreferrer"
               className="text-[13px] font-medium text-zinc-400 hover:text-white"
             >
               GitHub
+            </a>
+            <a
+              href="/cloud?mode=signup"
+              className="mt-1 inline-flex w-fit rounded-md border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[13px] font-medium text-white hover:bg-white/[0.1]"
+            >
+              Start Free on Karon Cloud
             </a>
           </div>
         </div>

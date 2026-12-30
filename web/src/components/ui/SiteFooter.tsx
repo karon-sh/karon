@@ -57,22 +57,20 @@ export function SiteFooter({
               </li>
               <li>
                 <a
-                  href="https://youtu.be/ekjd72LrMoQ"
+                  href="https://www.youtube.com/@karon-sh/videos"
                   target="_blank"
                   rel="noreferrer"
                   className="transition hover:text-white"
                 >
-                  Live 3-Cloud Proof Video
+                  Walkthrough Videos
                 </a>
               </li>
               <li>
                 <a
-                  href="https://github.com/karon-sh/karon/discussions"
-                  target="_blank"
-                  rel="noreferrer"
+                  href="/cloud?mode=signup"
                   className="transition hover:text-white"
                 >
-                  Karon Cloud Early Access
+                  Start Free on Karon Cloud
                 </a>
               </li>
             </ul>
@@ -129,12 +127,12 @@ export function SiteFooter({
               </li>
               <li>
                 <a
-                  href="https://www.youtube.com/@karon-sh"
+                  href="https://www.youtube.com/@karon-sh/videos"
                   target="_blank"
                   rel="noreferrer"
                   className="transition hover:text-white"
                 >
-                  YouTube (@karon-sh)
+                  YouTube Videos (@karon-sh)
                 </a>
               </li>
               <li>
@@ -164,7 +162,7 @@ export function SiteFooter({
         <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.08] pt-6 text-xs text-zinc-500">
           <span>© 2026 Karon · Apache-2.0 License</span>
           <span className="font-mono text-[11px] text-zinc-600">
-            CycloneDX 1.5 · OpenVEX · OSV.dev · Anchore Grype
+            CycloneDX 1.5/1.6 (SBOM · ML-BOM · CBOM) · OpenVEX · OSV.dev · Anchore Grype
           </span>
         </div>
       </div>

@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { ArrowRight, ArrowUpRight, Check, Lock, ShieldCheck, Globe, Database } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Database,
+  Globe,
+  KeyRound,
+  Lock,
+  Play,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import { SiteHeader } from '../../components/ui';
 import { SiteFooter } from '../../components/ui';
 
@@ -14,7 +25,8 @@ interface Props {
 }
 
 const GITHUB_URL = 'https://github.com/karon-sh/karon';
-const CLOUD_EARLY_ACCESS_URL = 'https://github.com/karon-sh/karon/discussions';
+const CLOUD_SIGNUP_URL = '/cloud?mode=signup';
+const YOUTUBE_CHANNEL_VIDEOS_URL = 'https://www.youtube.com/@karon-sh/videos';
 
 interface PricingTier {
   id: string;
@@ -37,15 +49,15 @@ const TIERS: PricingTier[] = [
     badge: 'Apache-2.0 · Self-Hosted',
     price: '$0',
     cadence: 'forever · unlimited hosts',
-    summary: 'The complete open-source discovery engine, SBOM generator, and CVE console — self-hosted on your own infrastructure.',
+    summary: 'The complete open-source discovery engine, SBOM/CBOM generator, and AI remediation console — self-hosted on your own infrastructure.',
     ctaLabel: 'Deploy in 60s',
     ctaAction: 'docs',
     highlights: [
-      'Full zero-CGO agent (Linux, K8s, Windows, AIX, IBM Z)',
-      'CycloneDX 1.5 SBOM & AI ML-BOM + /proc/<pid>/maps reachability',
-      'OSV.dev, Anchore Grype, CISA KEV, EPSS & endoflife.date',
-      'SQLite or PostgreSQL 16 HA, Mend Renovate & read-only MCP',
-      'EU DORA, PCI-DSS 4.0, ISO 27001 & NIS2 compliance views',
+      'Full 8.7 MB zero-CGO agent (<10 MiB RAM · Linux, K8s, IIS, AIX, IBM Z)',
+      'CycloneDX 1.5/1.6 SBOM, AI ML-BOM & Post-Quantum CBOM + /proc/<pid>/maps reachability',
+      'Deterministic GitHub/GitLab Fix PR Bot, Slack/Teams SOC Bot & Fail-Closed OpenVEX',
+      'OSV.dev, Anchore Grype, CISA KEV, EPSS, 14 read-only MCP tools & BYO-LLM / Ollama',
+      'Deep read-only IIS/sshd/systemd hardening, Remediation Campaigns & DORA/PCI-DSS 4.0',
     ],
   },
   {
@@ -55,14 +67,14 @@ const TIERS: PricingTier[] = [
     price: '$0',
     cadence: 'up to 10 active hosts / mo',
     summary: 'Zero-ops multi-tenant SaaS workspace to map your first production cluster or staging fleet in minutes.',
-    ctaLabel: 'Request Early Access',
-    ctaHref: CLOUD_EARLY_ACCESS_URL,
+    ctaLabel: 'Start Free Workspace',
+    ctaHref: CLOUD_SIGNUP_URL,
     highlights: [
       'Up to 10 active hosts, VMs, or cloud serverless/PaaS targets',
-      'Dedicated isolated per-tenant mTLS Intermediate CA (ECDSA P-256)',
-      '1-click Linux, Docker, Windows & Helm onboarding commands',
-      '7-day live drift & SBOM change history',
-      'Shared real-time CVE / CISA KEV / EPSS intelligence cache',
+      'Dedicated isolated per-tenant KMS mTLS Intermediate CA (ECDSA P-256)',
+      'Zero-standing-access /admin (karon_operator_ro NOBYPASSRLS)',
+      '7-day live drift & SBOM change history + 1-click onboarding commands',
+      'Real-time OSV.dev, Grype, CISA KEV & EPSS intelligence cache',
     ],
   },
   {
@@ -73,14 +85,14 @@ const TIERS: PricingTier[] = [
     cadence: '/ mo (50 hosts) + $1 / extra host',
     summary: 'Hosting-cost-aligned pricing that scales gracefully — 100 hosts is $99/mo, and terminated pods never inflate your bill.',
     featured: true,
-    ctaLabel: 'Join Pro Early Access',
-    ctaHref: CLOUD_EARLY_ACCESS_URL,
+    ctaLabel: 'Start Pro Workspace',
+    ctaHref: CLOUD_SIGNUP_URL,
     highlights: [
       'Includes 50 active hosts, then $1 / extra active host / mo',
-      'Dead K8s/Docker pods (>2h unseen) excluded ($0)',
-      '10% soft overage grace + 14-day non-destructive billing grace',
-      '90-day drift history, SBOM diffing & Blast-Radius Top-3 Fixes',
-      'Slack, Teams, Jira, PagerDuty, ServiceNow & DX connectors',
+      'Dead K8s/Docker pods (>2h unseen) excluded ($0) + 10% overage grace',
+      '90-day drift history, SBOM diffs & closed-loop Remediation Campaigns',
+      'Owner-minted 15–60m Break-Glass support (<1s Revoke kill switch)',
+      'Fix PR Bot, Slack/Teams SOC Bot, Jira, PagerDuty, ServiceNow & DX',
     ],
   },
   {
@@ -89,15 +101,15 @@ const TIERS: PricingTier[] = [
     badge: 'Cloud or Air-Gapped Self-Hosted',
     price: 'Custom',
     cadence: 'annual contract · SLA & DPA',
-    summary: 'Sovereign data residency, immutable compliance vaults, and zero-phone-home offline licensing for regulated enterprises.',
+    summary: 'Sovereign data residency, zero-standing-access dual audit, immutable WORM vaults, and zero-phone-home offline licensing.',
     ctaLabel: 'Read Executive Brief',
     ctaHref: `${GITHUB_URL}/blob/main/docs/EXECUTIVE_BRIEF.md`,
     highlights: [
       'Self-serve Okta, Microsoft Entra ID & Google OIDC / SAML 2.0 + SCIM 2.0',
-      'Sovereign EU/UK (London) or US (Virginia) data-residency shards',
-      '1–7yr S3 Object Lock (WORM) Evidence Vault + Auditor Share Links',
-      'Hybrid Air-Gapped Enclave Federation (PCI CDE & Mainframe DMZ)',
-      'Customer SIEM streaming (Splunk HEC, Datadog, Sentinel) & offline Ed25519 license',
+      'Sovereign EU/UK (London) or US (Virginia) shards + hybrid air-gapped enclaves',
+      '1–7yr S3 Object Lock (COMPLIANCE) WORM Vault + Auditor Share Links',
+      'Two-step GDPR Art. 17 erasure + Art. 17(3)(b) SHA-256 Legal-Hold Certificates',
+      'Fail-closed dual-audit SIEM streaming (Splunk, Datadog, Sentinel) & Ed25519 offline license',
     ],
   },
 ];
@@ -106,12 +118,22 @@ const SECURITY_PILLARS = [
   {
     icon: ShieldCheck,
     title: 'Zero Source Code or Secrets Leave Hosts',
-    body: 'karon-agent runs strictly read-only (<10 MiB RAM), never writes to target workloads, and scrubs CLI tokens/passwords on-host before JSON leaves your network.',
+    body: 'karon-agent is an 8.7 MB static zero-CGO binary (<10 MiB RAM), runs strictly read-only, and scrubs CLI tokens/passwords on-host (52,481 fuzz execs / 0 panics) before JSON leaves your network.',
   },
   {
     icon: Database,
     title: 'PostgreSQL 16 FORCE ROW LEVEL SECURITY',
-    body: 'Every Karon Cloud query runs as a restricted NOBYPASSRLS role inside a transaction scoped with SET LOCAL app.current_tenant — isolating tenants at the database engine level.',
+    body: 'Every Karon Cloud query runs as a restricted NOBYPASSRLS role inside a transaction scoped with SET LOCAL app.current_tenant — continuously verified across all 17 tenant tables via live verify_rls_posture() checks.',
+  },
+  {
+    icon: ShieldAlert,
+    title: 'Zero Standing Operator Access (/admin)',
+    body: 'Platform operators connect through an isolated karon_operator_ro role (NOBYPASSRLS, default_transaction_read_only=on) explicitly denied SELECT on all 17 tenant inventory tables and all 9 secret/hash columns.',
+  },
+  {
+    icon: KeyRound,
+    title: 'Owner-Consented Break-Glass (<1s Kill Switch)',
+    body: 'Support access requires an Owner-minted 15–60m read-only grant (krn_sup_...) with a <1s instant Revoke kill switch and fail-closed dual audit logging to both our SHA-256 hash-chained operator log and your tenant SIEM.',
   },
   {
     icon: Lock,
@@ -120,8 +142,8 @@ const SECURITY_PILLARS = [
   },
   {
     icon: Globe,
-    title: 'Sovereign Residency & WORM Evidence Vault',
-    body: 'Pin workspaces to EU/UK (eu-west-2) or US (us-east-1) shards with strict 421 cross-region rejection, and seal DORA/PCI-DSS evidence into S3 Object Lock (COMPLIANCE mode).',
+    title: 'Sovereign Residency & GDPR Art. 17 WORM Vault',
+    body: 'Pin workspaces to EU/UK (eu-west-2) or US (us-east-1) shards with 421 cross-region rejection. Two-step GDPR Art. 17 erasure purges tenant data & KMS keys and issues S3 Object Lock COMPLIANCE Art. 17(3)(b) SHA-256 Legal-Hold Certificates.',
   },
 ];
 
@@ -135,10 +157,16 @@ const COMPARISON_ROWS: Array<{
   { feature: 'Deployment model', community: 'Self-hosted', free: 'Karon Cloud', pro: 'Karon Cloud', enterprise: 'Cloud or Air-Gapped' },
   { feature: 'Runtime, K8s, PaaS & Mainframe discovery', community: 'Full', free: 'Full', pro: 'Full', enterprise: 'Full' },
   { feature: 'In-memory /proc/<pid>/maps reachability', community: 'Included', free: 'Included', pro: 'Included', enterprise: 'Included' },
+  { feature: 'CycloneDX 1.6 Post-Quantum CBOM & Quantum Score', community: 'Included', free: 'Included', pro: 'Included', enterprise: 'Included' },
+  { feature: 'Deterministic Fix PR Bot, Slack/Teams SOC Bot & OpenVEX (409 guard)', community: 'Included', free: 'Included', pro: 'Included', enterprise: 'Included' },
+  { feature: 'Read-Only MCP Server (14 RBAC-scoped tools) + BYO-LLM / Ollama', community: 'Included', free: 'Included', pro: 'Included', enterprise: 'Included' },
+  { feature: 'Deep read-only hardening (IIS + sshd/systemd) & Campaigns', community: 'Included', free: 'Included', pro: 'Included', enterprise: 'Included' },
   { feature: 'Active hosts / workloads', community: 'Unlimited', free: 'Up to 10', pro: '50 incl. + $1/extra host', enterprise: 'Custom volume' },
   { feature: 'Dead K8s / Docker pods (>2h unseen)', community: 'Auto-pruned', free: '$0 (excluded)', pro: '$0 (excluded)', enterprise: '$0 (excluded)' },
   { feature: 'Drift & SBOM history retention', community: 'Configurable', free: '7 days', pro: '90 days', enterprise: '365 days + 7yr WORM' },
   { feature: 'Dedicated per-tenant mTLS Intermediate CA', community: 'Single CA', free: 'Included', pro: 'Included', enterprise: 'AWS KMS-backed' },
+  { feature: 'Zero Standing Operator Access (karon_operator_ro) & <1s Break-Glass', community: 'Self-managed', free: 'Included', pro: 'Included', enterprise: 'Included + Dual SIEM' },
+  { feature: 'Two-Step GDPR Art. 17 Erasure & Art. 17(3)(b) Legal-Hold Certs', community: 'Self-managed', free: 'Self-serve purge', pro: 'Self-serve purge', enterprise: 'WORM SHA-256 Cert' },
   { feature: 'Okta / Entra OIDC & SAML 2.0 + SCIM 2.0', community: 'OIDC config', free: '—', pro: 'Workspace RBAC', enterprise: 'Self-serve UI + SCIM' },
   { feature: 'EU/UK & US regional data residency shards', community: 'Your infra', free: 'EU or US', pro: 'EU or US', enterprise: 'Contractual + 421 lock' },
   { feature: 'S3 Object Lock WORM Vault & Auditor Links', community: '—', free: '—', pro: '—', enterprise: '1–7yr COMPLIANCE' },
@@ -148,6 +176,14 @@ const COMPARISON_ROWS: Array<{
 ];
 
 const FAQS = [
+  {
+    q: 'Can Karon staff view our live production SBOMs or vulnerabilities on Karon Cloud?',
+    a: 'No. Karon Cloud enforces Zero Standing Access at the PostgreSQL 16 engine layer: our /admin pool connects as karon_operator_ro (NOBYPASSRLS) with SELECT revoked on all 17 tenant inventory tables and 9 secret/hash columns. To inspect a workspace, a Tenant Owner must mint a 15–60 minute read-only Break-Glass grant (krn_sup_...), which writes fail-closed dual audit logs to your SIEM and terminates in <1s when revoked.',
+  },
+  {
+    q: 'How does GDPR Art. 17 erasure work if evidence is sealed in S3 Object Lock WORM?',
+    a: 'Two-step tenant erasure (requiring fresh MFA <5m and exact slug confirmation) revokes sessions, destroys per-tenant KMS CA private keys and secrets, and purges all 17 RLS-scoped inventory tables. Active S3 Object Lock COMPLIANCE archives remain strictly as anonymized Art. 17(3)(b) legal-retention tombstones with a downloadable SHA-256 Legal-Hold Certificate.',
+  },
   {
     q: 'Do Kubernetes autoscaling spikes or short-lived pods inflate my bill?',
     a: 'No. Karon Cloud excludes terminated Kubernetes and Docker pods unseen for more than 2 hours ($0 billable) and meters daily active hosts transparently right inside your /cloud workspace.',
@@ -264,15 +300,20 @@ export function PricingPage({
                   ) : (
                     <a
                       href={tier.ctaHref}
-                      target="_blank"
-                      rel="noreferrer"
+                      target={tier.ctaHref?.startsWith('http') ? '_blank' : undefined}
+                      rel={tier.ctaHref?.startsWith('http') ? 'noreferrer' : undefined}
                       className={`inline-flex w-full items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium transition ${
                         tier.featured
                           ? 'bg-white text-zinc-950 hover:bg-zinc-200'
                           : 'border border-white/15 bg-white/[0.04] text-white hover:bg-white/[0.1]'
                       }`}
                     >
-                      {tier.ctaLabel} <ArrowUpRight className="h-3.5 w-3.5" />
+                      {tier.ctaLabel}{' '}
+                      {tier.ctaHref?.startsWith('http') ? (
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      )}
                     </a>
                   )}
                 </div>
@@ -342,7 +383,7 @@ export function PricingPage({
               </button>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {SECURITY_PILLARS.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -416,23 +457,29 @@ export function PricingPage({
               <div>
                 <h3 className="text-base font-semibold text-white">Want to test Karon on a real fleet today?</h3>
                 <p className="mt-1 text-xs text-zinc-400">
-                  Explore the live 3-cloud demo without login, or join Karon Cloud Early Access as a design partner.
+                  Create a free Karon Cloud workspace in 60 seconds, explore the live 3-cloud demo without login, or watch narrated walkthroughs.
                 </p>
               </div>
               <div className="flex flex-wrap gap-3">
+                <a
+                  href={CLOUD_SIGNUP_URL}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-white px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-zinc-200"
+                >
+                  Create Free Cloud Workspace <ArrowRight className="h-3.5 w-3.5" />
+                </a>
                 <button
                   onClick={() => onLaunchDemo('overview')}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-white px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-zinc-200"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.03] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08]"
                 >
                   Launch Live Demo <ArrowRight className="h-3.5 w-3.5" />
                 </button>
                 <a
-                  href={CLOUD_EARLY_ACCESS_URL}
+                  href={YOUTUBE_CHANNEL_VIDEOS_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.03] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08]"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:text-white"
                 >
-                  Join Karon Cloud Early Access <ArrowUpRight className="h-3.5 w-3.5" />
+                  <Play className="h-3 w-3 fill-current" /> Watch Walkthroughs
                 </a>
               </div>
             </div>
