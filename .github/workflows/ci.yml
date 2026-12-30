@@ -45,6 +45,12 @@ jobs:
       - name: Build binaries
         run: make build-go
 
+      - name: Verify cross-platform zero-CGO builds (Linux s390x, AIX ppc64, Windows amd64)
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build -o /dev/null ./cmd/karon-agent
+          CGO_ENABLED=0 GOOS=aix GOARCH=ppc64 go build -o /dev/null ./cmd/karon-agent
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/agent
+
       - name: Lint Kubernetes Helm chart (SQLite + Postgres HA + mTLS + OIDC + OTLP)
         run: |
           helm lint deploy/helm/karon
@@ -66,6 +72,11 @@ jobs:
 
       - name: Local multi-runtime E2E suite
         run: ./scripts/e2e-local.sh
+
+      - name: Interactive Slack SOC Bot & OTel Correlation harnesses
+        run: |
+          ./scripts/test-slack-integration.sh
+          ./scripts/test-otel-correlation.sh
 
       - name: Real Chromium Browser E2E (Playwright against live karon-server)
         run: |

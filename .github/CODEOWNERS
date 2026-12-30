@@ -1,0 +1,9 @@
+# Default code owner for all paths in karon-sh/karon
+* @aterreno
+
+# Security-critical, release, and packaging paths
+/.github/ @aterreno
+/deploy/ @aterreno
+/scripts/install-agent.sh @aterreno
+/VERSION @aterreno
+/Makefile @aterreno

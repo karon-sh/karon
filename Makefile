@@ -3,7 +3,7 @@ LDFLAGS := -s -w -X github.com/karon-sh/karon/internal/version.Version=$(VERSION
 GO_COVER_MIN ?= 75
 WEB_COVER_MIN ?= 60
 
-.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-pbt cover cover-go cover-web test-e2e test-guides fuzz bench bench-scale dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
+.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-pbt cover cover-go cover-web test-e2e test-guides check-arch fuzz bench bench-scale dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -60,6 +60,36 @@ test-e2e: build
 
 test-guides:
 	./scripts/verify-guides.sh
+
+check-arch:
+	@set -e; \
+	CLI="$${ARCHIFY_CLI:-}"; \
+	if [ -z "$$CLI" ] && [ -f "$$HOME/.gemini/config/skills/archify/bin/archify.mjs" ]; then \
+		CLI="$$HOME/.gemini/config/skills/archify/bin/archify.mjs"; \
+	elif [ -z "$$CLI" ] && [ -f "$$HOME/.agents/skills/archify/bin/archify.mjs" ]; then \
+		CLI="$$HOME/.agents/skills/archify/bin/archify.mjs"; \
+	fi; \
+	if [ -z "$$CLI" ] || [ ! -f "$$CLI" ]; then \
+		echo "SKIP: Archify CLI not found (set ARCHIFY_CLI or install ~/.gemini/config/skills/archify/bin/archify.mjs or ~/.agents/skills/archify/bin/archify.mjs)."; \
+		exit 0; \
+	fi; \
+	OUT_DIR=$$(mktemp -d); \
+	trap 'rm -rf "$$OUT_DIR"' EXIT; \
+	echo "Running Archify Go architecture check..."; \
+	node "$$CLI" code-analysis check . \
+		--language go \
+		--config docs/architecture/analysis.config.go.json \
+		--ir docs/architecture/karon-runtime-architecture.json \
+		--map docs/architecture/overlay-map.json \
+		--out "$$OUT_DIR/go" \
+		--fail-on error; \
+	echo "Running Archify TypeScript architecture check..."; \
+	node "$$CLI" code-analysis check ./web \
+		--language ts \
+		--config docs/architecture/analysis.config.ts.json \
+		--out "$$OUT_DIR/ts" \
+		--fail-on error; \
+	echo "PASS: Archify Go and TypeScript architecture checks passed."
 
 fuzz:
 	go test -fuzz=FuzzExtractPackageLock -fuzztime=5s ./internal/agent
