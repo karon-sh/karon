@@ -170,6 +170,7 @@ jobs:
           BACKEND: ${{ steps.config.outputs.backend }}
           MODEL: ${{ steps.config.outputs.model }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
