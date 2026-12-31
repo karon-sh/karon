@@ -2,8 +2,8 @@ apiVersion: v2
 name: karon
 description: Enterprise live runtime, served-folder, CycloneDX SBOM, TLS certificate, and CVE/KEV/EPSS discovery platform
 type: application
-version: 2.4.0
-appVersion: "2.4.0"
+version: 2.5.0
+appVersion: "2.5.0"
 home: https://karon.sh
 icon: https://karon.sh/karon-icon-512.png
 sources:
@@ -35,6 +35,6 @@ annotations:
       url: https://karon.sh/?docs=getting-started
   artifacthub.io/images: |
     - name: karon-agent
-      image: ghcr.io/karon-sh/karon-agent:2.4.0
+      image: ghcr.io/karon-sh/karon-agent:2.5.0
     - name: karon-server
-      image: ghcr.io/karon-sh/karon-server:2.4.0
+      image: ghcr.io/karon-sh/karon-server:2.5.0

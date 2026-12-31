@@ -6,12 +6,13 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Built & QA-Verified on `main` (`v2.5.0` - `2026-12-31` - EO 14412 / USG Dec 2026 PQC Rapid Triage Pack)
+## Shipped (v2.5.0 - Released 2026-12-31 - EO 14412 / USG Dec 2026 PQC Rapid Triage Pack, VRAM Timestamps & Tier 1 Cloud Autonomous Dev)
 
-`v2.5.0` is built, QA-approved across all 9/9 verification gates in [`docs/qa/v2.5.0-eo14412-audit.md`](./qa/v2.5.0-eo14412-audit.md) (590,876 fuzz execs / 0 crashes, `0.00MB` retained heap delta, 99/99 Vitest tests, 7/7 zero-CGO cross-builds, 0 Archify complexity warnings, 0 SQL migrations, 0 new deps), and shipping on `main`.
+`v2.5.0` is released (`2026-12-31`), QA-approved across all 9/9 verification gates in [`docs/qa/v2.5.0-eo14412-audit.md`](./qa/v2.5.0-eo14412-audit.md) (590,876 fuzz execs / 0 crashes, `0.00MB` retained heap delta, 99/99 Vitest tests, 7/7 zero-CGO cross-builds, 0 Archify complexity warnings, 0 SQL migrations, 0 new deps), shipping the EO 14412 / USG Dec 2026 PQC Rapid Triage Pack, `@Killa_RunaX` VRAM freshness timestamps, Artifact Hub Helm metadata, and Tier 1 Cloud Autonomous Dev workflows.
 
 - [x] **P0: EO 14412 / USG Dec 2026 PQC Rapid Triage Pack (`v2.5.0`, Apache-2.0 Open Core)**: Rapid runtime cryptographic triage for the December 30, 2026 ODNI/ONCD/NSA/CISA/NIST Joint Statement on Post-Quantum Cryptography (EO 14412). Ships strictly read-only passive agent checks for OpenSSH DSA/deprecated DH/accelerated ECC, strongSwan/Libreswan IKE DH groups 22/23/24 and weak MODP/accelerated ECC, and nginx/HAProxy weak DH parameters (`eo14412-*`) while extending Landlock LSM and `sensitive_path.go` to hard-block all private keys and IPsec secrets; zero-migration server CBOM `eo14412_summary`, `protocol_findings`, EC pairing-based SBOM library classification (`blst`, `py_ecc`, `gnark-crypto`, `ark-*`, `bn256`, etc.), NIST exposure + OTel priority ranking, built-in `usg-pqc-eo14412` compliance pack (`EO14412-1`..`EO14412-5`), MCP `karon_get_cbom_summary` enrichment, and Console CBOM/Compliance/Posture triage UI. Spec: [`docs/specs/v2.5-eo14412-usg-pqc-triage.md`](./specs/v2.5-eo14412-usg-pqc-triage.md) | QA Audit: [`docs/qa/v2.5.0-eo14412-audit.md`](./qa/v2.5.0-eo14412-audit.md).
 - [x] **AI VRAM Probe Freshness Timestamps (`@Killa_RunaX` bonus)**: Added `karon:vram_probed_at` and `karon:vram_expires_at` CycloneDX ML-BOM freshness metadata in `internal/agent/ai_vram_probe.go` so live VRAM serving attestations carry explicit probe and expiry windows.
+- [x] **Artifact Hub Helm Metadata & Tier 1 Cloud Autonomous Dev Workflows**: Added Artifact Hub OCI Helm chart metadata and shipped Tier 1 Cloud Autonomous Dev workflows alongside the signed `v2.5.0` release artifacts.
 
 ---
 
@@ -99,7 +100,7 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 - [ ] **Remaining Live Integration Verification (ServiceNow PDI)**
   - Complete live ServiceNow Personal Developer Instance (`cmdb_ci_appl` + Incident auto-resolve) verification and AI-voiced proof video once `developer.servicenow.com` reopens free PDI provisioning after holiday maintenance (9/10 Part 1B integrations are live-verified).
 - [ ] **Live Multi-Cloud Field Verification (`karon-cloud-lab`, Pending Founder Cloud Trigger)**
-  - Execute full live AWS + GCP/GKE + Azure multi-cloud verification run (`KARON_SEED_DEMO=false`) covering `v2.0.0` through `v2.4.0` runtime discovery, Landlock LSM confinement, ML-BOM/CBOM badges, and SBOM Drift Diff, then tear down cleanly to `$0.00/hr`.
+  - Execute full live AWS + GCP/GKE + Azure multi-cloud verification run (`KARON_SEED_DEMO=false`) covering `v2.0.0` through `v2.5.0` runtime discovery, Landlock LSM confinement, EO 14412 PQC triage, ML-BOM/CBOM badges, and SBOM Drift Diff, then tear down cleanly to `$0.00/hr`.
 
 ### Karon Cloud (Founder Gate Required)
 
