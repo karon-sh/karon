@@ -1,31 +1,21 @@
 ---
-title: "Self-Confining a Zero-CGO Go Security Agent with Linux Landlock LSM (AllThreadsSyscall)"
-canonical_url: https://karon.sh
+title: "Self-confining a zero-CGO Go security agent with Linux Landlock LSM"
 published: false
-description: "How we implemented pure-Go, zero-dependency Linux Landlock LSM confinement for karon-agent using raw syscalls 444/445/446, packed 12-byte UAPI structs, AllThreadsSyscall, and symlink/relative-path escape defenses."
+description: "How we built pure-Go, zero-dependency Linux Landlock confinement for karon-agent using syscalls 444/445/446, packed 12-byte UAPI structs, and AllThreadsSyscall."
 tags: go, linux, security, systems
+canonical_url: https://karon.sh
 ---
+<!-- Hashnode frontmatter: slug: pure-go-linux-landlock-lsm-allthreadssyscall | subtitle: Raw syscalls 444/445/446, packed 12-byte UAPI structs, CGO=1 AllThreadsSyscall traps, and symlink escape defenses in 743 lines of Go | tags: golang, linux, security, systems-programming -->
 
-# Self-Confining a Zero-CGO Go Security Agent with Linux Landlock LSM (AllThreadsSyscall)
+Telling a security team that a host discovery agent is read-only and never touches secrets is easy. Proving it when a config file is wrong or a parser hits hostile input is harder. If the process still holds open filesystem permissions, one bad `filepath.Join` can read `/etc/shadow` or `/root/.ssh/id_rsa`.
 
-When a security engineer evaluates a host discovery agent, the first objection is rarely about features. It is about blast radius: *"Your README says the agent is read-only and never touches secrets. How do I know the kernel will enforce that if a config file is misconfigured or a parser has a bug?"*
+For [Karon](https://github.com/karon-sh/karon) (`karon-agent`), we wanted the Linux kernel itself to reject those reads without relaxing four constraints we already enforce. The binary stays `CGO_ENABLED=0` across `linux/amd64`, `linux/arm64`, `linux/s390x`, and `linux/ppc64le` (alongside macOS, Windows, and AIX builds). `go.mod` takes zero new dependencies. Memory stays under `10 MiB` RAM with `GOMAXPROCS(1)`. And the default posture allows zero filesystem writes, granting bounded write access only to an explicitly configured `spool_dir` or `enroll_dir` while blocking `/home`, `/root`, `/etc/shadow`, `.ssh`, `.aws`, `.kube`, and SSH or IPsec private keys.
 
-For [Karon](https://github.com/karon-sh/karon) (`karon-agent`), we had four hard constraints:
+Linux 5.13+ gives us Landlock LSM, an unprivileged, stackable, path-based Mandatory Access Control mechanism a process can install on itself at startup and never revoke. Writing the confinement directly against the kernel UAPI took 314 lines in `internal/agent/landlock_linux.go` and 429 lines in `internal/agent/landlock_plan.go`, and turned up several sharp kernel and Go runtime edge cases along the way.
 
-1. **Zero CGO (`CGO_ENABLED=0`)** across `linux/amd64`, `linux/arm64`, `linux/s390x`, and `linux/ppc64le` (plus non-Linux builds for macOS, Windows, and AIX).
-2. **Zero new Go dependencies** (`go.mod` stays untouched; no external Landlock wrapper library).
-3. **Strict `< 10 MiB` RAM budget** under `GOMAXPROCS(1)`.
-4. **Zero filesystem write rights by default**, granting bounded write access only to explicitly configured `spool_dir` or `enroll_dir` directories, while kernel-blocking `/home`, `/root`, `/etc/shadow`, `.ssh`, `.aws`, `.kube`, and IPsec/SSH private keys.
+## Syscall numbers, UAPI constants, and why we omit EXECUTE
 
-Linux 5.13+ gives us the exact primitive for this: **Landlock LSM**, an unprivileged, stackable, path-based Mandatory Access Control (MAC) mechanism that a process can install on itself at startup and never revoke.
-
-Implementing it directly in pure Go turned out to have four subtle kernel and Go runtime traps. This post walks through the exact implementation in `internal/agent/landlock_linux.go` and `internal/agent/landlock_plan.go`, plus the real Linux 7.0.14 (Landlock ABI v8) verification results.
-
----
-
-## 1. Raw Syscall Numbers and UAPI Constants Across 4 Architectures
-
-Landlock exposes only three syscalls. Because Landlock merged in Linux 5.13 using the unified asm-generic syscall table, all three syscall numbers and the `O_PATH` open flag are identical across `amd64`, `arm64`, `s390x`, and `ppc64le`:
+Landlock exposes three syscalls. Because it merged in Linux 5.13 on the unified asm-generic syscall table, all three syscall numbers and the `O_PATH` open flag are identical across `amd64`, `arm64`, `s390x`, and `ppc64le`:
 
 ```go
 const (
@@ -58,9 +48,9 @@ const (
 )
 ```
 
-One intentional design decision in `landlockHandledAccessFS(abiVersion int)`: we **omit `LANDLOCK_ACCESS_FS_EXECUTE`** from `HandledAccessFS`. In Landlock, any bit present in `HandledAccessFS` is denied globally unless explicitly re-granted by a rule. Omitting `EXECUTE` lets `karon-agent`'s existing trusted binary verification (`exec_trust_unix.go`) and `PR_SET_NO_NEW_PRIVS` govern optional subprocesses (such as `syft`, `rpm`, or `dpkg`) while locking down every file read, directory listing, write, unlink, create, and truncate (on ABI v3+) in the kernel.
+In `landlockHandledAccessFS(abiVersion int)`, we intentionally leave `LANDLOCK_ACCESS_FS_EXECUTE` out of `HandledAccessFS`. Landlock denies every bit included in `HandledAccessFS` unless a rule grants it back. Keeping `EXECUTE` out of the mask is an explicit trade-off: Landlock is not acting as a binary execution allowlist here. Instead, `karon-agent`'s trusted binary checks (`internal/agent/exec_trust_unix.go`) and `PR_SET_NO_NEW_PRIVS` govern optional subprocesses (`syft`, `rpm`, `dpkg`) without forcing us to allowlist `/usr/bin` and every dynamic loader path for execution, while the kernel enforces every file read, directory listing, write, unlink, create, and (on ABI v3+) truncate.
 
-Probing the running kernel's ABI version takes a single syscall before creating a ruleset:
+Checking the kernel's Landlock ABI version takes one syscall before creating a ruleset:
 
 ```go
 func probeLandlockABI() (int, error) {
@@ -72,13 +62,11 @@ func probeLandlockABI() (int, error) {
 }
 ```
 
-If the kernel returns `ENOSYS` (kernel `< 5.13`) or `EOPNOTSUPP` (Landlock disabled in `lsm=` boot parameters), `--landlock=auto` degrades with a startup warning while keeping the in-process sensitive-path guard active, and `--landlock=strict` fails closed with `ErrLandlockUnsupported`.
+If the kernel returns `ENOSYS` (kernel older than 5.13) or `EOPNOTSUPP` (Landlock omitted from `lsm=` boot parameters), `--landlock=auto` logs a startup warning and keeps the in-process sensitive-path guard active. Under `--landlock=strict`, the agent fails closed with `ErrLandlockUnsupported`.
 
----
+## Matching the packed 12-byte landlock_path_beneath_attr struct in Go
 
-## 2. The Packed 12-Byte `landlock_path_beneath_attr` Struct Layout
-
-In `include/uapi/linux/landlock.h`, `struct landlock_path_beneath_attr` is declared with `__attribute__((packed))`:
+In `include/uapi/linux/landlock.h`, `struct landlock_path_beneath_attr` is declared packed:
 
 ```c
 struct landlock_path_beneath_attr {
@@ -87,7 +75,7 @@ struct landlock_path_beneath_attr {
 } __attribute__((packed));
 ```
 
-Its kernel ABI size is **12 bytes**, not 16. In Go, structs cannot be marked packed, so an equivalent Go struct is 16 bytes due to trailing alignment padding:
+The kernel ABI expects 12 bytes, not 16. Go has no packed struct attribute, so the equivalent Go struct is 16 bytes because of trailing alignment padding:
 
 ```go
 type landlockRulesetAttr struct {
@@ -102,24 +90,15 @@ type landlockPathBeneathAttr struct {
 }
 ```
 
-Why does this work safely across `amd64`, `arm64`, `ppc64le`, and big-endian `s390x`?
+That layout still works cleanly on `amd64`, `arm64`, `ppc64le`, and big-endian `s390x` for four concrete reasons. `uint64` is 8-byte aligned (bytes 0..7) and `int32` is 4-byte aligned (bytes 8..11), so Go inserts zero internal padding between the two fields. Unlike `landlock_create_ruleset`, `landlock_add_rule` takes no `size` argument; the kernel calls `copy_from_user(&path_beneath_attr, rule_attr, sizeof(path_beneath_attr))`, reads strictly 12 bytes from offset 0..11, and never touches Go's trailing padding bytes at 12..15. Go stores both fields in native host endianness, matching little-endian targets and big-endian `s390x` alike. Finally, passing `unsafe.Sizeof(attr)` on `landlockRulesetAttr` to `landlock_create_ruleset` passes `8`, which matches `offsetofend(struct landlock_ruleset_attr, handled_access_fs)` across ABI v1 through v8.
 
-1. `uint64` is 8-byte aligned (offset `0..7`) and `int32` is 4-byte aligned (offset `8..11`), so Go inserts **zero internal padding** between the two fields.
-2. Unlike `landlock_create_ruleset`, `landlock_add_rule` does not take a `size` argument; the kernel's `copy_from_user(&path_beneath_attr, rule_attr, sizeof(path_beneath_attr))` copies strictly 12 bytes from offset `0..11` and never touches Go's trailing padding bytes (`12..15`).
-3. Because Go stores both fields in native host endianness, it matches the kernel on both little-endian (`amd64`, `arm64`, `ppc64le`) and big-endian (`s390x`).
-4. For `landlock_create_ruleset`, passing `unsafe.Sizeof(attr)` on `landlockRulesetAttr` passes `8`, which matches `offsetofend(struct landlock_ruleset_attr, handled_access_fs)` for ABI v1 through v8 forward compatibility.
+On file descriptors, `rulesetFD` closes via `defer syscall.Close(rulesetFD)`, and every `O_PATH | O_CLOEXEC` descriptor opened inside `addLandlockPathRule` closes on return via `defer syscall.Close(fd)`. Peak open FDs during ruleset construction stays at 2.
 
-For FD hygiene, `rulesetFD` is closed via `defer syscall.Close(rulesetFD)`, and every `O_PATH | O_CLOEXEC` descriptor opened inside `addLandlockPathRule` is closed immediately on return via `defer syscall.Close(fd)`. Peak open FDs during ruleset construction is 2.
+## Confining every Go runtime thread with AllThreadsSyscall
 
----
+Landlock attaches to the calling Linux thread (`task_struct`), not the whole process. By the time `main()` starts, the Go runtime has already spawned multiple OS threads (`sysmon`, GC workers, and runtime M threads). Calling `prctl(PR_SET_NO_NEW_PRIVS, 1)` and `landlock_restrict_self(rulesetFD, 0)` through plain `syscall.Syscall` confines only the current thread; any goroutine scheduled onto another M thread bypasses the ruleset completely.
 
-## 3. Trap #1: `syscall.Syscall` Only Confines One OS Thread (`AllThreadsSyscall` vs `CGO=1`)
-
-Landlock applies to the calling Linux thread (`task_struct`), not the whole process. Before `main()` even runs, the Go runtime has already started multiple OS threads (`sysmon`, GC workers, runtime M threads).
-
-If you call `prctl(PR_SET_NO_NEW_PRIVS, 1)` and `landlock_restrict_self(rulesetFD, 0)` through plain `syscall.Syscall`, only the current OS thread is confined. Any goroutine scheduled onto another M thread bypasses Landlock completely.
-
-Go 1.16+ solves this on Linux with `syscall.AllThreadsSyscall` and `syscall.AllThreadsSyscall6`, which coordinate across every OS thread in the Go runtime via POSIX signals (`SIGSETXID` style synchronization) and execute the syscall on each thread before returning:
+Go 1.16+ exposes `syscall.AllThreadsSyscall` and `syscall.AllThreadsSyscall6` on Linux, which synchronize across every OS thread in the Go runtime using POSIX signals (`SIGSETXID` style) and run the syscall on each thread before returning:
 
 ```go
 func setNoNewPrivsAllThreads() error {
@@ -139,33 +118,25 @@ func restrictSelfAllThreads(rulesetFD int) error {
 }
 ```
 
-### The `CGO=1` (`EOPNOTSUPP`) Subtlety
+### What breaks under CGO=1 and go test -race
 
-Here is the trap that bites people on Linux CI: **in CGO-enabled Go binaries (including `go test -race ./...`), `syscall.AllThreadsSyscall` and `syscall.AllThreadsSyscall6` return `syscall.EOPNOTSUPP`**, because the Go runtime cannot safely coordinate syscalls across arbitrary C-created pthreads.
+In CGO-enabled Go binaries (including `go test -race ./...` on Linux), `syscall.AllThreadsSyscall` and `syscall.AllThreadsSyscall6` return `syscall.EOPNOTSUPP`. The Go runtime refuses to run signal-coordinated syscalls when arbitrary C pthreads might exist in the address space.
 
-In production, `karon-agent` is always built with `CGO_ENABLED=0`, so `AllThreadsSyscall` works on every Linux host. During `go test -race ./...` on Linux, however, CGO is enabled by the race detector.
+Production `karon-agent` builds always set `CGO_ENABLED=0`, so `AllThreadsSyscall` runs on every Linux host. Linux CI still runs `go test -race ./...` with CGO active, so we handle both cases directly:
 
-We handle this in two places:
+In `ApplyLandlock` (`internal/agent/landlock_linux.go`), `isLandlockKernelUnavailable(err)` treats both `ENOSYS` and `EOPNOTSUPP` as unavailable across `probeLandlockABI`, `createLandlockRuleset`, `setNoNewPrivsAllThreads`, and `restrictSelfAllThreads`. Under `mode=auto`, a CGO build logs a warning telling the operator to use a `CGO_ENABLED=0` static build and falls back to the in-process sensitive-path guard. Strict mode (`mode=strict`) fails closed with `ErrLandlockUnsupported`.
 
-1. **In `ApplyLandlock` (`internal/agent/landlock_linux.go`):** `isLandlockKernelUnavailable(err)` checks both `ENOSYS` and `EOPNOTSUPP` across `probeLandlockABI`, `createLandlockRuleset`, `setNoNewPrivsAllThreads`, and `restrictSelfAllThreads`. Under `mode=auto`, a CGO build logs a clear warning telling the operator to use a `CGO_ENABLED=0` static build and continues with the in-process sensitive-path guard. Under `mode=strict`, it fails closed with `ErrLandlockUnsupported`.
-2. **In `TestApplyLandlockLinuxSubprocess` (`internal/agent/landlock_test.go`):** When `go test -race` runs on Linux, the test verifies graceful CGO degradation in `auto`/`strict` modes **and** compiles an isolated `CGO_ENABLED=0` test binary in a subprocess to prove real Linux kernel `EACCES` enforcement on every CI run.
+`TestApplyLandlockLinuxSubprocess` (`internal/agent/landlock_test.go`) verifies both CGO degradation paths (`auto` and `strict`) during a `go test -race` run on Linux, then compiles an isolated `CGO_ENABLED=0` test binary in a subprocess to prove real kernel `EACCES` enforcement on every CI run.
 
----
+## Blocking relative paths, symlink escapes, and recursive parent directories
 
-## 4. Trap #2: Relative Paths, Symlink Escapes, and Recursive Directory Rules
+Landlock rules on directories are recursive. Granting `LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR` on a parent directory grants read access to every file and subdirectory underneath it. During our internal QA audit (`docs/qa/v2.4-landlock-and-ui-badges-audit.md`), live Linux kernel exploit PoCs caught two bypass classes that any Landlock planner has to close.
 
-Landlock rules are **recursive** on directories: granting `LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR` on a parent directory grants read access to every file and subdirectory beneath it.
+### Relative paths and symlink resolution
 
-During our internal security QA audit (`docs/qa/v2.4-landlock-and-ui-badges-audit.md`), live Linux kernel exploit PoCs exposed two classes of bypasses that every Landlock planner must close:
+Suppose the agent's working directory is `/etc/ssl` and an operator or misconfigured environment variable passes `--landlock-allow-read=..`. Naive string matching against `".."` misses `/etc`, opens an `O_PATH` descriptor on `/etc`, and exposes `/etc/shadow`.
 
-### A. Relative-Path Traversal (`..`, `../..`, `shadow`)
-
-If an operator (or misconfigured env var) passes `--landlock-allow-read=..` when the agent's working directory is `/etc/ssl`, naive string matching on `".."` misses `/etc` and opens an `O_PATH` FD on `/etc`, exposing `/etc/shadow`.
-
-Our fix enforces absolute path validation at every boundary:
-
-- `isAbsolutePlanPath` rejects every non-absolute path in `BuildLandlockPlan`, `PrepareLandlockWriteDirs`, and `addLandlockPathRule`.
-- Before opening any `O_PATH` descriptor, `addLandlockPathRule` resolves symlinks with `filepath.EvalSymlinks`, normalizes with `filepath.Abs`, and re-validates both `isAbsolutePlanPath` and `isLandlockPathDenied`:
+We block that at every boundary. `isAbsolutePlanPath` rejects non-absolute paths in `BuildLandlockPlan`, `PrepareLandlockWriteDirs`, and `addLandlockPathRule`. Before opening any `O_PATH` descriptor, `addLandlockPathRule` resolves symlinks with `filepath.EvalSymlinks`, normalizes with `filepath.Abs`, and re-checks both `isAbsolutePlanPath` and `isLandlockPathDenied`:
 
 ```go
 resolved, err := filepath.EvalSymlinks(cleanTarget)
@@ -186,42 +157,39 @@ if !isAbsolutePlanPath(cleanResolved) || isLandlockPathDenied(cleanResolved) {
 }
 ```
 
-### B. Recursive Sensitive Parent Directories (`.aws`, `.kube`, `.ssh`, `/etc/ssh`, `/etc/swanctl`)
+### Recursive sensitive directories and the /etc/ipsec.d trade-off
 
-Blocking `/home/alice/.aws/credentials` by filename is not enough if an allowlist rule accepts `/home/alice/.aws` as a directory. Because Landlock directory rules apply recursively, allowing `.aws` allows `.aws/credentials`.
+Denying `/home/alice/.aws/credentials` by filename does nothing if the allowlist accepts `/home/alice/.aws` as a directory rule, because the kernel applies the directory rule recursively down to `credentials`.
 
-Similarly, to audit OpenSSH and strongSwan configurations without exposing private keys:
+`isLandlockPathDenied` (`internal/agent/landlock_plan.go`) unconditionally rejects `/`, `/etc`, `/home`, `/root`, any path containing a `.aws`, `.kube`, `.ssh`, or `.gnupg` segment, and blanket `/etc/ssh` or `/etc/swanctl` (plus `<host_etc>/{ssh,swanctl}`) directory rules. Instead of allowing `/etc`, `safeEtcRelSubpaths` enumerates explicit subpaths: `os-release`, `ssl`, `pki`, `ca-certificates`, `resolv.conf`, `hosts`, `nsswitch.conf`, `passwd`, `ssh/sshd_config`, `ssh/sshd_config.d`, `swanctl/swanctl.conf`, `swanctl/conf.d`, `ipsec.conf`, `ipsec.d`, `systemd`, `nginx`, `apache2`, `httpd`, `haproxy`, and `karon`.
 
-- `isLandlockPathDenied` (`internal/agent/landlock_plan.go`) unconditionally rejects `/`, `/etc`, `/home`, `/root`, any path containing a `.aws`, `.kube`, `.ssh`, or `.gnupg` segment, and `/etc/ssh` or `/etc/swanctl` (and `<host_etc>/{ssh,swanctl}`) as directory rules.
-- Instead of blanket `/etc`, `safeEtcRelSubpaths` enumerates explicit safe subpaths (`os-release`, `ssl`, `pki`, `ca-certificates`, `resolv.conf`, `hosts`, `nsswitch.conf`, `passwd`, `ssh/sshd_config`, `ssh/sshd_config.d`, `swanctl/swanctl.conf`, `swanctl/conf.d`, `ipsec.conf`, `ipsec.d`, `systemd`, `nginx`, `apache2`, `httpd`, `haproxy`, `karon`).
-- For SSH host public keys, `addSafeSSHHostPubKeys` glob-expands existing `/etc/ssh/ssh_host_*_key.pub` files individually (capped at 16 files, symlink-checked) without ever opening `/etc/ssh` as a directory rule. Private keys (`ssh_host_*_key`, `ipsec.secrets`, `/etc/swanctl/private`) remain unreachable in the kernel.
+For OpenSSH host public keys, `addSafeSSHHostPubKeys` glob-expands existing `/etc/ssh/ssh_host_*_key.pub` files individually (capped at 16 files, each symlink-checked) without ever adding `/etc/ssh` as a directory rule. SSH private keys (`ssh_host_*_key`), `ipsec.secrets`, and `/etc/swanctl/private` stay unreachable in the kernel.
 
-On macOS, Windows, and AIX (or kernels older than 5.13), `internal/agent/sensitive_path.go` backs up the exact same deny rules in-process via `openSafeReadOnly`, which validates raw path, `filepath.Abs`, and `filepath.EvalSymlinks` before calling `os.Open`. Every file reader across `sbom.go`, `languages.go`, `reachability_static.go`, `frontend.go`, and `deep_hardening.go` goes through `openSafeReadOnly`.
+One honest gap remains in `safeEtcRelSubpaths`: `ipsec.d` is still granted as a directory rule rather than glob-expanded as `ipsec.d/*.conf`. Today, userspace `openSafeReadOnly`, `IsSensitivePathBlocked`, and `.conf` extension filtering block `/etc/ipsec.d/private`, and moving that check down to the Landlock kernel FD layer via `ipsec.d/*.conf` glob expansion is tracked as open issue `#5`.
 
----
+On macOS, Windows, AIX, and Linux kernels older than 5.13, `internal/agent/sensitive_path.go` enforces the same deny rules in-process through `openSafeReadOnly`, checking raw path, `filepath.Abs`, and `filepath.EvalSymlinks` before calling `os.Open`. Every file reader across `sbom.go`, `languages.go`, `reachability_static.go`, `frontend.go`, and `deep_hardening.go` goes through `openSafeReadOnly`.
 
-## 5. Live Linux 7.0.14 (Landlock ABI v8) Proof and Overhead Benchmarks
+## Verification and benchmarks on Linux 7.0.14 (Landlock ABI v8)
 
-All enforcement tests, exploit PoCs, fuzzers, and overhead benchmarks were executed live on Linux `7.0.14-linuxkit` (`arm64`, Landlock ABI v8) in Docker (`golang:1.26-bookworm`) and recorded in `docs/qa/v2.4-landlock-and-ui-badges-audit.md` and `docs/qa/v2.4.0-audit.md`:
+We ran all kernel enforcement tests, exploit PoCs, fuzzers, and overhead benchmarks live on Linux `7.0.14-linuxkit` (`arm64`, Landlock ABI v8) inside Docker (`golang:1.26-bookworm`), with full logs recorded in `docs/qa/v2.4-landlock-and-ui-badges-audit.md` and `docs/qa/v2.4.0-audit.md`.
 
-### Live Kernel `EACCES` Verification (`CGO_ENABLED=0`, Landlock ABI v8)
+With `CGO_ENABLED=0`, all 13 Landlock and sensitive-path tests passed in `0.036s`. Running the CGO `-race` suite passed all 5 tests in `1.525s`, covering `auto` degradation, `strict` fail-closed `ErrLandlockUnsupported`, and the isolated static `CGO_ENABLED=0` subprocess check.
 
-- **Static zero-CGO agent test suite:** `13/13` Landlock and sensitive-path tests passed in `0.036s`.
-- **CGO + `-race` Linux test suite:** `5/5` tests passed in `1.525s` (verifying graceful `auto` degradation, `strict` fail-closed `ErrLandlockUnsupported`, and static `CGO_ENABLED=0` subprocess kernel `EACCES`).
-- **Relative traversal PoC (`CWD=/etc/ssl`, `allow_read=[".."]`):** `".."` rejected with warning; `os.ReadFile("/etc/shadow")` failed with kernel **`EACCES`**.
-- **Credential parent-dir PoC (`allow_read=["<tmp>/.aws"]`):** `.aws` directory rejected with warning; `os.ReadFile("<tmp>/.aws/credentials")` failed with kernel **`EACCES`**.
-- **Subprocess execution check (`--landlock=strict`):** `exec.Command("/usr/bin/uname", "-r").Output()` succeeded (`"7.0.14-linuxkit\n"`), confirming omitted `LANDLOCK_ACCESS_FS_EXECUTE` preserves controlled subprocess execution while filesystem isolation holds.
-- **Full static binary smoke run (`/tmp/karon-agent --landlock=strict --once --dry-run`):**
+Three targeted checks verified kernel behavior directly on ABI v8:
+
+- Passing `allow_read=[".."]` from `CWD=/etc/ssl` rejected `".."` with a warning, and `os.ReadFile("/etc/shadow")` failed with kernel `EACCES`.
+- Supplying `allow_read=["<tmp>/.aws"]` rejected `.aws` with a warning, and `os.ReadFile("<tmp>/.aws/credentials")` failed with kernel `EACCES`.
+- Under `--landlock=strict`, `exec.Command("/usr/bin/uname", "-r").Output()` returned `"7.0.14-linuxkit\n"`, confirming that omitting `LANDLOCK_ACCESS_FS_EXECUTE` keeps controlled subprocess execution working while filesystem isolation holds.
+
+A full static binary smoke run (`/tmp/karon-agent --landlock=strict --once --dry-run`) discovered 209 OS SBOM components with zero write rules:
 
 ```text
 [karon-agent] landlock LSM active (abi=v8 mode=strict read_rules=20 write_rules=0)
 ```
 
-Discovered 209 OS SBOM components with zero write rules.
+Overhead benchmarks and fuzzing stayed well inside the `< 10 MiB` budget:
 
-### Performance, Fuzzing, and `< 10 MiB` RAM Budget
-
-| Benchmark / Fuzzer | Measured Result |
+| Benchmark or fuzzer | Measured result |
 | --- | --- |
 | `BenchmarkIsSensitivePathBlocked` | `146.4 ns/op`, `64 B/op`, `1 allocs/op` |
 | `BenchmarkBuildLandlockPlan` | `13,448 ns/op`, `9,760 B/op`, `117 allocs/op` |
@@ -230,21 +198,20 @@ Discovered 209 OS SBOM components with zero write rules.
 | `FuzzBuildLandlockPlan` (5s) | `69,772` execs, `0` crashes |
 | Cross-platform `CGO_ENABLED=0` builds | `7/7` targets (`linux/{amd64,arm64,s390x,ppc64le}`, `darwin/arm64`, `windows/amd64`, `aix/ppc64`) |
 
----
+## Running a strict Landlock dry run
 
-## Try It Yourself
+Build a static Linux binary and run a single strict dry run:
 
 ```bash
-# Build a static zero-CGO Linux binary and run a strict Landlock dry run
 CGO_ENABLED=0 go build -o bin/karon-agent ./cmd/karon-agent
 ./bin/karon-agent --landlock=strict --once --dry-run
 
-# Add a scoped extra read-only directory if your workloads live outside default roots
+# Add a scoped extra read-only directory if workloads live outside default roots
 ./bin/karon-agent --landlock=strict --landlock-allow-read=/srv/custom-apps --once --dry-run
 ```
 
-If you are building a Go daemon on Linux and want kernel-enforced filesystem confinement without pulling in CGO or external dependencies, the full implementation is ~314 lines in [`internal/agent/landlock_linux.go`](https://github.com/karon-sh/karon/blob/main/internal/agent/landlock_linux.go) and ~429 lines in [`internal/agent/landlock_plan.go`](https://github.com/karon-sh/karon/blob/main/internal/agent/landlock_plan.go), Apache-2.0 licensed.
+If you want to adapt the confinement code for your own Go daemon without pulling in CGO or third-party wrappers, the full Apache-2.0 implementation lives in 314 lines of [`internal/agent/landlock_linux.go`](https://github.com/karon-sh/karon/blob/main/internal/agent/landlock_linux.go) and 429 lines of [`internal/agent/landlock_plan.go`](https://github.com/karon-sh/karon/blob/main/internal/agent/landlock_plan.go).
 
-- **Repository:** [https://github.com/karon-sh/karon](https://github.com/karon-sh/karon)
-- **Signed Releases:** [https://github.com/karon-sh/karon/releases/tag/v2.4.0](https://github.com/karon-sh/karon/releases/tag/v2.4.0)
-- **Documentation:** [https://karon.sh](https://karon.sh)
+- Repository: [https://github.com/karon-sh/karon](https://github.com/karon-sh/karon)
+- Signed `v2.4.0` release: [https://github.com/karon-sh/karon/releases/tag/v2.4.0](https://github.com/karon-sh/karon/releases/tag/v2.4.0)
+- Documentation: [https://karon.sh](https://karon.sh)

@@ -1,6 +1,6 @@
 # Security Policy & Threat Model — Karon
 
-Karon is built to be deployed safely across regulated enterprise production estates (retail, financial services, healthcare, public sector) without introducing operational or confidentiality risk.
+Karon is built to be deployed safely across regulated enterprise production estates (financial services, healthcare, public sector, critical infrastructure) without introducing operational or confidentiality risk.
 
 ---
 

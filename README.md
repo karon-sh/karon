@@ -316,6 +316,6 @@ This repository is pre-configured for **Antigravity Agentic SDLC**:
 
 ## License
 
-Copyright 2026 Antonio Terreno.
+Copyright 2026 The Karon Team.
 
 Licensed under the **Apache License, Version 2.0**. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for details.

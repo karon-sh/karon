@@ -43,6 +43,7 @@ updated: 2026-12-31
   - [x] Republish AI-voiced 1080p YouTube Live Proof Video as Public (<https://youtu.be/ekjd72LrMoQ>) with ElevenLabs founder voiceover, custom thumbnail & synced captions ✅ 2026-12-17 #founder #youtube #gtm
   - [ ] *(Next Cut)* Record updated AI-voiced `v2.1.0` cloud & Slack Fix Bot proof video showing Kafka/ES EOL, Ollama/vLLM ML-BOM, `CONFIRMED LOADED` Log4Shell, Top-3 Fixes PR Bot & Interactive Slack SOC Responder 📅 2026-12-18 🔼 #founder #youtube #gtm
 - [ ] *(Optional - Talking-Head Intro/Outro)* Test **HeyGen** (using your ElevenLabs voice + 2-minute webcam clip) for a 15-second founder intro/outro on future release videos 🔽 #founder #youtube
+- [ ] *(Deferred / Future - Not Today)* **LinkedIn EO 14412 / NSA-CISA-NIST PQC Thread Hunting & Technical Replies (Karon Company Page `147140168`)** - Mirror the X (`@get_karon_sh`) thread-hunting workflow on LinkedIn strictly from the official **Karon** Company Page (`147140168` only; never personal profiles). Search recent (`<72h`) LinkedIn posts discussing the Dec 30, 2026 ODNI/ONCD/NSA/CISA/NIST EO 14412 PQC Joint Statement, CBOM, `X25519MLKEM768`, `liboqs`, and post-quantum migration triage, then post concise, human-sounding, technically substantive comments (zero AI slop, zero em-dashes or en-dashes), linking to Karon's open-source `v2.5.0` CBOM / EO 14412 triage tooling only where directly helpful 🔽 #founder #gtm #pqc #linkedin
 
 ### 2. Internal CISO / CIO / CTO Pilot Prep `#pilot` `#founder`
 
