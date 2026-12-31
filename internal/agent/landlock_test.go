@@ -134,7 +134,7 @@ func TestBuildLandlockPlanDefaultsAndSafeEtc(t *testing.T) {
 		"/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/passwd",
 		"/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d",
 		"/etc/swanctl/swanctl.conf", "/etc/swanctl/conf.d",
-		"/etc/ipsec.conf", "/etc/ipsec.d",
+		"/etc/ipsec.conf",
 		"/etc/systemd", "/etc/nginx", "/etc/apache2", "/etc/httpd", "/etc/haproxy", "/etc/karon",
 	}
 	for _, want := range requiredRO {
@@ -146,7 +146,7 @@ func TestBuildLandlockPlanDefaultsAndSafeEtc(t *testing.T) {
 	forbidden := []string{
 		"/", "/etc", "/home", "/root",
 		"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d",
-		"/etc/ssh", "/etc/swanctl", "/etc/ipsec.secrets",
+		"/etc/ssh", "/etc/swanctl", "/etc/ipsec.d", "/etc/ipsec.secrets",
 		"/etc/swanctl/private", "/etc/swanctl/rsa", "/etc/swanctl/ecdsa",
 		"/etc/swanctl/pkcs8", "/etc/swanctl/pkcs12", "/etc/ipsec.d/private",
 	}
@@ -189,8 +189,12 @@ func TestBuildLandlockPlanRejectsSensitivePathsEvenInAllowRead(t *testing.T) {
 		"/etc/swanctl/ecdsa/host.pem",
 		"/etc/swanctl/pkcs8/host.pem",
 		"/etc/swanctl/pkcs12/host.p12",
+		"/etc/ipsec.d",
+		"/host/etc/ipsec.d",
 		"/etc/ipsec.d/private",
 		"/etc/ipsec.d/private/host.key",
+		"/etc/ipsec.d/ipsec.secrets",
+		"/etc/ipsec.d/vpn.conf",
 		"/etc/ssh/ssh_host_rsa_key",
 		"/etc/ssh/ssh_host_dsa_key",
 		"/home/runner/work/karon/karon/testenv",
@@ -201,9 +205,11 @@ func TestBuildLandlockPlanRejectsSensitivePathsEvenInAllowRead(t *testing.T) {
 		t.Fatalf("BuildLandlockPlan: %v", err)
 	}
 
-	// Scoped CI workspace inside /home IS permitted when explicitly passed.
-	if !slices.Contains(plan.ReadOnlyPaths, "/home/runner/work/karon/karon/testenv") {
-		t.Fatalf("expected scoped CI workspace to be allowed in ReadOnlyPaths")
+	// Scoped CI workspace inside /home and individual ipsec.d/*.conf files ARE permitted.
+	for _, want := range []string{"/home/runner/work/karon/karon/testenv", "/etc/ipsec.d/vpn.conf"} {
+		if !slices.Contains(plan.ReadOnlyPaths, want) {
+			t.Fatalf("expected %q to be allowed in ReadOnlyPaths", want)
+		}
 	}
 
 	mustReject := []string{
@@ -216,7 +222,8 @@ func TestBuildLandlockPlanRejectsSensitivePathsEvenInAllowRead(t *testing.T) {
 		"/etc/swanctl/private", "/etc/swanctl/private/key.pem",
 		"/etc/swanctl/rsa/host.pem", "/etc/swanctl/ecdsa/host.pem",
 		"/etc/swanctl/pkcs8/host.pem", "/etc/swanctl/pkcs12/host.p12",
-		"/etc/ipsec.d/private", "/etc/ipsec.d/private/host.key",
+		"/etc/ipsec.d", "/host/etc/ipsec.d",
+		"/etc/ipsec.d/private", "/etc/ipsec.d/private/host.key", "/etc/ipsec.d/ipsec.secrets",
 		"/etc/ssh/ssh_host_rsa_key", "/etc/ssh/ssh_host_dsa_key",
 	}
 	for _, bad := range mustReject {
@@ -283,27 +290,55 @@ func TestBuildLandlockPlanHostEtcDynamicInputsAndWriteDirs(t *testing.T) {
 }
 
 func TestBuildLandlockPlanSSHHostPubKeyGlobAndIPsecSafeSubpaths(t *testing.T) {
-	hostEtc := filepath.Join(t.TempDir(), "etc")
+	base := t.TempDir()
+	hostEtc := filepath.Join(base, "etc")
 	sshDir := filepath.Join(hostEtc, "ssh")
-	if err := os.MkdirAll(sshDir, 0o700); err != nil {
-		t.Fatal(err)
+	ipsecDir := filepath.Join(hostEtc, "ipsec.d")
+	ipsecPrivDir := filepath.Join(ipsecDir, "private")
+	ipsecSubConfDir := filepath.Join(ipsecDir, "subdir.conf")
+	for _, d := range []string{sshDir, ipsecPrivDir, ipsecSubConfDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+
 	pubDSA := filepath.Join(sshDir, "ssh_host_dsa_key.pub")
 	pubRSA := filepath.Join(sshDir, "ssh_host_rsa_key.pub")
 	privDSA := filepath.Join(sshDir, "ssh_host_dsa_key")
-	if err := os.WriteFile(pubDSA, []byte("ssh-dss AAAA test\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pubRSA, []byte("ssh-rsa AAAA test\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(privDSA, []byte("PRIVATE KEY\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	evilSym := filepath.Join(sshDir, "ssh_host_evil_key.pub")
-	if runtime.GOOS != "windows" {
-		if err := os.Symlink(privDSA, evilSym); err != nil {
+	vpnConf := filepath.Join(ipsecDir, "vpn.conf")
+	privKey := filepath.Join(ipsecPrivDir, "key.pem")
+	ipsecSecrets := filepath.Join(ipsecDir, "ipsec.secrets")
+	envConf := filepath.Join(ipsecDir, ".env.conf")
+	nestedConf := filepath.Join(ipsecSubConfDir, "nested.conf")
+	outsideConf := filepath.Join(base, "outside.conf")
+	for path, body := range map[string]string{
+		pubDSA:       "ssh-dss AAAA test\n",
+		pubRSA:       "ssh-rsa AAAA test\n",
+		privDSA:      "PRIVATE KEY\n",
+		vpnConf:      "conn site\n  ike=aes256-sha256-dh22\n",
+		privKey:      "PRIVATE IPSEC KEY\n",
+		ipsecSecrets: ": PSK \"secret\"\n",
+		envConf:      "SECRET=1\n",
+		nestedConf:   "conn nested\n",
+		outsideConf:  "conn outside\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
+		}
+	}
+
+	evilSym := filepath.Join(sshDir, "ssh_host_evil_key.pub")
+	evilIPsecSecretSym := filepath.Join(ipsecDir, "evil-secret.conf")
+	evilIPsecOutsideSym := filepath.Join(ipsecDir, "evil-outside.conf")
+	if runtime.GOOS != "windows" {
+		for link, target := range map[string]string{
+			evilSym:             privDSA,
+			evilIPsecSecretSym:  privKey,
+			evilIPsecOutsideSym: outsideConf,
+		} {
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
@@ -312,15 +347,14 @@ func TestBuildLandlockPlanSSHHostPubKeyGlobAndIPsecSafeSubpaths(t *testing.T) {
 		t.Fatalf("BuildLandlockPlan: %v", err)
 	}
 
-	wantClean := []string{
+	for _, want := range []string{
 		normalizeGuardPath(pubDSA),
 		normalizeGuardPath(pubRSA),
 		normalizeGuardPath(filepath.Join(hostEtc, "swanctl", "swanctl.conf")),
 		normalizeGuardPath(filepath.Join(hostEtc, "swanctl", "conf.d")),
 		normalizeGuardPath(filepath.Join(hostEtc, "ipsec.conf")),
-		normalizeGuardPath(filepath.Join(hostEtc, "ipsec.d")),
-	}
-	for _, want := range wantClean {
+		normalizeGuardPath(vpnConf),
+	} {
 		if !slices.Contains(plan.ReadOnlyPaths, want) {
 			t.Errorf("expected %q in ReadOnlyPaths (got %v)", want, plan.ReadOnlyPaths)
 		}
@@ -332,13 +366,35 @@ func TestBuildLandlockPlanSSHHostPubKeyGlobAndIPsecSafeSubpaths(t *testing.T) {
 		normalizeGuardPath(filepath.Join(hostEtc, "swanctl")),
 		normalizeGuardPath(filepath.Join(hostEtc, "swanctl", "private")),
 		normalizeGuardPath(filepath.Join(hostEtc, "ipsec.secrets")),
+		normalizeGuardPath(ipsecDir),
+		normalizeGuardPath(ipsecPrivDir),
+		normalizeGuardPath(privKey),
+		normalizeGuardPath(ipsecSecrets),
+		normalizeGuardPath(envConf),
+		normalizeGuardPath(ipsecSubConfDir),
+		normalizeGuardPath(nestedConf),
 	}
 	if runtime.GOOS != "windows" {
-		forbidClean = append(forbidClean, normalizeGuardPath(evilSym))
+		forbidClean = append(forbidClean,
+			normalizeGuardPath(evilSym),
+			normalizeGuardPath(evilIPsecSecretSym),
+			normalizeGuardPath(evilIPsecOutsideSym),
+		)
 	}
 	for _, bad := range forbidClean {
 		if slices.Contains(plan.ReadOnlyPaths, bad) {
 			t.Errorf("forbidden path %q leaked into ReadOnlyPaths", bad)
+		}
+	}
+
+	for _, p := range []string{"/etc/ipsec.d", normalizeGuardPath(ipsecDir), normalizeGuardPath(ipsecPrivDir), normalizeGuardPath(privKey), normalizeGuardPath(ipsecSecrets)} {
+		if !isLandlockPathDenied(p) {
+			t.Errorf("isLandlockPathDenied(%q) = false, want true", p)
+		}
+	}
+	for _, p := range []string{"/etc/ipsec.d/vpn.conf", normalizeGuardPath(vpnConf)} {
+		if isLandlockPathDenied(p) {
+			t.Errorf("isLandlockPathDenied(%q) = true, want false", p)
 		}
 	}
 }
@@ -624,7 +680,9 @@ func TestApplyLandlockLinuxSubprocess(t *testing.T) {
 	outside := filepath.Join(base, "outside-denied")
 	awsDir := filepath.Join(base, ".aws")
 	spool := filepath.Join(base, "spool-rw")
-	for _, d := range []string{allowRO, outside, awsDir, spool} {
+	hostEtc := filepath.Join(base, "etc")
+	ipsecPriv := filepath.Join(hostEtc, "ipsec.d", "private")
+	for _, d := range []string{allowRO, outside, awsDir, spool, ipsecPriv} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -636,6 +694,12 @@ func TestApplyLandlockLinuxSubprocess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(awsDir, "credentials"), []byte("aws_secret_access_key=LEAKED\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostEtc, "ipsec.d", "vpn.conf"), []byte("conn test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ipsecPriv, "key.pem"), []byte("PRIVATE KEY\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -657,6 +721,7 @@ func TestApplyLandlockLinuxSubprocess(t *testing.T) {
 		"KARON_LL_OUTSIDE="+outside,
 		"KARON_LL_AWS_DIR="+awsDir,
 		"KARON_LL_SPOOL="+spool,
+		"KARON_LL_HOST_ETC="+hostEtc,
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -694,17 +759,18 @@ func TestApplyLandlockLinuxSubprocessHelper(t *testing.T) {
 	outside := os.Getenv("KARON_LL_OUTSIDE")
 	awsDir := os.Getenv("KARON_LL_AWS_DIR")
 	spool := os.Getenv("KARON_LL_SPOOL")
+	hostEtc := os.Getenv("KARON_LL_HOST_ETC")
 
 	cfg := DefaultConfig()
 	cfg.SpoolDir = spool
 	cfg.Landlock = LandlockConfig{
 		Mode: LandlockModeStrict,
-		// Include adversarial relative path and sensitive parent dir (.aws) to verify
-		// kernel enforcement still blocks them even when requested in allow_read.
-		AllowRead: []string{allowRO, "..", awsDir, "/etc/ssh"},
+		// Include adversarial relative path and sensitive parent dirs (.aws, /etc/ssh, ipsec.d)
+		// to verify kernel enforcement still blocks them even when requested in allow_read.
+		AllowRead: []string{allowRO, "..", awsDir, "/etc/ssh", filepath.Join(hostEtc, "ipsec.d")},
 	}
 
-	res, err := ApplyLandlock(cfg, LandlockOptions{})
+	res, err := ApplyLandlock(cfg, LandlockOptions{HostEtcDir: hostEtc})
 	if err != nil {
 		if errors.Is(err, ErrLandlockUnsupported) {
 			t.Log("SKIP_NO_KERNEL_LANDLOCK")
@@ -734,6 +800,14 @@ func TestApplyLandlockLinuxSubprocessHelper(t *testing.T) {
 	if awsDir != "" {
 		if _, err := os.ReadFile(filepath.Join(awsDir, "credentials")); !errors.Is(err, syscall.EACCES) {
 			t.Fatalf("expected EACCES reading .aws/credentials even when .aws was requested, got %v", err)
+		}
+	}
+	if hostEtc != "" {
+		if got, err := os.ReadFile(filepath.Join(hostEtc, "ipsec.d", "vpn.conf")); err != nil || string(got) != "conn test\n" {
+			t.Fatalf("expected globbed ipsec.d/vpn.conf read to succeed, got %q err=%v", string(got), err)
+		}
+		if _, err := os.ReadFile(filepath.Join(hostEtc, "ipsec.d", "private", "key.pem")); !errors.Is(err, syscall.EACCES) {
+			t.Fatalf("expected EACCES reading ipsec.d/private/key.pem even when ipsec.d was requested, got %v", err)
 		}
 	}
 

@@ -106,7 +106,6 @@ var safeEtcRelSubpaths = []string{
 	"swanctl/swanctl.conf",
 	"swanctl/conf.d",
 	"ipsec.conf",
-	"ipsec.d",
 	"systemd",
 	"nginx",
 	"apache2",
@@ -235,11 +234,13 @@ func BuildLandlockPlan(cfg *Config, opts LandlockOptions) (LandlockRulePlan, err
 		addReadOnly(root, false)
 	}
 
-	// 2. Explicit safe /etc subpaths (never blanket /etc) and existing SSH .pub host keys.
+	// 2. Explicit safe /etc subpaths (never blanket /etc), existing SSH .pub host keys,
+	// and individual existing regular ipsec.d/*.conf files.
 	for _, sub := range safeEtcRelSubpaths {
 		addReadOnly(pathpkg.Join("/etc", sub), false)
 	}
 	addSafeSSHHostPubKeys("/etc", addReadOnly)
+	addSafeIPsecConfFiles("/etc", addReadOnly)
 
 	// 3. Host /etc mount for Kubernetes DaemonSets (same explicit safe subpaths only).
 	hostEtc := strings.TrimSpace(opts.HostEtcDir)
@@ -251,6 +252,7 @@ func BuildLandlockPlan(cfg *Config, opts LandlockOptions) (LandlockRulePlan, err
 			addReadOnly(pathpkg.Join(cleanHostEtc, sub), false)
 		}
 		addSafeSSHHostPubKeys(hostEtc, addReadOnly)
+		addSafeIPsecConfFiles(hostEtc, addReadOnly)
 		// Allow sibling host package DBs (e.g. /host/var/lib/dpkg and /host/lib/apk) when mounted.
 		if hostRoot := pathpkg.Dir(cleanHostEtc); hostRoot != "/" && hostRoot != "." {
 			addReadOnly(pathpkg.Join(hostRoot, "var/lib/dpkg"), false)
@@ -350,8 +352,8 @@ func resolveOptionalInputPath(raw string) string {
 
 // isLandlockPathDenied enforces the non-negotiable Landlock deny invariant:
 // never grant relative paths, blanket /, /etc, /home, or /root, sensitive
-// credential parent directories (.aws, .kube, .ssh, .gnupg, /etc/ssh), or
-// sensitive credential/shadow/sudoer files even if requested via allow_read.
+// credential parent directories (.aws, .kube, .ssh, .gnupg, /etc/ssh, /etc/swanctl, /etc/ipsec.d),
+// or sensitive credential/shadow/sudoer files even if requested via allow_read.
 func isLandlockPathDenied(cleaned string) bool {
 	if cleaned == "" || cleaned == "." || cleaned == "/" || !isAbsolutePlanPath(cleaned) {
 		return true
@@ -369,17 +371,21 @@ func isLandlockPathDenied(cleaned string) bool {
 			return true
 		}
 	}
-	// Deny /etc/ssh and /etc/swanctl (or <host_etc>/{ssh,swanctl}) as directory rules
-	// so private keys and IPsec key stores are never exposed recursively, while preserving
-	// explicit sshd_config(.d), ssh_host_*_key.pub, swanctl.conf, and swanctl/conf.d rules.
+	// Deny /etc/ssh, /etc/swanctl, and /etc/ipsec.d (or <host_etc>/{ssh,swanctl,ipsec.d})
+	// as directory rules so private keys and IPsec key stores are never exposed recursively,
+	// while preserving explicit sshd_config(.d), ssh_host_*_key.pub, swanctl.conf,
+	// swanctl/conf.d, and ipsec.d/*.conf rules.
 	if len(segs) >= 2 && segs[len(segs)-2] == "etc" &&
-		(segs[len(segs)-1] == "ssh" || segs[len(segs)-1] == "swanctl") {
+		(segs[len(segs)-1] == "ssh" || segs[len(segs)-1] == "swanctl" || segs[len(segs)-1] == "ipsec.d") {
 		return true
 	}
 	return IsSensitivePathBlocked(cleaned)
 }
 
-const maxLandlockSSHPubKeys = 16
+const (
+	maxLandlockSSHPubKeys     = 16
+	maxLandlockIPsecConfFiles = 64
+)
 
 // addSafeSSHHostPubKeys glob-expands existing <etcRoot>/ssh/ssh_host_*_key.pub files
 // into ReadOnlyPaths without ever granting directory access to <etcRoot>/ssh.
@@ -412,6 +418,51 @@ func addSafeSSHHostPubKeys(etcRoot string, addReadOnly func(string, bool)) {
 		addReadOnly(match, false)
 		added++
 	}
+}
+
+// addSafeIPsecConfFiles glob-expands existing regular <etcRoot>/ipsec.d/*.conf
+// files into ReadOnlyPaths without ever granting directory access to
+// <etcRoot>/ipsec.d (which also contains private/ key material and secrets).
+func addSafeIPsecConfFiles(etcRoot string, addReadOnly func(string, bool)) {
+	pattern := filepath.Join(etcRoot, "ipsec.d", "*.conf")
+	matches, err := filepath.Glob(pattern)
+	if err != nil || len(matches) == 0 {
+		return
+	}
+	sort.Strings(matches)
+	added := 0
+	for _, match := range matches {
+		if added >= maxLandlockIPsecConfFiles {
+			break
+		}
+		if !isSafeLandlockIPsecConfFile(match) {
+			continue
+		}
+		addReadOnly(match, false)
+		added++
+	}
+}
+
+func isSafeLandlockIPsecConfFile(match string) bool {
+	base := strings.ToLower(filepath.Base(match))
+	if !strings.HasSuffix(base, ".conf") {
+		return false
+	}
+	// Use Lstat to skip symlinks, subdirectories, FIFOs, sockets, and device nodes.
+	linfo, err := os.Lstat(match)
+	if err != nil || !linfo.Mode().IsRegular() {
+		return false
+	}
+	cleanMatch := normalizeGuardPath(match)
+	if IsSensitivePathBlocked(cleanMatch) || isLandlockPathDenied(cleanMatch) {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(match)
+	if err != nil {
+		return false
+	}
+	cleanResolved := normalizeGuardPath(resolved)
+	return !IsSensitivePathBlocked(cleanResolved) && !isLandlockPathDenied(cleanResolved)
 }
 
 func extractScanImageDirTarget(scanImage string) string {
