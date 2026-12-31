@@ -255,8 +255,23 @@ export interface TLSCertView {
   legacy_tls_version?: string;
   classical_fallback_allowed?: boolean;
   hop_scope?: string;
+  eo14412_tier?: 'tier1_immediate' | 'tier2_accelerated' | 'interim_bridge' | 'pqc_ready' | string;
+  eo14412_category?:
+    | 'dsa'
+    | 'deprecated_dh'
+    | 'ec_pairing'
+    | 'weak_classic'
+    | 'accelerated_ecc'
+    | 'interim_bridge'
+    | 'pqc_ready'
+    | string;
+  eo14412_guidance?: string;
+  internet_exposed?: boolean;
+  otel_rps?: number;
   last_seen_at: string;
 }
+
+export type CBOMCertificate = TLSCertView;
 
 export interface ChangeEvent {
   id: number;
@@ -947,6 +962,43 @@ export interface CBOMSummary {
   unverified_chain_count?: number;
 }
 
+export interface EO14412Summary {
+  tier1_immediate: number;
+  tier2_accelerated: number;
+  interim_bridge: number;
+  pqc_ready: number;
+  internet_exposed_urgent: number;
+  dsa_count: number;
+  deprecated_dh_count: number;
+  ec_pairing_count: number;
+  accelerated_ecc_count: number;
+  advisory_url: string;
+  advisory_date: string;
+}
+
+export interface CBOMProtocolFinding {
+  id?: number;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team?: string;
+  host_id: string;
+  hostname: string;
+  protocol: 'ssh' | 'ike' | 'tls' | string;
+  check_id: string;
+  severity: string;
+  title: string;
+  detail: string;
+  remediation: string;
+  eo14412_tier: 'tier1_immediate' | 'tier2_accelerated' | string;
+  eo14412_category: 'dsa' | 'deprecated_dh' | 'accelerated_ecc' | string;
+  eo14412_guidance: string;
+  exposure?: string;
+  internet_exposed?: boolean;
+  otel_rps?: number;
+  last_seen_at?: string;
+}
+
 export interface CBOMAlgorithmBreakdown {
   algorithm: string;
   public_key_algo: string;
@@ -972,12 +1024,25 @@ export interface CBOMCryptoLibrary {
   pqc_provider?: string;
   pqc_ffi?: boolean;
   pqc_algorithms?: string[];
+  eo14412_tier?: 'tier1_immediate' | 'tier2_accelerated' | 'interim_bridge' | 'pqc_ready' | string;
+  eo14412_category?:
+    | 'dsa'
+    | 'deprecated_dh'
+    | 'ec_pairing'
+    | 'weak_classic'
+    | 'accelerated_ecc'
+    | 'interim_bridge'
+    | 'pqc_ready'
+    | string;
+  eo14412_guidance?: string;
+  internet_exposed?: boolean;
+  otel_rps?: number;
 }
 
 export interface CBOMPriorityMigration {
   priority: number;
   severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | string;
-  asset_type: 'certificate' | 'library' | string;
+  asset_type: 'certificate' | 'library' | 'protocol' | string;
   app_id: string;
   app_name: string;
   environment: string;
@@ -989,15 +1054,22 @@ export interface CBOMPriorityMigration {
   quantum_status: 'quantum_safe' | 'quantum_vulnerable' | 'weak_classic' | string;
   reason: string;
   recommendation: string;
+  eo14412_tier?: string;
+  eo14412_category?: string;
+  eo14412_guidance?: string;
+  internet_exposed?: boolean;
+  otel_rps?: number;
 }
 
 export interface CBOMReport {
   generated_at: string;
   spec_version: string;
   summary: CBOMSummary;
+  eo14412_summary?: EO14412Summary;
   algorithms: CBOMAlgorithmBreakdown[];
   certificates: TLSCertView[];
   crypto_libraries: CBOMCryptoLibrary[];
+  protocol_findings?: CBOMProtocolFinding[];
   priority_migrations: CBOMPriorityMigration[];
 }
 

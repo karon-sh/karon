@@ -1,10 +1,74 @@
 import type { CBOMAlgorithmBreakdown, CBOMPriorityMigration } from '../../../lib';
 import { EnvBadge, QuantumStatusBadge, ReachabilityBadge, SeverityBadge } from '../../../components/ui';
+import { EO14412CategoryBadge, EO14412TierBadge, InternetExposedBadge } from './CbomBadges';
 
 const ALGO_BAR_COLORS: Record<string, string> = {
   quantum_safe: 'bg-emerald-500',
   weak_classic: 'bg-rose-500',
 };
+
+function formatOtelRps(rps?: number): string | null {
+  if (!rps || rps <= 0) return null;
+  return rps >= 10 ? `${Math.round(rps)} rps` : `${rps.toFixed(1)} rps`;
+}
+
+function PriorityMigrationItem({
+  m,
+  onSelectApp,
+}: {
+  m: CBOMPriorityMigration;
+  onSelectApp?: (appId: string) => void;
+}) {
+  const rpsLabel = formatOtelRps(m.otel_rps);
+  return (
+    <div className="space-y-1.5 px-5 py-3.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+            #{m.priority}
+          </span>
+          <SeverityBadge severity={m.severity} />
+          {onSelectApp && m.app_id ? (
+            <button
+              onClick={() => onSelectApp(m.app_id)}
+              className="font-semibold text-indigo-300 hover:underline"
+            >
+              {m.app_name || m.app_id}
+            </button>
+          ) : (
+            <span className="font-semibold text-white">{m.app_name || m.app_id}</span>
+          )}
+          <EnvBadge env={m.environment} />
+          {m.internet_exposed ? (
+            <InternetExposedBadge exposed={true} />
+          ) : (
+            <ReachabilityBadge reachability={m.exposure} />
+          )}
+          <span className="rounded border border-slate-700 bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
+            {m.asset_type}
+          </span>
+          <EO14412TierBadge tier={m.eo14412_tier} guidance={m.eo14412_guidance} />
+          <EO14412CategoryBadge category={m.eo14412_category} />
+          {rpsLabel && (
+            <span className="inline-flex items-center rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
+              OTel {rpsLabel}
+            </span>
+          )}
+        </div>
+        <QuantumStatusBadge status={m.quantum_status} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-300">
+        <span>{m.target}</span>
+        <span className="text-slate-600">·</span>
+        <span className="text-amber-300">{m.current_crypto}</span>
+      </div>
+      <p className="text-slate-300">{m.reason}</p>
+      <div className="rounded-lg border border-emerald-500/20 bg-emerald-950/15 px-3 py-1.5 text-[11px] text-emerald-200">
+        Action: {m.recommendation}
+      </div>
+    </div>
+  );
+}
 
 interface Props {
   algorithms: CBOMAlgorithmBreakdown[];
@@ -64,41 +128,11 @@ export function CbomAnalyticsGrid({ algorithms, maxAlgoCount, migrations, onSele
             </div>
           ) : (
             migrations.slice(0, 10).map((m) => (
-              <div key={`${m.priority}-${m.app_id}-${m.target}`} className="space-y-1.5 px-5 py-3.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
-                      #{m.priority}
-                    </span>
-                    <SeverityBadge severity={m.severity} />
-                    {onSelectApp && m.app_id ? (
-                      <button
-                        onClick={() => onSelectApp(m.app_id)}
-                        className="font-semibold text-indigo-300 hover:underline"
-                      >
-                        {m.app_name || m.app_id}
-                      </button>
-                    ) : (
-                      <span className="font-semibold text-white">{m.app_name || m.app_id}</span>
-                    )}
-                    <EnvBadge env={m.environment} />
-                    <ReachabilityBadge reachability={m.exposure} />
-                    <span className="rounded border border-slate-700 bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
-                      {m.asset_type}
-                    </span>
-                  </div>
-                  <QuantumStatusBadge status={m.quantum_status} />
-                </div>
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-300">
-                  <span>{m.target}</span>
-                  <span className="text-slate-600">·</span>
-                  <span className="text-amber-300">{m.current_crypto}</span>
-                </div>
-                <p className="text-slate-300">{m.reason}</p>
-                <div className="rounded-lg border border-emerald-500/20 bg-emerald-950/15 px-3 py-1.5 text-[11px] text-emerald-200">
-                  Action: {m.recommendation}
-                </div>
-              </div>
+              <PriorityMigrationItem
+                key={`${m.priority}-${m.app_id}-${m.target}`}
+                m={m}
+                onSelectApp={onSelectApp}
+              />
             ))
           )}
         </div>

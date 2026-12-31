@@ -19,3 +19,22 @@ keywords:
 maintainers:
   - name: Antonio Terreno
     url: https://github.com/aterreno
+annotations:
+  artifacthub.io/category: security
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/operator: "false"
+  artifacthub.io/prerelease: "false"
+  artifacthub.io/links: |
+    - name: GitHub
+      url: https://github.com/karon-sh/karon
+    - name: Live Demo
+      url: https://demo.karon.sh
+    - name: Grafana Labs Dashboard (ID 26317)
+      url: https://grafana.com/grafana/dashboards/26317
+    - name: Documentation
+      url: https://karon.sh/?docs=getting-started
+  artifacthub.io/images: |
+    - name: karon-agent
+      image: ghcr.io/karon-sh/karon-agent:2.4.0
+    - name: karon-server
+      image: ghcr.io/karon-sh/karon-server:2.4.0

@@ -133,3 +133,116 @@ export function CbomLibPqcBadges({ lib }: { lib: CBOMCryptoLibrary }) {
     </div>
   );
 }
+
+const EO14412_TIER_META: Record<string, { label: string; className: string; defaultTitle: string }> = {
+  tier1_immediate: {
+    label: 'EO 14412 TIER 1',
+    className: 'border-rose-500/55 bg-rose-500/20 text-rose-200',
+    defaultTitle: 'EO 14412 Tier 1: Immediate mitigation required (DSA, deprecated DH, EC pairing, or weak classic)',
+  },
+  tier2_accelerated: {
+    label: 'EO 14412 TIER 2: P-256/Ed25519',
+    className: 'border-amber-500/50 bg-amber-500/15 text-amber-200',
+    defaultTitle: 'EO 14412 Tier 2: Accelerated migration off P-256, Ed25519, or X25519 without hybrid PQC',
+  },
+  interim_bridge: {
+    label: 'INTERIM P-384/P-521',
+    className: 'border-sky-500/45 bg-sky-500/15 text-sky-200',
+    defaultTitle: 'EO 14412 Interim Bridge: Approved P-384/P-521 or RSA >= 2048 bridge while migrating to PQC',
+  },
+  pqc_ready: {
+    label: 'PQC READY',
+    className: 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200',
+    defaultTitle: 'EO 14412 PQC Ready: NIST PQC or hybrid PQC algorithms active',
+  },
+};
+
+const EO14412_CATEGORY_META: Record<string, { label: string; className: string }> = {
+  dsa: {
+    label: 'DSA DEPRECATED',
+    className: 'border-rose-500/50 bg-rose-950/50 text-rose-200',
+  },
+  deprecated_dh: {
+    label: 'DEPRECATED DH',
+    className: 'border-rose-500/50 bg-rose-950/50 text-rose-200',
+  },
+  ec_pairing: {
+    label: 'EC PAIRING CRYPTO',
+    className: 'border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-200',
+  },
+  weak_classic: {
+    label: 'WEAK CLASSIC',
+    className: 'border-rose-500/45 bg-rose-950/40 text-rose-300',
+  },
+};
+
+export function EO14412TierBadge({
+  tier,
+  guidance,
+}: {
+  tier?: string;
+  guidance?: string;
+}) {
+  if (!tier) return null;
+  const meta = EO14412_TIER_META[tier];
+  if (!meta) return null;
+  return (
+    <span
+      title={guidance || meta.defaultTitle}
+      className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${meta.className}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+export function EO14412CategoryBadge({ category }: { category?: string }) {
+  if (!category) return null;
+  const meta = EO14412_CATEGORY_META[category];
+  if (!meta) return null;
+  return (
+    <span
+      className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${meta.className}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+export function InternetExposedBadge({ exposed }: { exposed?: boolean }) {
+  if (!exposed) return null;
+  return (
+    <span
+      title="Asset is internet-exposed and prioritized first under NIST EO 14412 exposure triage"
+      className="inline-flex items-center rounded border border-rose-500/55 bg-rose-950/60 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-rose-200"
+    >
+      INTERNET EXPOSED
+    </span>
+  );
+}
+
+export function CbomEO14412RowBadges({
+  tier,
+  category,
+  guidance,
+  internetExposed,
+}: {
+  tier?: string;
+  category?: string;
+  guidance?: string;
+  internetExposed?: boolean;
+}) {
+  const hasTier = Boolean(tier && EO14412_TIER_META[tier]);
+  const hasCategory = Boolean(category && EO14412_CATEGORY_META[category]);
+  const hasExposed = Boolean(internetExposed);
+
+  if (!hasTier && !hasCategory && !hasExposed) return null;
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+      <EO14412TierBadge tier={tier} guidance={guidance} />
+      <EO14412CategoryBadge category={category} />
+      <InternetExposedBadge exposed={internetExposed} />
+    </div>
+  );
+}

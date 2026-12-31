@@ -47,6 +47,10 @@ type TLSCertView struct {
 	LegacyTLSVersion         string `json:"legacy_tls_version,omitempty"`
 	ClassicalFallbackAllowed bool   `json:"classical_fallback_allowed,omitempty"`
 	HopScope                 string `json:"hop_scope,omitempty"`
+	EO14412Tier              string `json:"eo14412_tier,omitempty"`
+	EO14412Category          string `json:"eo14412_category,omitempty"`
+	EO14412Guidance          string `json:"eo14412_guidance,omitempty"`
+	InternetExposed          bool   `json:"internet_exposed,omitempty"`
 	LastSeenAt               string `json:"last_seen_at"`
 }
 

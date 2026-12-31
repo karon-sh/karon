@@ -152,6 +152,12 @@ func matchServerCryptoLibrary(name, purl string) (string, bool) {
 	if fam, ok := matchServerPQCFFILibrary(lowName, lowPURL); ok {
 		return fam, true
 	}
+	if matchServerECPairingLibrary(lowName, lowPURL) {
+		return "ec-pairing", true
+	}
+	if fam, ok := matchServerAcceleratedECCLibrary(lowName, lowPURL); ok {
+		return fam, true
+	}
 	if fam, ok := matchServerSubstringCryptoLibrary(lowName, lowPURL); ok {
 		return fam, true
 	}
@@ -205,6 +211,9 @@ func matchServerExactCryptoLibrary(lowName, lowPURL string) (string, bool) {
 func classifyServerCryptoLibQuantumStatus(family, ver string) string {
 	if isPQCFFILibraryFamily(family) {
 		return "quantum_safe"
+	}
+	if family == "ec-pairing" {
+		return "weak_classic"
 	}
 	v := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ver)), "v")
 	switch family {

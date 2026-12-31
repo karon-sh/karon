@@ -1,7 +1,7 @@
 import { Cpu, Lock } from 'lucide-react';
 import type { CBOMCryptoLibrary, TLSCertView } from '../../../lib';
 import { CertStatusBadge, EnvBadge, QuantumStatusBadge } from '../../../components/ui';
-import { CbomCertSignalBadges, CbomLibPqcBadges } from './CbomBadges';
+import { CbomCertSignalBadges, CbomEO14412RowBadges, CbomLibPqcBadges } from './CbomBadges';
 
 export function CbomCertsTable({
   certs,
@@ -57,29 +57,35 @@ export function CbomCertsTable({
                 </td>
                 <td className="px-4 py-2.5 font-mono text-slate-200">
                   <div>
-                    {cert.public_key_algo || '—'}
+                    {cert.public_key_algo || '-'}
                     {cert.key_size_bits ? `-${cert.key_size_bits} (${cert.key_size_bits} bits)` : ''}
                   </div>
                   <div className={`text-[10px] ${cert.weak_algo ? 'text-rose-400' : 'text-slate-500'}`}>
-                    {cert.signature_algo || '—'}
+                    {cert.signature_algo || '-'}
                     {cert.is_self_signed ? ' · self-signed' : ''}
                   </div>
                 </td>
                 <td className="px-4 py-2.5 font-mono text-slate-300">
-                  <div>{cert.tls_version || '—'}</div>
+                  <div>{cert.tls_version || '-'}</div>
                   <div className="max-w-[220px] truncate text-[10px] text-slate-500" title={cert.cipher_suite || ''}>
-                    {cert.cipher_suite || '—'}
+                    {cert.cipher_suite || '-'}
                   </div>
                   <CbomCertSignalBadges cert={cert} />
                 </td>
                 <td className="px-4 py-2.5">
                   <CertStatusBadge status={cert.status} days={cert.days_until_expiry} />
                   <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                    {cert.not_after ? cert.not_after.slice(0, 10) : '—'}
+                    {cert.not_after ? cert.not_after.slice(0, 10) : '-'}
                   </div>
                 </td>
                 <td className="px-4 py-2.5">
                   <QuantumStatusBadge status={cert.quantum_status} />
+                  <CbomEO14412RowBadges
+                    tier={cert.eo14412_tier}
+                    category={cert.eo14412_category}
+                    guidance={cert.eo14412_guidance}
+                    internetExposed={cert.internet_exposed}
+                  />
                 </td>
               </tr>
             ))}
@@ -155,7 +161,7 @@ export function CbomLibrariesTable({
                     )}
                     {lib.environment && <EnvBadge env={lib.environment} />}
                   </div>
-                  <div className="font-mono text-[10px] text-slate-500">{lib.hostname || '—'}</div>
+                  <div className="font-mono text-[10px] text-slate-500">{lib.hostname || '-'}</div>
                 </td>
                 <td className="px-4 py-2.5">
                   {lib.loaded_in_memory ? (
@@ -171,6 +177,12 @@ export function CbomLibrariesTable({
                 <td className="px-4 py-2.5">
                   <QuantumStatusBadge status={lib.quantum_status} />
                   <CbomLibPqcBadges lib={lib} />
+                  <CbomEO14412RowBadges
+                    tier={lib.eo14412_tier}
+                    category={lib.eo14412_category}
+                    guidance={lib.eo14412_guidance}
+                    internetExposed={lib.internet_exposed}
+                  />
                 </td>
               </tr>
             ))}

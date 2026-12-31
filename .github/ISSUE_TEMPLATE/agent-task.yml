@@ -1,0 +1,58 @@
+name: Agent-Ready Task
+description: Scoped engineering task for Karon's Autonomous Cloud Dev Worker
+title: "[Agent]: "
+labels: ["agent-ready"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This template queues a scoped task for the Autonomous Cloud Dev Worker (`.github/workflows/autonomous-dev.yml`).
+        Workers follow `AGENTS.md` and `GEMINI.md` invariants (100% read-only agent, `<10 MiB` RAM, zero-CGO builds, zero telemetry, on-host secret redaction, zero em-dashes/en-dashes).
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal / Context
+      description: Describe the problem, desired behavior, and relevant files or code paths.
+      placeholder: |
+        Example: Add native SBOM extraction for Foo lockfiles in internal/agent/ and emit standard pkg:foo PURLs.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: owned_area
+    attributes:
+      label: Owned Area
+      description: Select the primary area of the repository owned by this task.
+      options:
+        - agent
+        - server
+        - web
+        - devops
+        - docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Clear, verifiable conditions for considering the PR complete.
+      placeholder: |
+        - [ ] Behavior implemented cleanly without breaking cross-platform builds
+        - [ ] Unit tests added and passing under `go test -race ./...`
+        - [ ] Frontend tests and production build pass (`npm --prefix web test && npm --prefix web run build`)
+        - [ ] `make build` succeeds cleanly
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: escalation_check
+    attributes:
+      label: Escalation Check
+      description: Check any item below that this task touches. If any box is checked without explicit Founder sign-off in Goal / Context, apply `needs-founder-decision` instead of `agent-ready`.
+      options:
+        - label: Adds new Go modules, npm packages, or external dependencies
+        - label: Alters SQLite/PostgreSQL schemas, mTLS PKI, OIDC/RBAC rules, or CycloneDX/API contracts
+        - label: Modifies CI/CD release workflows, scripts/install-agent.sh, or Helm chart defaults
+        - label: Changes Community vs. Cloud/Enterprise feature gates, pricing, or marketing copy

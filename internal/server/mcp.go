@@ -115,7 +115,7 @@ func mcpToolCatalog() []mcpToolDef {
 		},
 		{
 			Name:        "karon_get_cbom_summary",
-			Description: "Get CycloneDX 1.6 Cryptography Bill of Materials (CBOM) summary: post-quantum readiness score (0-100), weak classical crypto count, algorithm breakdown, crypto libraries, and top priority PQC migrations.",
+			Description: "Get CycloneDX 1.6 Cryptography Bill of Materials (CBOM) summary including EO 14412 / USG Dec 2026 PQC Tier 1 & Tier 2 triage counts, passive SSH/IKE/TLS DH protocol findings, post-quantum readiness score (0-100), algorithm breakdown, crypto libraries, and NIST exposure-ranked priority PQC migrations.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
@@ -561,9 +561,19 @@ func (s *Server) mcpToolGetCBOMSummary(ctx context.Context, _ map[string]any, ac
 	if len(topMigrations) > 15 {
 		topMigrations = topMigrations[:15]
 	}
+	topProtocolFindings := rep.ProtocolFindings
+	if len(topProtocolFindings) > 25 {
+		topProtocolFindings = topProtocolFindings[:25]
+	}
 	return marshalSanitizedJSON(map[string]any{
-		"spec_version": rep.SpecVersion, "generated_at": rep.GeneratedAt, "summary": rep.Summary,
-		"algorithms": rep.Algorithms, "priority_migrations": topMigrations, "crypto_libraries": len(rep.CryptoLibraries),
+		"spec_version":        rep.SpecVersion,
+		"generated_at":        rep.GeneratedAt,
+		"summary":             rep.Summary,
+		"eo14412_summary":     rep.EO14412Summary,
+		"protocol_findings":   topProtocolFindings,
+		"algorithms":          rep.Algorithms,
+		"priority_migrations": topMigrations,
+		"crypto_libraries":    len(rep.CryptoLibraries),
 	}), false
 }
 

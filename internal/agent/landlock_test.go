@@ -133,6 +133,8 @@ func TestBuildLandlockPlanDefaultsAndSafeEtc(t *testing.T) {
 		"/etc/ssl", "/etc/pki", "/etc/ca-certificates",
 		"/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/passwd",
 		"/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d",
+		"/etc/swanctl/swanctl.conf", "/etc/swanctl/conf.d",
+		"/etc/ipsec.conf", "/etc/ipsec.d",
 		"/etc/systemd", "/etc/nginx", "/etc/apache2", "/etc/httpd", "/etc/haproxy", "/etc/karon",
 	}
 	for _, want := range requiredRO {
@@ -144,6 +146,9 @@ func TestBuildLandlockPlanDefaultsAndSafeEtc(t *testing.T) {
 	forbidden := []string{
 		"/", "/etc", "/home", "/root",
 		"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d",
+		"/etc/ssh", "/etc/swanctl", "/etc/ipsec.secrets",
+		"/etc/swanctl/private", "/etc/swanctl/rsa", "/etc/swanctl/ecdsa",
+		"/etc/swanctl/pkcs8", "/etc/swanctl/pkcs12", "/etc/ipsec.d/private",
 	}
 	for _, bad := range forbidden {
 		if slices.Contains(plan.ReadOnlyPaths, bad) {
@@ -175,6 +180,19 @@ func TestBuildLandlockPlanRejectsSensitivePathsEvenInAllowRead(t *testing.T) {
 		"/home/alice/.gnupg",
 		"/app/.env",
 		"/app/.env.production",
+		"/etc/ipsec.secrets",
+		"/etc/swanctl/swanctl.secrets",
+		"/etc/swanctl",
+		"/etc/swanctl/private",
+		"/etc/swanctl/private/key.pem",
+		"/etc/swanctl/rsa/host.pem",
+		"/etc/swanctl/ecdsa/host.pem",
+		"/etc/swanctl/pkcs8/host.pem",
+		"/etc/swanctl/pkcs12/host.p12",
+		"/etc/ipsec.d/private",
+		"/etc/ipsec.d/private/host.key",
+		"/etc/ssh/ssh_host_rsa_key",
+		"/etc/ssh/ssh_host_dsa_key",
 		"/home/runner/work/karon/karon/testenv",
 	}
 
@@ -194,6 +212,12 @@ func TestBuildLandlockPlanRejectsSensitivePathsEvenInAllowRead(t *testing.T) {
 		"/home/alice/.ssh", "/home/alice/.ssh/id_rsa",
 		"/home/alice/.aws/credentials", "/home/alice/.kube/config", "/home/alice/.gnupg",
 		"/app/.env", "/app/.env.production",
+		"/etc/ipsec.secrets", "/etc/swanctl/swanctl.secrets", "/etc/swanctl",
+		"/etc/swanctl/private", "/etc/swanctl/private/key.pem",
+		"/etc/swanctl/rsa/host.pem", "/etc/swanctl/ecdsa/host.pem",
+		"/etc/swanctl/pkcs8/host.pem", "/etc/swanctl/pkcs12/host.p12",
+		"/etc/ipsec.d/private", "/etc/ipsec.d/private/host.key",
+		"/etc/ssh/ssh_host_rsa_key", "/etc/ssh/ssh_host_dsa_key",
 	}
 	for _, bad := range mustReject {
 		if slices.Contains(plan.ReadOnlyPaths, bad) {
@@ -255,6 +279,67 @@ func TestBuildLandlockPlanHostEtcDynamicInputsAndWriteDirs(t *testing.T) {
 	wantRW := []string{"/var/spool/karon", "/var/lib/karon/pki"}
 	if !slices.Equal(plan.ReadWriteDirs, wantRW) {
 		t.Fatalf("ReadWriteDirs = %v, want %v", plan.ReadWriteDirs, wantRW)
+	}
+}
+
+func TestBuildLandlockPlanSSHHostPubKeyGlobAndIPsecSafeSubpaths(t *testing.T) {
+	hostEtc := filepath.Join(t.TempDir(), "etc")
+	sshDir := filepath.Join(hostEtc, "ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pubDSA := filepath.Join(sshDir, "ssh_host_dsa_key.pub")
+	pubRSA := filepath.Join(sshDir, "ssh_host_rsa_key.pub")
+	privDSA := filepath.Join(sshDir, "ssh_host_dsa_key")
+	if err := os.WriteFile(pubDSA, []byte("ssh-dss AAAA test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pubRSA, []byte("ssh-rsa AAAA test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(privDSA, []byte("PRIVATE KEY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evilSym := filepath.Join(sshDir, "ssh_host_evil_key.pub")
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(privDSA, evilSym); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	plan, err := BuildLandlockPlan(DefaultConfig(), LandlockOptions{HostEtcDir: hostEtc})
+	if err != nil {
+		t.Fatalf("BuildLandlockPlan: %v", err)
+	}
+
+	wantClean := []string{
+		normalizeGuardPath(pubDSA),
+		normalizeGuardPath(pubRSA),
+		normalizeGuardPath(filepath.Join(hostEtc, "swanctl", "swanctl.conf")),
+		normalizeGuardPath(filepath.Join(hostEtc, "swanctl", "conf.d")),
+		normalizeGuardPath(filepath.Join(hostEtc, "ipsec.conf")),
+		normalizeGuardPath(filepath.Join(hostEtc, "ipsec.d")),
+	}
+	for _, want := range wantClean {
+		if !slices.Contains(plan.ReadOnlyPaths, want) {
+			t.Errorf("expected %q in ReadOnlyPaths (got %v)", want, plan.ReadOnlyPaths)
+		}
+	}
+
+	forbidClean := []string{
+		normalizeGuardPath(sshDir),
+		normalizeGuardPath(privDSA),
+		normalizeGuardPath(filepath.Join(hostEtc, "swanctl")),
+		normalizeGuardPath(filepath.Join(hostEtc, "swanctl", "private")),
+		normalizeGuardPath(filepath.Join(hostEtc, "ipsec.secrets")),
+	}
+	if runtime.GOOS != "windows" {
+		forbidClean = append(forbidClean, normalizeGuardPath(evilSym))
+	}
+	for _, bad := range forbidClean {
+		if slices.Contains(plan.ReadOnlyPaths, bad) {
+			t.Errorf("forbidden path %q leaked into ReadOnlyPaths", bad)
+		}
 	}
 }
 
@@ -356,6 +441,25 @@ func TestIsSensitivePathBlockedExhaustive(t *testing.T) {
 		"/etc/sudoers.d/wheel",
 		"/host/etc/shadow",
 		"/app/sub/../../etc/shadow",
+		"/etc/ipsec.secrets",
+		"/host/etc/ipsec.secrets",
+		"/etc/swanctl/swanctl.secrets",
+		"/etc/swanctl/custom.secrets",
+		"/etc/swanctl/private",
+		"/etc/swanctl/private/key.pem",
+		"/etc/swanctl/rsa/host.pem",
+		"/etc/swanctl/ecdsa/host.pem",
+		"/etc/swanctl/pkcs8/host.pem",
+		"/etc/swanctl/pkcs12/host.p12",
+		"/host/etc/swanctl/private/host.pem",
+		"/etc/ipsec.d/private",
+		"/etc/ipsec.d/private/host.key",
+		"/etc/ssh/ssh_host_rsa_key",
+		"/etc/ssh/ssh_host_dsa_key",
+		"/etc/ssh/ssh_host_ecdsa_key",
+		"/etc/ssh/ssh_host_ed25519_key",
+		`C:\etc\ipsec.secrets`,
+		`C:\etc\swanctl\private\key.pem`,
 	}
 	for _, p := range blocked {
 		if !IsSensitivePathBlocked(p) {
@@ -375,6 +479,13 @@ func TestIsSensitivePathBlockedExhaustive(t *testing.T) {
 		"/etc/nginx/nginx.conf",
 		"/etc/ssh/sshd_config",
 		"/etc/ssh/sshd_config.d/50-hardening.conf",
+		"/etc/ssh/ssh_host_dsa_key.pub",
+		"/etc/ssh/ssh_host_rsa_key.pub",
+		"/etc/ssh/ssh_host_ed25519_key.pub",
+		"/etc/swanctl/swanctl.conf",
+		"/etc/swanctl/conf.d/site.conf",
+		"/etc/ipsec.conf",
+		"/etc/ipsec.d/site.conf",
 		"/app/src/env.js",
 		"/app/src/dotenv.ts",
 		`C:\inetpub\wwwroot\web.config`,

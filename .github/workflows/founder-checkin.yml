@@ -1,0 +1,114 @@
+name: Founder 4x/Day Slack Digest
+
+on:
+  schedule:
+    # 08:00, 12:00, 17:00, 20:00 UTC (09:00, 13:00, 18:00, 21:00 CET)
+    - cron: "0 8,12,17,20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  actions: read
+
+jobs:
+  founder-checkin:
+    name: Send Founder Slack Digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Collect repository state and send Slack digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SLACK_FOUNDER_WEBHOOK_URL: ${{ secrets.SLACK_FOUNDER_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$SLACK_FOUNDER_WEBHOOK_URL" ]; then
+            echo "::notice::SLACK_FOUNDER_WEBHOOK_URL secret is not set. Exiting cleanly."
+            exit 0
+          fi
+
+          # 1. Repo stars & forks
+          REPO_META="$(gh api "repos/${GH_REPO}")"
+          STARS="$(printf '%s' "$REPO_META" | jq -r '.stargazers_count // 0')"
+          FORKS="$(printf '%s' "$REPO_META" | jq -r '.forks_count // 0')"
+
+          # 2. Latest CI run on main
+          CI_JSON="$(gh run list --repo "$GH_REPO" --workflow "CI" --branch main --limit 1 --json status,conclusion,url,headSha 2>/dev/null || echo '[]')"
+          CI_LINE="$(printf '%s' "$CI_JSON" | jq -r '
+            if length == 0 then "No CI runs found on main"
+            else
+              .[0] |
+              (if .conclusion == "success" then "GREEN"
+               elif .conclusion == "failure" then "RED"
+               elif .status != "completed" then ("RUNNING (" + .status + ")")
+               else (.conclusion // .status | ascii_upcase) end) as $state |
+              "<" + .url + "|" + $state + " (" + (.headSha[0:7]) + ")>"
+            end
+          ')"
+
+          # 3. Open PRs (marking CI status + green agent/* PRs ready to merge)
+          PRS_JSON="$(gh pr list --repo "$GH_REPO" --state open --limit 30 --json number,title,url,headRefName,isDraft,statusCheckRollup)"
+          PR_COUNT="$(printf '%s' "$PRS_JSON" | jq 'length')"
+          PR_LINES="$(printf '%s' "$PRS_JSON" | jq -r '
+            def ci_state($checks):
+              if ($checks | length) == 0 then "no checks"
+              elif any($checks[]; (.conclusion // "") == "FAILURE" or (.conclusion // "") == "TIMED_OUT" or (.conclusion // "") == "CANCELLED" or (.state // "") == "FAILURE" or (.state // "") == "ERROR") then "CI FAIL"
+              elif any($checks[]; (.status // "") == "IN_PROGRESS" or (.status // "") == "QUEUED" or (.state // "") == "PENDING") then "CI PENDING"
+              else "CI GREEN" end;
+            if length == 0 then "  - None"
+            else
+              map(
+                ci_state(.statusCheckRollup // []) as $ci |
+                (if (.headRefName | startswith("agent/")) and $ci == "CI GREEN" and (.isDraft | not)
+                 then " [AGENT READY TO MERGE]"
+                 elif (.headRefName | startswith("agent/"))
+                 then " [agent]"
+                 else "" end) as $tag |
+                "  - <" + .url + "|#" + (.number | tostring) + " " + .title + "> (" + $ci + ")" + $tag
+              ) | join("\n")
+            end
+          ')"
+
+          # 4. Open Issues labeled needs-founder-decision
+          ESC_JSON="$(gh issue list --repo "$GH_REPO" --state open --label "needs-founder-decision" --limit 20 --json number,title,url 2>/dev/null || echo '[]')"
+          ESC_COUNT="$(printf '%s' "$ESC_JSON" | jq 'length')"
+          ESC_LINES="$(printf '%s' "$ESC_JSON" | jq -r '
+            if length == 0 then "  - None"
+            else
+              map("  - <" + .url + "|#" + (.number | tostring) + " " + .title + ">") | join("\n")
+            end
+          ')"
+
+          # 5. Queue depth of open Issues labeled agent-ready
+          QUEUE_JSON="$(gh issue list --repo "$GH_REPO" --state open --label "agent-ready" --limit 50 --json number,labels 2>/dev/null || echo '[]')"
+          QUEUE_TOTAL="$(printf '%s' "$QUEUE_JSON" | jq 'length')"
+          QUEUE_ELIGIBLE="$(printf '%s' "$QUEUE_JSON" | jq '
+            map(select(
+              (.labels | map(.name) | index("in-progress") | not) and
+              (.labels | map(.name) | index("agent-pr-open") | not) and
+              (.labels | map(.name) | index("needs-founder-decision") | not)
+            )) | length
+          ')"
+
+          UTC_NOW="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          MESSAGE="$(cat <<EOF
+          *Karon Founder Check-In* (${UTC_NOW})
+          *Main CI:* ${CI_LINE} | *Stars:* ${STARS} | *Forks:* ${FORKS} | *Agent Queue:* ${QUEUE_ELIGIBLE} ready (${QUEUE_TOTAL} labeled)
+
+          *Needs Founder Decision (${ESC_COUNT}):*
+          ${ESC_LINES}
+
+          *Open Pull Requests (${PR_COUNT}):*
+          ${PR_LINES}
+          EOF
+          )"
+
+          PAYLOAD="$(jq -nc --arg text "$MESSAGE" '{text: $text}')"
+          curl -fsS -X POST -H "Content-Type: application/json" --data "$PAYLOAD" "$SLACK_FOUNDER_WEBHOOK_URL" >/dev/null
+          echo "Founder Slack digest sent successfully."

@@ -38,6 +38,11 @@ type DeepHardeningOptions struct {
 
 	// SystemdUnitPaths optionally maps unit name (e.g. "api.service") directly to a unit file path.
 	SystemdUnitPaths map[string]string
+
+	// HostEtc overrides /etc for passive read-only EO 14412 SSH public key,
+	// strongSwan/Libreswan IPsec/IKE, and nginx/HAProxy DH parameter audits.
+	// Falls back to KARON_HOST_ETC env var (or /etc on Linux when unset).
+	HostEtc string
 }
 
 // deepHardeningSweep holds lazily loaded per-sweep caches so 500+ process sweeps stay
@@ -53,6 +58,7 @@ type deepHardeningSweep struct {
 	webCfgCache   map[string]webConfigCustomErrorsResult
 	sshdCache     map[string]sshdEffectiveConfig
 	systemdCache  map[string]*systemdServiceHardening
+	eo14412Seen   map[string]bool
 }
 
 func (s *deepHardeningSweep) addFinding(f model.SecurityFinding) {
@@ -67,20 +73,35 @@ func (s *deepHardeningSweep) addFinding(f model.SecurityFinding) {
 	s.findings = append(s.findings, f)
 }
 
+func (s *deepHardeningSweep) addEO14412Finding(f model.SecurityFinding, configPath string) {
+	if s.eo14412Seen == nil {
+		s.eo14412Seen = map[string]bool{}
+	}
+	key := fmt.Sprintf("%s|%d|%s|%s", f.CheckID, f.PID, f.ProcessName, configPath)
+	if s.eo14412Seen[key] {
+		return
+	}
+	s.eo14412Seen[key] = true
+	s.findings = append(s.findings, f)
+}
+
 // AuditDeepHardening performs strictly read-only deep configuration hardening checks for
 // Windows IIS (web.config customErrors, applicationHost.config AppPool identity, SCHANNEL +
-// HTTPS binding sslFlags) and Linux services (sshd_config, systemd unit sandboxing).
+// HTTPS binding sslFlags), Linux services (sshd_config, systemd unit sandboxing), and
+// EO 14412 passive SSH/IKE/TLS cryptographic posture audits.
 func AuditDeepHardening(host model.HostInfo, procs []model.ProcessInfo, opts DeepHardeningOptions) []model.SecurityFinding {
 	sweep := deepHardeningSweep{
 		opts: opts,
 	}
 	checkSystemd := opts.ProcRoot != "" || runtime.GOOS == "linux"
+	sawSSHD := false
 
 	for _, p := range procs {
 		if isIISProcess(p) {
 			sweep.auditIISProcess(p)
 		}
 		if isSSHDProcess(p) {
+			sawSSHD = true
 			sweep.auditSSHDProcess(p)
 		}
 		if checkSystemd && p.PID > 0 {
@@ -88,6 +109,7 @@ func AuditDeepHardening(host model.HostInfo, procs []model.ProcessInfo, opts Dee
 		}
 	}
 
+	sweep.auditEO14412HostAndProcesses(procs, sawSSHD)
 	return sweep.findings
 }
 

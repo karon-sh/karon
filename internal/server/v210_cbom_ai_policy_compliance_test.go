@@ -797,7 +797,7 @@ func TestV210_ComplianceFrameworksAndCustomYAML(t *testing.T) {
 
 	srv := NewServerWithOptions(store, NewCVEEnricher(store), ServerOptions{ComplianceFile: compFile})
 
-	// 1. GET /api/v1/compliance/frameworks lists 7 builtin + 1 custom = 8 frameworks
+	// 1. GET /api/v1/compliance/frameworks lists 8 builtin + 1 custom = 9 frameworks
 	recFws := httptest.NewRecorder()
 	srv.ServeHTTP(recFws, httptest.NewRequest(http.MethodGet, "/api/v1/compliance/frameworks", nil))
 	if recFws.Code != http.StatusOK {
@@ -807,8 +807,8 @@ func TestV210_ComplianceFrameworksAndCustomYAML(t *testing.T) {
 	if err := json.Unmarshal(recFws.Body.Bytes(), &fwResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(fwResp.Frameworks) != 8 || !strings.Contains(fwResp.StarterYAML, "frameworks:") {
-		t.Fatalf("expected 8 compliance frameworks (7 builtin + 1 custom), got %d", len(fwResp.Frameworks))
+	if len(fwResp.Frameworks) != 9 || !strings.Contains(fwResp.StarterYAML, "frameworks:") {
+		t.Fatalf("expected 9 compliance frameworks (8 builtin + 1 custom), got %d", len(fwResp.Frameworks))
 	}
 
 	// Template YAML download mode

@@ -44,6 +44,12 @@ func FuzzIsSensitivePathBlocked(f *testing.F) {
 		"/srv/app/requirements.txt",
 		"/etc/nginx/nginx.conf",
 		"/etc/ssh/sshd_config",
+		"/etc/ipsec.secrets",
+		"/etc/swanctl/swanctl.secrets",
+		"/etc/swanctl/private/key.pem",
+		"/etc/ipsec.d/private/host.key",
+		"/etc/ssh/ssh_host_dsa_key",
+		"/etc/ssh/ssh_host_dsa_key.pub",
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -80,6 +86,15 @@ func FuzzIsSensitivePathBlocked(f *testing.F) {
 			"/" + safeSeg + "/etc/gshadow",
 			"/" + safeSeg + "/etc/sudoers",
 			"/" + safeSeg + "/etc/sudoers.d/" + safeSeg,
+			"/" + safeSeg + "/etc/ipsec.secrets",
+			"/" + safeSeg + "/etc/swanctl/" + safeSeg + ".secrets",
+			"/" + safeSeg + "/etc/swanctl/private/" + safeSeg,
+			"/" + safeSeg + "/etc/swanctl/rsa/" + safeSeg,
+			"/" + safeSeg + "/etc/swanctl/ecdsa/" + safeSeg,
+			"/" + safeSeg + "/etc/swanctl/pkcs8/" + safeSeg,
+			"/" + safeSeg + "/etc/swanctl/pkcs12/" + safeSeg,
+			"/" + safeSeg + "/etc/ipsec.d/private/" + safeSeg,
+			"/" + safeSeg + "/etc/ssh/ssh_host_" + safeSeg + "_key",
 		}
 		for _, p := range mustBlock {
 			if !IsSensitivePathBlocked(p) {
@@ -94,6 +109,11 @@ func FuzzIsSensitivePathBlocked(f *testing.F) {
 			"/" + safeSeg + "/pom.xml",
 			"/etc/nginx/nginx.conf",
 			"/etc/ssh/sshd_config",
+			"/etc/ssh/ssh_host_dsa_key.pub",
+			"/etc/swanctl/swanctl.conf",
+			"/etc/swanctl/conf.d/site.conf",
+			"/etc/ipsec.conf",
+			"/etc/ipsec.d/site.conf",
 		}
 		for _, p := range mustAllow {
 			if IsSensitivePathBlocked(p) {

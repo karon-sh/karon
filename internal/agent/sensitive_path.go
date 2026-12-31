@@ -23,15 +23,7 @@ func IsSensitivePathBlocked(rawPath string) bool {
 
 	lower := strings.ToLower(cleaned)
 	base := pathpkg.Base(lower)
-
-	// Block all .env and .env.* files (e.g. .env, .env.local, .env.production).
-	if base == ".env" || strings.HasPrefix(base, ".env.") {
-		return true
-	}
-
-	// Block SSH private key filenames anywhere on disk.
-	switch base {
-	case "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk":
+	if isSensitiveFilename(base) {
 		return true
 	}
 
@@ -48,18 +40,55 @@ func IsSensitivePathBlocked(rawPath string) bool {
 		}
 	}
 
-	// Block cloud credential files and Unix shadow/sudoer files (including host-mounted /host/etc/...).
-	if hasAdjacentSegments(segs, ".aws", "credentials") ||
-		hasAdjacentSegments(segs, ".kube", "config") ||
-		hasAdjacentSegments(segs, "etc", "shadow") ||
-		hasAdjacentSegments(segs, "etc", "shadow-") ||
-		hasAdjacentSegments(segs, "etc", "gshadow") ||
-		hasAdjacentSegments(segs, "etc", "gshadow-") ||
-		hasAdjacentSegments(segs, "etc", "sudoers") ||
-		hasAdjacentSegments(segs, "etc", "sudoers.d") {
+	return isSensitiveDirPair(segs)
+}
+
+func isSensitiveFilename(base string) bool {
+	// Block all .env and .env.* files (e.g. .env, .env.local, .env.production).
+	if base == ".env" || strings.HasPrefix(base, ".env.") {
 		return true
 	}
 
+	// Block IPsec/strongSwan/Libreswan shared secrets files anywhere on disk.
+	if base == "ipsec.secrets" || strings.HasSuffix(base, ".secrets") {
+		return true
+	}
+
+	// Block user SSH private key filenames anywhere on disk.
+	switch base {
+	case "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk":
+		return true
+	}
+
+	// Block SSH host private keys (e.g. ssh_host_rsa_key, ssh_host_dsa_key)
+	// while explicitly allowing public host keys (ssh_host_*_key.pub).
+	return strings.HasPrefix(base, "ssh_host_") && strings.HasSuffix(base, "_key")
+}
+
+func isSensitiveDirPair(segs []string) bool {
+	// Block cloud credential files, Unix shadow/sudoer files, and IPsec private
+	// key stores (including host-mounted /host/etc/... paths).
+	pairs := [][2]string{
+		{".aws", "credentials"},
+		{".kube", "config"},
+		{"etc", "shadow"},
+		{"etc", "shadow-"},
+		{"etc", "gshadow"},
+		{"etc", "gshadow-"},
+		{"etc", "sudoers"},
+		{"etc", "sudoers.d"},
+		{"swanctl", "private"},
+		{"swanctl", "rsa"},
+		{"swanctl", "ecdsa"},
+		{"swanctl", "pkcs8"},
+		{"swanctl", "pkcs12"},
+		{"ipsec.d", "private"},
+	}
+	for _, pair := range pairs {
+		if hasAdjacentSegments(segs, pair[0], pair[1]) {
+			return true
+		}
+	}
 	return false
 }
 

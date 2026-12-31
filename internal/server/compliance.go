@@ -91,8 +91,13 @@ var validComplianceMetricChecks = map[string]bool{
 	"ai_inventory":        true,
 	"mcp_hardening":       true,
 	"shadow_ai_zero":      true,
-	"ai_data_flow_zero":   true,
-	"unsafe_model_zero":   true,
+	"ai_data_flow_zero":        true,
+	"unsafe_model_zero":        true,
+	"eo14412_dsa_zero":         true,
+	"eo14412_dh_zero":          true,
+	"eo14412_ec_pairing_zero":  true,
+	"eo14412_accelerated_ecc":  true,
+	"eo14412_pqc_transition":   true,
 }
 
 // ComplianceStarterYAML returns a copyable custom compliance pack YAML template.
@@ -187,6 +192,13 @@ func BuiltinComplianceFrameworks() []ComplianceFrameworkSummary {
 			Title:        "EU AI Act (Regulation (EU) 2024/1689) — AI Inventory, Security & Governance",
 			Source:       "builtin",
 			Description:  "Art. 11/53 AI system & ML-BOM inventory, Art. 15 AI cybersecurity & exposed MCP/inference controls, Shadow AI SDK governance, Tier-1 data-to-AI protection, and unsafe pickle model prevention.",
+			ControlCount: 5,
+		},
+		{
+			ID:           "usg-pqc-eo14412",
+			Title:        "USG PQC / EO 14412 (Dec 2026) - Federal Post-Quantum Cryptography Triage",
+			Source:       "builtin",
+			Description:  "Dec 30, 2026 USG Joint Statement under EO 14412: zero DSA, zero deprecated DH groups (IKE 22/23/24, MODP <2048, weak SSH/TLS DH), zero EC pairing libs, accelerated P-256/Ed25519 migration, and NIST exposure-first PQC readiness.",
 			ControlCount: 5,
 		},
 	}
@@ -402,7 +414,7 @@ func complianceNeedsExtendedTelemetry(fw string, matchedCustom *ComplianceFramew
 		return true
 	}
 	switch fw {
-	case "soc2", "soc-2", "fca-pra", "fca", "pra", "ps21-3", "eu-ai-act", "ai-act", "eu_ai_act":
+	case "soc2", "soc-2", "fca-pra", "fca", "pra", "ps21-3", "eu-ai-act", "ai-act", "eu_ai_act", "usg-pqc-eo14412", "eo14412", "eo-14412", "usg-pqc":
 		return true
 	default:
 		return false
@@ -473,8 +485,13 @@ type complianceMetricEvaluators struct {
 	aiInventory        func(id, art, title string) ComplianceControl
 	mcpHardening       func(id, art, title string) ComplianceControl
 	shadowAIZero       func(id, art, title string) ComplianceControl
-	aiDataFlowZero     func(id, art, title string) ComplianceControl
-	unsafeModelZero    func(id, art, title string) ComplianceControl
+	aiDataFlowZero        func(id, art, title string) ComplianceControl
+	unsafeModelZero       func(id, art, title string) ComplianceControl
+	eo14412DSAZero        func(id, art, title string) ComplianceControl
+	eo14412DHZero         func(id, art, title string) ComplianceControl
+	eo14412ECPairingZero  func(id, art, title string) ComplianceControl
+	eo14412AcceleratedECC func(id, art, title string) ComplianceControl
+	eo14412PQCTransition  func(id, art, title string) ComplianceControl
 }
 
 type complianceEvalData struct {
@@ -534,8 +551,13 @@ func buildComplianceEvaluators(ov *OverviewResponse, apps []AppSummary, hosts []
 		aiInventory:        d.evalAIInventory,
 		mcpHardening:       d.evalMCPHardening,
 		shadowAIZero:       d.evalShadowAIZero,
-		aiDataFlowZero:     d.evalAIDataFlowZero,
-		unsafeModelZero:    d.evalUnsafeModelZero,
+		aiDataFlowZero:        d.evalAIDataFlowZero,
+		unsafeModelZero:       d.evalUnsafeModelZero,
+		eo14412DSAZero:        d.evalEO14412DSAZero,
+		eo14412DHZero:         d.evalEO14412DHZero,
+		eo14412ECPairingZero:  d.evalEO14412ECPairingZero,
+		eo14412AcceleratedECC: d.evalEO14412AcceleratedECC,
+		eo14412PQCTransition:  d.evalEO14412PQCTransition,
 	}
 }
 
@@ -974,6 +996,16 @@ func (e complianceMetricEvaluators) evalByKey(key, id, art, title string) Compli
 		return e.aiDataFlowZero(id, art, title)
 	case "unsafe_model_zero":
 		return e.unsafeModelZero(id, art, title)
+	case "eo14412_dsa_zero":
+		return e.eo14412DSAZero(id, art, title)
+	case "eo14412_dh_zero":
+		return e.eo14412DHZero(id, art, title)
+	case "eo14412_ec_pairing_zero":
+		return e.eo14412ECPairingZero(id, art, title)
+	case "eo14412_accelerated_ecc":
+		return e.eo14412AcceleratedECC(id, art, title)
+	case "eo14412_pqc_transition":
+		return e.eo14412PQCTransition(id, art, title)
 	default:
 		return ComplianceControl{
 			ID: id, Article: art, Title: title, Status: "WARN",
@@ -1054,6 +1086,16 @@ func evaluateComplianceFromDataWithExtra(fw string, ov *OverviewResponse, apps [
 			ev.shadowAIZero("AIA-SHADOW-SDK", "Art. 9 / Art. 26", "Shadow AI SDK & Unapproved SaaS LLM Governance"),
 			ev.aiDataFlowZero("AIA-DATA-FLOW", "Art. 10 / Art. 15", "Tier-1 Data-to-AI Exfiltration Protection"),
 			ev.unsafeModelZero("AIA-SAFE-WEIGHTS", "Art. 15(5)", "Unsafe Model Weight (Pickle) Serialization Prevention"),
+		}
+	case "usg-pqc-eo14412", "eo14412", "eo-14412", "usg-pqc":
+		fw = "usg-pqc-eo14412"
+		title = "USG PQC / EO 14412 (Dec 2026) - Federal Post-Quantum Cryptography Triage"
+		controls = []ComplianceControl{
+			ev.eo14412DSAZero("EO14412-1", "USG Tier 1 (DSA)", "Zero Deprecated DSA Signatures & Host Keys"),
+			ev.eo14412DHZero("EO14412-2", "USG Tier 1 (DH Groups)", "Zero Deprecated Diffie-Hellman Groups (IKE 22/23/24, MODP <2048, Weak SSH/TLS DH)"),
+			ev.eo14412ECPairingZero("EO14412-3", "USG Tier 1 (EC Pairing)", "Zero Elliptic Curve Pairing-Based Cryptography in Production SBOMs"),
+			ev.eo14412AcceleratedECC("EO14412-4", "USG Tier 2 (Accelerated ECC)", "Accelerated Migration Off P-256 / Ed25519 / Non-P-384/521 Curves"),
+			ev.eo14412PQCTransition("EO14412-5", "NIST Exposure Prioritization & PQC Transition", "Internet-Facing PQC / Interim Bridge Readiness"),
 		}
 	default:
 		fw = "dora"

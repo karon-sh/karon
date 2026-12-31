@@ -51,27 +51,34 @@ type CBOMCryptoLibrary struct {
 	Ecosystem      string   `json:"ecosystem,omitempty"`
 	LoadedInMemory bool     `json:"loaded_in_memory"`
 	QuantumStatus  string   `json:"quantum_status"`
-	PQCProvider    string   `json:"pqc_provider,omitempty"`
-	PQCFFI         bool     `json:"pqc_ffi,omitempty"`
-	PQCAlgorithms  []string `json:"pqc_algorithms,omitempty"`
+	PQCProvider     string   `json:"pqc_provider,omitempty"`
+	PQCFFI          bool     `json:"pqc_ffi,omitempty"`
+	PQCAlgorithms   []string `json:"pqc_algorithms,omitempty"`
+	EO14412Tier     string   `json:"eo14412_tier,omitempty"`
+	EO14412Category string   `json:"eo14412_category,omitempty"`
+	EO14412Guidance string   `json:"eo14412_guidance,omitempty"`
+	InternetExposed bool     `json:"internet_exposed,omitempty"`
 }
 
 // CBOMPriorityMigration ranks urgent weak-crypto and PQC migration work items.
 type CBOMPriorityMigration struct {
-	Priority       int    `json:"priority"`
-	Severity       string `json:"severity"` // CRITICAL, HIGH, MEDIUM
-	AssetType      string `json:"asset_type"`
-	AppID          string `json:"app_id"`
-	AppName        string `json:"app_name"`
-	Environment    string `json:"environment"`
-	Team           string `json:"team"`
-	Criticality    string `json:"criticality"`
-	Exposure       string `json:"exposure"`
-	Target         string `json:"target"`
-	CurrentCrypto  string `json:"current_crypto"`
-	QuantumStatus  string `json:"quantum_status"`
-	Reason         string `json:"reason"`
-	Recommendation string `json:"recommendation"`
+	Priority        int     `json:"priority"`
+	Severity        string  `json:"severity"` // CRITICAL, HIGH, MEDIUM
+	AssetType       string  `json:"asset_type"`
+	AppID           string  `json:"app_id"`
+	AppName         string  `json:"app_name"`
+	Environment     string  `json:"environment"`
+	Team            string  `json:"team"`
+	Criticality     string  `json:"criticality"`
+	Exposure        string  `json:"exposure"`
+	Target          string  `json:"target"`
+	CurrentCrypto   string  `json:"current_crypto"`
+	QuantumStatus   string  `json:"quantum_status"`
+	EO14412Tier     string  `json:"eo14412_tier,omitempty"`
+	EO14412Category string  `json:"eo14412_category,omitempty"`
+	OTelRPS         float64 `json:"otel_rps,omitempty"`
+	Reason          string  `json:"reason"`
+	Recommendation  string  `json:"recommendation"`
 }
 
 // CBOMReport powers the CycloneDX 1.6 Cryptography Bill of Materials & PQC Readiness console.
@@ -79,9 +86,11 @@ type CBOMReport struct {
 	GeneratedAt        string                   `json:"generated_at"`
 	SpecVersion        string                   `json:"spec_version"`
 	Summary            CBOMSummary              `json:"summary"`
+	EO14412Summary     *EO14412Summary          `json:"eo14412_summary,omitempty"`
 	Algorithms         []CBOMAlgorithmBreakdown `json:"algorithms"`
 	Certificates       []TLSCertView            `json:"certificates"`
 	CryptoLibraries    []CBOMCryptoLibrary      `json:"crypto_libraries"`
+	ProtocolFindings   []CBOMProtocolFinding    `json:"protocol_findings,omitempty"`
 	PriorityMigrations []CBOMPriorityMigration  `json:"priority_migrations"`
 }
 
@@ -99,9 +108,11 @@ func (s *Store) getCBOMReportWithData(ctx context.Context, acc AccessContext, pr
 	report := &CBOMReport{
 		GeneratedAt:        time.Now().UTC().Format(time.RFC3339),
 		SpecVersion:        "1.6",
+		EO14412Summary:     newEO14412Summary(),
 		Algorithms:         []CBOMAlgorithmBreakdown{},
 		Certificates:       []TLSCertView{},
 		CryptoLibraries:    []CBOMCryptoLibrary{},
+		ProtocolFindings:   []CBOMProtocolFinding{},
 		PriorityMigrations: []CBOMPriorityMigration{},
 	}
 
@@ -120,11 +131,14 @@ func (s *Store) getCBOMReportWithData(ctx context.Context, acc AccessContext, pr
 	report.Certificates = certs
 
 	report.CryptoLibraries = s.loadCBOMCryptoLibraries(ctx, tenantID, appByID, hostNameByID)
+	otelByApp, _ := s.loadActiveOTelByApp(ctx, tenantID)
+	report.ProtocolFindings = s.loadCBOMProtocolFindings(ctx, tenantID, appByID, expByApp, otelByApp)
 
 	algoCounts := map[string]*CBOMAlgorithmBreakdown{}
 	var migrations []cbomScoredMigration
-	readinessPoints := scoreCBOMCertificates(report, certs, appByID, expByApp, algoCounts, &migrations)
-	readinessPoints += scoreCBOMCryptoLibraries(report, appByID, expByApp, algoCounts, &migrations)
+	readinessPoints := scoreCBOMCertificates(report, appByID, expByApp, otelByApp, algoCounts, &migrations)
+	readinessPoints += scoreCBOMCryptoLibraries(report, appByID, expByApp, otelByApp, algoCounts, &migrations)
+	scoreCBOMProtocolFindings(report, appByID, &migrations)
 
 	finalizeCBOMReport(report, readinessPoints, algoCounts, migrations)
 	return report, nil
@@ -315,16 +329,29 @@ func (s *Store) findMatchedCryptoLibraryNames(ctx context.Context, tenantID stri
 	return matched
 }
 
-func scoreCBOMCertificates(report *CBOMReport, certs []TLSCertView, appByID map[string]AppSummary, expByApp map[string]string, algoCounts map[string]*CBOMAlgorithmBreakdown, migrations *[]cbomScoredMigration) int {
+func scoreCBOMCertificates(
+	report *CBOMReport,
+	appByID map[string]AppSummary,
+	expByApp map[string]string,
+	otelByApp map[string]appOTelAgg,
+	algoCounts map[string]*CBOMAlgorithmBreakdown,
+	migrations *[]cbomScoredMigration,
+) int {
 	readinessPoints := 0
-	for _, c := range certs {
+	for i := range report.Certificates {
+		c := &report.Certificates[i]
 		qs := c.QuantumStatus
 		if qs == "" {
-			qs = classifyServerTLSViewQuantumStatus(c)
+			qs = classifyServerTLSViewQuantumStatus(*c)
 		}
 		if c.LegacyTLSFallback {
 			qs = "weak_classic"
 		}
+		c.QuantumStatus = qs
+		c.InternetExposed = expByApp[c.AppID] == "internet-exposed"
+		c.EO14412Tier, c.EO14412Category, c.EO14412Guidance = classifyEO14412Cert(*c)
+		report.EO14412Summary.recordAsset(c.EO14412Tier, c.EO14412Category, c.InternetExposed)
+
 		report.Summary.TotalCryptoAssets++
 		readinessPoints += addCBOMAssetScore(&report.Summary, qs, c.IsExpired || c.Status == "expired" || c.Status == "expiring_soon")
 		if c.IsExpired || c.Status == "expired" || c.Status == "expiring_soon" || c.Status == "warning" {
@@ -340,18 +367,18 @@ func scoreCBOMCertificates(report *CBOMReport, certs []TLSCertView, appByID map[
 		if c.HybridPQC && qs == "quantum_safe" {
 			report.Summary.HybridPQCCount++
 		}
-		chainFailed := isCertChainVerificationFailed(c)
+		chainFailed := isCertChainVerificationFailed(*c)
 		if chainFailed {
 			report.Summary.UnverifiedChainCount++
 		}
 		algoStatus := qs
 		if c.HybridPQC && qs == "quantum_safe" {
 			algoStatus = classifyServerQuantumStatus(c.PublicKeyAlgo, c.KeySizeBits, c.SignatureAlgo, c.WeakAlgo, "")
-			recordCBOMCertKeyExchange(algoCounts, c)
+			recordCBOMCertKeyExchange(algoCounts, *c)
 		}
-		pub, algoLabel := recordCBOMCertAlgo(algoCounts, c, algoStatus)
+		pub, algoLabel := recordCBOMCertAlgo(algoCounts, *c, algoStatus)
 		if qs != "quantum_safe" || c.IsExpired || weakTLS || chainFailed {
-			*migrations = append(*migrations, buildCertPriorityMigration(c, appByID[c.AppID], expByApp[c.AppID], pub, algoLabel, qs, weakTLS, chainFailed))
+			*migrations = append(*migrations, buildCertPriorityMigration(*c, appByID[c.AppID], expByApp[c.AppID], pub, algoLabel, qs, weakTLS, chainFailed, otelByApp[c.AppID].rps))
 		}
 	}
 	return readinessPoints
@@ -396,58 +423,24 @@ func recordCBOMCertAlgo(algoCounts map[string]*CBOMAlgorithmBreakdown, c TLSCert
 	return pub, algoLabel
 }
 
-func buildCertPriorityMigration(c TLSCertView, app AppSummary, rawExp, pub, algoLabel, qs string, weakTLS, chainFailed bool) cbomScoredMigration {
+func buildCertPriorityMigration(c TLSCertView, app AppSummary, rawExp, pub, algoLabel, qs string, weakTLS, chainFailed bool, otelRPS float64) cbomScoredMigration {
 	exp := firstNonEmpty(rawExp, "local-only")
-	score := 0
-	sev := "MEDIUM"
-	var reasons []string
-	rec := "Plan hybrid PQC migration (ML-DSA / ML-KEM) and enforce TLS 1.3 with AEAD ciphers"
-
-	if qs == "weak_classic" {
-		score += 500
-		sev = "CRITICAL"
-		reasons = append(reasons, weakClassicCertReasons(c, pub, weakTLS)...)
-		rec = "Immediately re-issue with ECDSA P-256/P-384 or RSA >= 2048 + SHA-256 and disable TLS 1.0/1.1"
-	}
+	score, sev := computeEO14412BaseScore(c.EO14412Tier, exp, app, otelRPS, false)
+	reasons, rec := buildCertMigrationReasons(c, pub, algoLabel, qs, weakTLS, chainFailed, exp, app)
 	if chainFailed {
 		score += 220
 		if sev == "MEDIUM" {
 			sev = "HIGH"
 		}
-		reasons = append(reasons, fmt.Sprintf("Unverified TLS trust-anchor chain (%s)", firstNonEmpty(c.ChainError, "invalid_chain")))
-		if qs == "quantum_safe" {
-			rec = "Install a valid CA-signed certificate chain and remove untrusted or self-signed leaf certificates"
-		}
 	}
 	if c.IsExpired || c.Status == "expired" {
 		score += 250
 		sev = "CRITICAL"
-		reasons = append(reasons, "Certificate expired")
 	} else if c.Status == "expiring_soon" {
 		score += 120
 		if sev == "MEDIUM" {
 			sev = "HIGH"
 		}
-		reasons = append(reasons, fmt.Sprintf("Expiring in %d day(s)", c.DaysUntilExpiry))
-	}
-	if exp == "internet-exposed" {
-		score += 200
-		if sev == "MEDIUM" {
-			sev = "HIGH"
-		}
-		reasons = append(reasons, "Internet-exposed endpoint (harvest-now-decrypt-later risk)")
-	} else if exp == "network-exposed" {
-		score += 80
-	}
-	if strings.EqualFold(app.Criticality, "tier-1") {
-		score += 150
-		reasons = append(reasons, "Tier-1 critical application")
-	}
-	if strings.EqualFold(app.Environment, "prod") {
-		score += 60
-	}
-	if len(reasons) == 0 {
-		reasons = append(reasons, fmt.Sprintf("Classical %s vulnerable to Shor's algorithm (CRQC)", algoLabel))
 	}
 
 	currCrypto := algoLabel
@@ -463,9 +456,44 @@ func buildCertPriorityMigration(c TLSCertView, app AppSummary, rawExp, pub, algo
 			Severity: sev, AssetType: "certificate", AppID: c.AppID, AppName: c.AppName,
 			Environment: c.Environment, Team: c.Team, Criticality: app.Criticality, Exposure: exp,
 			Target: formatCBOMCertTarget(c), CurrentCrypto: currCrypto, QuantumStatus: qs,
+			EO14412Tier: c.EO14412Tier, EO14412Category: c.EO14412Category, OTelRPS: otelRPS,
 			Reason: strings.Join(reasons, " · "), Recommendation: rec,
 		},
 	}
+}
+
+func buildCertMigrationReasons(c TLSCertView, pub, algoLabel, qs string, weakTLS, chainFailed bool, exp string, app AppSummary) ([]string, string) {
+	var reasons []string
+	rec := firstNonEmpty(c.EO14412Guidance, "Plan hybrid PQC migration (ML-DSA / ML-KEM) and enforce TLS 1.3 with AEAD ciphers")
+	if qs == "weak_classic" || c.EO14412Category == eo14412CatDSA {
+		reasons = append(reasons, weakClassicCertReasons(c, pub, weakTLS)...)
+		if c.EO14412Category != eo14412CatDSA {
+			rec = "Immediately re-issue with ECDSA P-384 or RSA >= 2048 + SHA-256 and disable TLS 1.0/1.1"
+		}
+	} else if c.EO14412Tier == eo14412Tier2Accelerated {
+		reasons = append(reasons, fmt.Sprintf("EO 14412 Tier 2 accelerated ECC migration (%s)", algoLabel))
+	}
+	if chainFailed {
+		reasons = append(reasons, fmt.Sprintf("Unverified TLS trust-anchor chain (%s)", firstNonEmpty(c.ChainError, "invalid_chain")))
+		if qs == "quantum_safe" {
+			rec = "Install a valid CA-signed certificate chain and remove untrusted or self-signed leaf certificates"
+		}
+	}
+	if c.IsExpired || c.Status == "expired" {
+		reasons = append(reasons, "Certificate expired")
+	} else if c.Status == "expiring_soon" {
+		reasons = append(reasons, fmt.Sprintf("Expiring in %d day(s)", c.DaysUntilExpiry))
+	}
+	if exp == "internet-exposed" {
+		reasons = append(reasons, "Internet-exposed endpoint (harvest-now-decrypt-later risk)")
+	}
+	if strings.EqualFold(app.Criticality, "tier-1") {
+		reasons = append(reasons, "Tier-1 critical application")
+	}
+	if len(reasons) == 0 {
+		reasons = append(reasons, fmt.Sprintf("Classical %s vulnerable to Shor's algorithm (CRQC)", algoLabel))
+	}
+	return reasons, rec
 }
 
 func weakClassicCertReasons(c TLSCertView, pub string, weakTLS bool) []string {
@@ -497,44 +525,29 @@ func formatCBOMCertTarget(c TLSCertView) string {
 	return c.SubjectCN
 }
 
-func scoreCBOMCryptoLibraries(report *CBOMReport, appByID map[string]AppSummary, expByApp map[string]string, algoCounts map[string]*CBOMAlgorithmBreakdown, migrations *[]cbomScoredMigration) int {
+func scoreCBOMCryptoLibraries(
+	report *CBOMReport,
+	appByID map[string]AppSummary,
+	expByApp map[string]string,
+	otelByApp map[string]appOTelAgg,
+	algoCounts map[string]*CBOMAlgorithmBreakdown,
+	migrations *[]cbomScoredMigration,
+) int {
 	readinessPoints := 0
 	report.Summary.CryptoLibrariesCount = len(report.CryptoLibraries)
-	for _, lib := range report.CryptoLibraries {
+	for i := range report.CryptoLibraries {
+		lib := &report.CryptoLibraries[i]
+		lib.InternetExposed = expByApp[lib.AppID] == "internet-exposed"
+		lib.EO14412Tier, lib.EO14412Category, lib.EO14412Guidance = classifyEO14412Library(*lib)
+		report.EO14412Summary.recordAsset(lib.EO14412Tier, lib.EO14412Category, lib.InternetExposed)
+
 		report.Summary.TotalCryptoAssets++
 		readinessPoints += addCBOMAssetScore(&report.Summary, lib.QuantumStatus, false)
-		recordCBOMPQCAlgo(algoCounts, lib)
-		if lib.QuantumStatus != "weak_classic" {
+		recordCBOMPQCAlgo(algoCounts, *lib)
+		if lib.EO14412Tier != eo14412Tier1Immediate && lib.EO14412Tier != eo14412Tier2Accelerated {
 			continue
 		}
-		app := appByID[lib.AppID]
-		exp := firstNonEmpty(expByApp[lib.AppID], "local-only")
-		score := 420
-		if lib.LoadedInMemory {
-			score += 100
-		}
-		if exp == "internet-exposed" {
-			score += 150
-		}
-		if strings.EqualFold(app.Criticality, "tier-1") {
-			score += 100
-		}
-		sev := "HIGH"
-		if exp == "internet-exposed" || lib.LoadedInMemory {
-			sev = "CRITICAL"
-		}
-		*migrations = append(*migrations, cbomScoredMigration{
-			score: score,
-			item: CBOMPriorityMigration{
-				Severity: sev, AssetType: "library", AppID: lib.AppID, AppName: lib.AppName,
-				Environment: lib.Environment, Team: lib.Team, Criticality: app.Criticality, Exposure: exp,
-				Target:         fmt.Sprintf("%s@%s (%s)", lib.Name, lib.Version, lib.Hostname),
-				CurrentCrypto:  fmt.Sprintf("%s %s", lib.Family, lib.Version),
-				QuantumStatus:  lib.QuantumStatus,
-				Reason:         fmt.Sprintf("Legacy/EOL cryptographic library %s %s lacks modern cipher & PQC support", lib.Name, lib.Version),
-				Recommendation: fmt.Sprintf("Upgrade %s to a PQC-capable release (e.g. OpenSSL 3.5+ / BoringSSL / BouncyCastle 1.78+)", lib.Family),
-			},
-		})
+		*migrations = append(*migrations, buildEO14412LibMigration(*lib, appByID[lib.AppID], expByApp[lib.AppID], otelByApp[lib.AppID].rps))
 	}
 	return readinessPoints
 }
@@ -566,6 +579,9 @@ func finalizeCBOMReport(report *CBOMReport, readinessPoints int, algoCounts map[
 	sort.Slice(migrations, func(i, j int) bool {
 		if migrations[i].score != migrations[j].score {
 			return migrations[i].score > migrations[j].score
+		}
+		if migrations[i].item.OTelRPS != migrations[j].item.OTelRPS {
+			return migrations[i].item.OTelRPS > migrations[j].item.OTelRPS
 		}
 		if migrations[i].item.AppName != migrations[j].item.AppName {
 			return migrations[i].item.AppName < migrations[j].item.AppName

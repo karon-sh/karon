@@ -30,6 +30,12 @@ const CHECK_LABELS: Record<string, string> = {
   'iis-custom-errors-off': 'IIS Custom Errors Disabled',
   'iis-elevated-apppool': 'IIS Elevated AppPool Identity',
   'iis-weak-tls-schannel': 'IIS Weak TLS / Schannel Protocol',
+  'eo14412-ssh-dsa': 'EO 14412: SSH DSA Deprecated',
+  'eo14412-ssh-deprecated-dh': 'EO 14412: SSH Deprecated DH',
+  'eo14412-ssh-accelerated-ecc': 'EO 14412: SSH Accelerated ECC',
+  'eo14412-ike-deprecated-dh': 'EO 14412: IPsec/IKE Deprecated DH',
+  'eo14412-ike-accelerated-ecc': 'EO 14412: IPsec/IKE Accelerated ECC',
+  'eo14412-tls-weak-dh': 'EO 14412: TLS Weak DH Params',
 };
 
 export function PosturePage({ onSelectApp }: Props) {

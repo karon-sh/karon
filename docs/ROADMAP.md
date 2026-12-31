@@ -6,6 +6,15 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
+## Built & QA-Verified on `main` (`v2.5.0` - `2026-12-31` - EO 14412 / USG Dec 2026 PQC Rapid Triage Pack)
+
+`v2.5.0` is built, QA-approved across all 9/9 verification gates in [`docs/qa/v2.5.0-eo14412-audit.md`](./qa/v2.5.0-eo14412-audit.md) (590,876 fuzz execs / 0 crashes, `0.00MB` retained heap delta, 99/99 Vitest tests, 7/7 zero-CGO cross-builds, 0 Archify complexity warnings, 0 SQL migrations, 0 new deps), and shipping on `main`.
+
+- [x] **P0: EO 14412 / USG Dec 2026 PQC Rapid Triage Pack (`v2.5.0`, Apache-2.0 Open Core)**: Rapid runtime cryptographic triage for the December 30, 2026 ODNI/ONCD/NSA/CISA/NIST Joint Statement on Post-Quantum Cryptography (EO 14412). Ships strictly read-only passive agent checks for OpenSSH DSA/deprecated DH/accelerated ECC, strongSwan/Libreswan IKE DH groups 22/23/24 and weak MODP/accelerated ECC, and nginx/HAProxy weak DH parameters (`eo14412-*`) while extending Landlock LSM and `sensitive_path.go` to hard-block all private keys and IPsec secrets; zero-migration server CBOM `eo14412_summary`, `protocol_findings`, EC pairing-based SBOM library classification (`blst`, `py_ecc`, `gnark-crypto`, `ark-*`, `bn256`, etc.), NIST exposure + OTel priority ranking, built-in `usg-pqc-eo14412` compliance pack (`EO14412-1`..`EO14412-5`), MCP `karon_get_cbom_summary` enrichment, and Console CBOM/Compliance/Posture triage UI. Spec: [`docs/specs/v2.5-eo14412-usg-pqc-triage.md`](./specs/v2.5-eo14412-usg-pqc-triage.md) | QA Audit: [`docs/qa/v2.5.0-eo14412-audit.md`](./qa/v2.5.0-eo14412-audit.md).
+- [x] **AI VRAM Probe Freshness Timestamps (`@Killa_RunaX` bonus)**: Added `karon:vram_probed_at` and `karon:vram_expires_at` CycloneDX ML-BOM freshness metadata in `internal/agent/ai_vram_probe.go` so live VRAM serving attestations carry explicit probe and expiry windows.
+
+---
+
 ## Shipped (`v2.4.0` - Released `2026-12-31` - Landlock LSM Confinement, Console UI Badges, Backstage Plugin & Official Grafana Dashboard)
 
 `v2.4.0` is released (`2026-12-31`, QA-approved in [`docs/qa/v2.4.0-audit.md`](./qa/v2.4.0-audit.md) and [`docs/qa/v2.4-landlock-and-ui-badges-audit.md`](./qa/v2.4-landlock-and-ui-badges-audit.md)), shipping kernel-enforced Linux Landlock LSM read-only confinement for `karon-agent`, `v2.3.0` Console UI Badges, the Backstage Live Entity Card Plugin, and Official Grafana Labs Dashboard ID `26317`.
@@ -50,20 +59,20 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Shipped (`v2.1.0` — Air-Gapped Intel, Guardrailed AI Bots, Deep Hardening & Time-Travel)
+## Shipped (`v2.1.0` - Air-Gapped Intel, Guardrailed AI Bots, Deep Hardening & Time-Travel)
 
 - **Air-Gapped Offline Vulnerability & EOL Intel Bundles**: Ed25519-signed gzipped offline intel bundles (`--intel-keygen`, `--export-intel-bundle`, `--import-intel-bundle`, `--import-intel-only`, `--offline`, plus admin APIs `/api/v1/admin/intel-bundle/{status,import,export}`) packaging OSV advisories, CISA KEV, EPSS baselines, and `endoflife.date` lifecycles for zero-internet banking CDE, defense, and mainframe enclaves.
 - **Custom Regulatory Compliance Frameworks via YAML (`--compliance-file`)**: Fail-fast custom YAML compliance control packs (`KARON_COMPLIANCE_FILE`, `GET /api/v1/compliance/frameworks`) enabling **UK FCA / PRA Operational Resilience**, **SOC 2 Type II**, and **FedRAMP Moderate** alongside built-in EU DORA, PCI-DSS 4.0, ISO 27001, and NIS2.
 - **MCP Server `v2.0.0` Runtime-Truth Tool Expansion**: Expanded Karon's built-in read-only MCP server (`POST /api/v1/mcp` & `--mcp-stdio`) to **14 strictly read-only, RBAC-scoped, sanitized tools**, adding `karon_get_top_fixes`, `karon_get_loaded_cves`, `karon_get_sbom_diff`, and `karon_get_ai_mlbom` (plus `karon_get_cbom_summary`, `karon_get_ai_radar`, and `karon_list_campaigns`).
 - **Guardrailed Autonomous Remediation PR Bot (GitHub & GitLab)**: `POST /api/v1/remediation/pr` turns Top-3 Fixes and App Detail Fix Kits into deterministic manifest/Dockerfile/Renovate PRs (dry-run diff preview or live PR) with opt-in BYO-LLM / local Ollama migration notes (`KARON_LLM_*`), fail-closed `KARON_PR_BOT_ALLOWED_REPOS` allowlists, per-repo open-PR caps & cooldowns, embedded `karon-agent --scan-image` CI verification commands, idempotent `karon/fix-*` branches, and strict human-merge-only governance (see [PRD](./specs/ai-remediation-bots.md)).
 - **Interactive Zero-Day SOC Responder Bot (Slack & Microsoft Teams)**: Two-way signed webhook bot (`/api/v1/bots/slack/{events,commands,interactions,test-alert}`, `/api/v1/bots/teams/events`, `/api/v1/bots/status`) enforcing HMAC-SHA256 + 5-min replay protection and fail-closed channel-to-team RBAC (`KARON_SOC_BOT_CHANNEL_SCOPES`), 3-bucket Noise-vs-Signal triage (`CONFIRMED LOADED + Attack Path` vs. `Active In-Memory` vs. `On-Disk Only`), interactive Block Kit buttons (**Preview Fix PR**, **Open Fix PR**, **Draft OpenVEX**, **Draft Incident**), proactive `CONFIRMED LOADED` KEV alerts, and MS Teams Adaptive Cards 1.4 (see [`docs/SLACK_SETUP.md`](./SLACK_SETUP.md)).
-- **Draft-Only OpenVEX & Compliance Triage Assistant**: `/api/v1/vex/drafts/*` and `GET /api/v1/compliance/draft-notes` propose runtime-evidenced `not_affected` OpenVEX drafts for continuously unloaded CVEs (`--vex-draft-min-days=7`, `--vex-draft-min-snapshots=3`) and deterministic regulatory gap notes — strictly fail-closed in an isolated `vex_drafts` table (zero suppression until explicit human AppSec approval; `CONFIRMED LOADED` CVEs rejected with `409 Conflict`).
-- **Windows IIS & Linux Service Deep Hardening Checks**: Strictly read-only passive posture checks (`internal/agent/deep_hardening.go`) covering Windows IIS (`iis-custom-errors-off`, `iis-elevated-apppool`, `iis-weak-tls-schannel` — skipping `<connectionStrings>`, `<appSettings>`, and AppPool passwords) and Linux services (`linux-sshd-weak-config`, `linux-systemd-hardening`).
+- **Draft-Only OpenVEX & Compliance Triage Assistant**: `/api/v1/vex/drafts/*` and `GET /api/v1/compliance/draft-notes` propose runtime-evidenced `not_affected` OpenVEX drafts for continuously unloaded CVEs (`--vex-draft-min-days=7`, `--vex-draft-min-snapshots=3`) and deterministic regulatory gap notes - strictly fail-closed in an isolated `vex_drafts` table (zero suppression until explicit human AppSec approval; `CONFIRMED LOADED` CVEs rejected with `409 Conflict`).
+- **Windows IIS & Linux Service Deep Hardening Checks**: Strictly read-only passive posture checks (`internal/agent/deep_hardening.go`) covering Windows IIS (`iis-custom-errors-off`, `iis-elevated-apppool`, `iis-weak-tls-schannel` - skipping `<connectionStrings>`, `<appSettings>`, and AppPool passwords) and Linux services (`linux-sshd-weak-config`, `linux-systemd-hardening`).
 - **Historical Fleet Snapshot Time-Travel & Executive Diff**: `GET /api/v1/briefing/diff` (JSON, print-to-PDF HTML, and CSV) comparing org hygiene, KEVs, EOL counts, and attack paths across `Last 7d`, `Last 30d`, or custom date ranges inside Scorecards & Boardroom Briefings.
 
 ---
 
-## Shipped (`v1.3.0` – `v2.0.1` — Runtime Reachability, AI ML-BOM, Infra Brokers & Autonomous Ops)
+## Shipped (`v1.3.0` - `v2.0.1` - Runtime Reachability, AI ML-BOM, Infra Brokers & Autonomous Ops)
 
 - **In-Memory Loaded Reachability (`CONFIRMED LOADED`)**: Passive Linux `/proc/<pid>/maps` and `/proc/<pid>/fd` verification separating actively loaded vulnerable libraries from on-disk noise.
 - **SBOM Drift Diff Viewer & "Top-3 Fixes" Blast-Radius Impact Simulator**: Side-by-side Added/Removed/Upgraded CycloneDX diffs (`GET /api/v1/apps/{id}/sbom-diff`) and RBAC-scoped `GET /api/v1/remediation/impact` ranking upgrades by CISA KEVs eliminated, `CONFIRMED LOADED` CVEs removed, and live Attack Paths broken.
@@ -76,10 +85,10 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Shipped (`v1.0.0` – `v1.2.1` — Core Platform, Multi-Cloud Proof & Hardening)
+## Shipped (`v1.0.0` - `v1.2.1` - Core Platform, Multi-Cloud Proof & Hardening)
 
-- **`karon.sh` Launch, Live 3-Cloud + Mainframe Proof & Distribution (`v1.2.0` – `v1.2.1`)**: Dedicated `github.com/karon-sh/karon` org, `https://karon.sh` + `https://demo.karon.sh`, Cosign-signed binaries/images/OCI Helm chart + SBOM, Homebrew tap, reusable GitHub Action (`policy-gate`), and live multi-cloud + IBM Z `s390x` / z/OS 2.4 verification lab (`karon-sh/karon-cloud-lab`).
-- **Red-Team Security, Agent LPE Elimination & Production GA (`v1.0.0` – `v1.1.0`)**: Executable trust verification (`exec_trust_unix.go`), strict SSRF/IMDS & redirect blocking, read-only `--read-api-key` separation, fail-closed VEX/RBAC/CSRF controls, PostgreSQL 16 multi-replica HA, native Go fuzzing (`make fuzz`), non-root `UID 10001` containers, mTLS agent auth, SHA-256 hash-chained SIEM audit log, OTLP/HTTP export, Grafana dashboard, OIDC Discovery SSO, CycloneDX 1.5 SBOMs, OSV.dev + Grype + KEV + EPSS + OpenVEX, Mend Renovate org preset, and DORA/PCI-DSS 4.0/ISO 27001/NIS2 compliance packs.
+- **`karon.sh` Launch, Live 3-Cloud + Mainframe Proof & Distribution (`v1.2.0` - `v1.2.1`)**: Dedicated `github.com/karon-sh/karon` org, `https://karon.sh` + `https://demo.karon.sh`, Cosign-signed binaries/images/OCI Helm chart + SBOM, Homebrew tap, reusable GitHub Action (`policy-gate`), and live multi-cloud + IBM Z `s390x` / z/OS 2.4 verification lab (`karon-sh/karon-cloud-lab`).
+- **Red-Team Security, Agent LPE Elimination & Production GA (`v1.0.0` - `v1.1.0`)**: Executable trust verification (`exec_trust_unix.go`), strict SSRF/IMDS & redirect blocking, read-only `--read-api-key` separation, fail-closed VEX/RBAC/CSRF controls, PostgreSQL 16 multi-replica HA, native Go fuzzing (`make fuzz`), non-root `UID 10001` containers, mTLS agent auth, SHA-256 hash-chained SIEM audit log, OTLP/HTTP export, Grafana dashboard, OIDC Discovery SSO, CycloneDX 1.5 SBOMs, OSV.dev + Grype + KEV + EPSS + OpenVEX, Mend Renovate org preset, and DORA/PCI-DSS 4.0/ISO 27001/NIS2 compliance packs.
 
 ---
 

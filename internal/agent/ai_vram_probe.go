@@ -27,23 +27,26 @@ const (
 // AIVRAMProbeOptions configures strictly loopback-only read-only probing of live Ollama
 // and vLLM/TGI/LiteLLM inference servers to identify actively VRAM-loaded serving models.
 type AIVRAMProbeOptions struct {
-	HTTPClient *http.Client  // Optional injectable client for deterministic tests (redirects still forcefully blocked)
-	Host       string        // Optional target host override (must pass strict loopback SSRF guard; defaults to 127.0.0.1)
-	Timeout    time.Duration // Request timeout (defaults to and capped at 1.5s)
-	MaxBytes   int64         // Max response body bytes (defaults to and capped at 256 KiB)
+	HTTPClient *http.Client    // Optional injectable client for deterministic tests (redirects still forcefully blocked)
+	Host       string          // Optional target host override (must pass strict loopback SSRF guard; defaults to 127.0.0.1)
+	Timeout    time.Duration   // Request timeout (defaults to and capped at 1.5s)
+	MaxBytes   int64           // Max response body bytes (defaults to and capped at 256 KiB)
+	Now        func() time.Time // Optional injectable clock for deterministic timestamps (defaults to time.Now)
 }
 
 type probedServingModel struct {
-	Name     string
-	AltName  string
-	SizeVRAM int64
+	Name      string
+	AltName   string
+	SizeVRAM  int64
+	ExpiresAt string
 }
 
 type ollamaPSResponse struct {
 	Models []struct {
-		Name     string `json:"name"`
-		Model    string `json:"model"`
-		SizeVRAM int64  `json:"size_vram"`
+		Name      string `json:"name"`
+		Model     string `json:"model"`
+		SizeVRAM  int64  `json:"size_vram"`
+		ExpiresAt string `json:"expires_at"`
 	} `json:"models"`
 }
 
@@ -96,6 +99,10 @@ func ProbeAIVRAM(ctx context.Context, procs []model.ProcessInfo, bom *model.Cycl
 	}
 	client := buildHardenedLoopbackProbeClient(opts)
 	maxBytes := resolveProbeMaxBytes(opts.MaxBytes)
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	probedEndpoints := make(map[string]bool)
 	enriched := 0
 
@@ -119,8 +126,9 @@ func ProbeAIVRAM(ctx context.Context, procs []model.ProcessInfo, bom *model.Cycl
 			if err != nil || len(models) == 0 {
 				continue
 			}
+			probedAt := nowFn().UTC().Format(time.RFC3339)
 			for _, m := range models {
-				if applyServingModelToBOM(bom, p, m) {
+				if applyServingModelToBOM(bom, p, m, probedAt) {
 					enriched++
 				}
 			}
@@ -242,12 +250,25 @@ func parseOllamaPSResponse(body []byte) ([]probedServingModel, error) {
 			continue
 		}
 		out = append(out, probedServingModel{
-			Name:     primary,
-			AltName:  strings.TrimSpace(m.Model),
-			SizeVRAM: m.SizeVRAM,
+			Name:      primary,
+			AltName:   strings.TrimSpace(m.Model),
+			SizeVRAM:  m.SizeVRAM,
+			ExpiresAt: normalizeRFC3339Timestamp(m.ExpiresAt),
 		})
 	}
 	return out, nil
+}
+
+func normalizeRFC3339Timestamp(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil || parsed.IsZero() {
+		return ""
+	}
+	return parsed.UTC().Format(time.RFC3339)
 }
 
 func parseOpenAIModelsResponse(body []byte) ([]probedServingModel, error) {
@@ -266,13 +287,19 @@ func parseOpenAIModelsResponse(body []byte) ([]probedServingModel, error) {
 	return out, nil
 }
 
-func applyServingModelToBOM(bom *model.CycloneDXBOM, p model.ProcessInfo, m probedServingModel) bool {
+func applyServingModelToBOM(bom *model.CycloneDXBOM, p model.ProcessInfo, m probedServingModel, probedAt string) bool {
 	if idx := findMatchingMLBOMComponent(bom.Components, p.AppName, m); idx >= 0 {
 		comp := &bom.Components[idx]
 		setComponentProperty(comp, "karon:serving_now", "true")
 		setComponentProperty(comp, "karon:loaded_in_memory", "true")
 		if m.SizeVRAM > 0 {
 			setComponentProperty(comp, "karon:vram_bytes", strconv.FormatInt(m.SizeVRAM, 10))
+		}
+		if probedAt != "" {
+			setComponentProperty(comp, "karon:vram_probed_at", probedAt)
+		}
+		if m.ExpiresAt != "" {
+			setComponentProperty(comp, "karon:vram_expires_at", m.ExpiresAt)
 		}
 		return true
 	}
@@ -287,6 +314,12 @@ func applyServingModelToBOM(bom *model.CycloneDXBOM, p model.ProcessInfo, m prob
 	}
 	if m.SizeVRAM > 0 {
 		props = append(props, model.CycloneDXProperty{Name: "karon:vram_bytes", Value: strconv.FormatInt(m.SizeVRAM, 10)})
+	}
+	if probedAt != "" {
+		props = append(props, model.CycloneDXProperty{Name: "karon:vram_probed_at", Value: probedAt})
+	}
+	if m.ExpiresAt != "" {
+		props = append(props, model.CycloneDXProperty{Name: "karon:vram_expires_at", Value: m.ExpiresAt})
 	}
 	if p.AppName != "" {
 		props = append(props, model.CycloneDXProperty{Name: "karon:app", Value: p.AppName})

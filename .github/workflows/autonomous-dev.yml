@@ -1,0 +1,552 @@
+name: Autonomous Cloud Dev Worker
+
+on:
+  schedule:
+    # Run every 6 hours (00:00, 06:00, 12:00, 18:00 UTC)
+    - cron: "0 */6 * * *"
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Optional GitHub Issue number to work on (defaults to oldest open agent-ready issue)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: autonomous-dev
+  cancel-in-progress: false
+
+jobs:
+  autonomous-dev:
+    name: Autonomous Cloud Dev Worker
+    runs-on: ubuntu-latest
+    if: >-
+      (vars.AGENT_ENABLED == 'true' && (github.event_name != 'issues' || github.event.label.name == 'agent-ready'))
+      || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 35
+
+    steps:
+      - name: Check backend configuration and secrets
+        id: config
+        env:
+          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+          AGENT_MODEL: ${{ vars.AGENT_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          BACKEND="${AGENT_BACKEND:-gemini}"
+          if [ "$BACKEND" = "gemini" ]; then
+            MODEL="${AGENT_MODEL:-gemini-2.5-pro}"
+            if [ -z "$GEMINI_API_KEY" ]; then
+              echo "::notice::AGENT_BACKEND=gemini but GEMINI_API_KEY secret is not configured. Skipping cleanly."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$BACKEND" = "codex" ]; then
+            MODEL="${AGENT_MODEL:-}"
+            if [ -z "$OPENAI_API_KEY" ]; then
+              echo "::notice::AGENT_BACKEND=codex but OPENAI_API_KEY secret is not configured. Skipping cleanly."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "::notice::Unsupported AGENT_BACKEND='${BACKEND}'. Expected 'gemini' or 'codex'. Skipping cleanly."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "backend=${BACKEND}" >> "$GITHUB_OUTPUT"
+          echo "model=${MODEL}" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "Configured backend=${BACKEND} model=${MODEL:-default}"
+
+      - name: Checkout repository
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          fetch-depth: 0
+
+      - name: Pick eligible agent-ready issue
+        id: pick
+        if: steps.config.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ISSUE_NUMBER: ${{ github.event.inputs.issue_number }}
+          EVENT_ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+
+          # Ensure standard orchestration labels exist
+          gh label create "agent-ready" --color "0E8A16" --description "Ready for Autonomous Cloud Dev Worker" --force >/dev/null 2>&1 || true
+          gh label create "in-progress" --color "FBCA04" --description "Currently being worked on by autonomous worker" --force >/dev/null 2>&1 || true
+          gh label create "agent-pr-open" --color "1D76DB" --description "Autonomous worker opened a pull request" --force >/dev/null 2>&1 || true
+          gh label create "needs-founder-decision" --color "D93F0B" --description "Blocked or requires explicit Founder approval" --force >/dev/null 2>&1 || true
+
+          ISSUE_NUM=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_ISSUE_NUMBER" ]; then
+            if ! [[ "$INPUT_ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid issue_number input: ${INPUT_ISSUE_NUMBER}"
+              exit 1
+            fi
+            ISSUE_NUM="$INPUT_ISSUE_NUMBER"
+          elif [ "$EVENT_NAME" = "issues" ] && [ -n "$EVENT_ISSUE_NUMBER" ]; then
+            ISSUE_NUM="$EVENT_ISSUE_NUMBER"
+          else
+            # Pick oldest open issue labeled agent-ready, excluding in-progress, agent-pr-open, needs-founder-decision
+            ISSUE_NUM="$(gh issue list \
+              --state open \
+              --label "agent-ready" \
+              --limit 50 \
+              --json number,labels,createdAt \
+              | jq -r '
+                map(select(
+                  (.labels | map(.name) | index("in-progress") | not) and
+                  (.labels | map(.name) | index("agent-pr-open") | not) and
+                  (.labels | map(.name) | index("needs-founder-decision") | not)
+                ))
+                | sort_by(.createdAt)
+                | .[0].number // empty
+              ')"
+          fi
+
+          if [ -z "$ISSUE_NUM" ]; then
+            echo "::notice::No eligible open agent-ready issues found. Exiting cleanly."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          gh issue view "$ISSUE_NUM" --json number,title,body,state,url,labels,comments > /tmp/issue.json
+
+          ISSUE_STATE="$(jq -r '.state' /tmp/issue.json)"
+          if [ "$ISSUE_STATE" != "OPEN" ]; then
+            echo "::notice::Issue #${ISSUE_NUM} is not OPEN (state=${ISSUE_STATE}). Skipping."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # For non-manual triggers, skip if already locked or escalated
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            BLOCKED="$(jq -r '
+              (.labels | map(.name)) as $l |
+              if ($l | index("in-progress")) or ($l | index("agent-pr-open")) or ($l | index("needs-founder-decision"))
+              then "true" else "false" end
+            ' /tmp/issue.json)"
+            if [ "$BLOCKED" = "true" ]; then
+              echo "::notice::Issue #${ISSUE_NUM} already has in-progress, agent-pr-open, or needs-founder-decision. Skipping."
+              echo "found=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          ISSUE_URL="$(jq -r '.url' /tmp/issue.json)"
+          BRANCH_NAME="agent/issue-${ISSUE_NUM}"
+
+          # Lock issue while worker runs
+          gh issue edit "$ISSUE_NUM" --add-label "in-progress" >/dev/null
+
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "issue_number=${ISSUE_NUM}" >> "$GITHUB_OUTPUT"
+          echo "issue_url=${ISSUE_URL}" >> "$GITHUB_OUTPUT"
+          echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Picked issue #${ISSUE_NUM} (${ISSUE_URL}) -> branch ${BRANCH_NAME}"
+
+      - name: Set up Go
+        if: steps.pick.outputs.found == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+
+      - name: Set up Node.js
+        if: steps.pick.outputs.found == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        if: steps.pick.outputs.found == 'true'
+        run: npm --prefix web ci
+
+      - name: Prepare agent branch
+        if: steps.pick.outputs.found == 'true'
+        env:
+          BRANCH_NAME: ${{ steps.pick.outputs.branch_name }}
+        run: |
+          set -euo pipefail
+          git config user.name "karon-cloud-bot"
+          git config user.email "karon-cloud-bot@users.noreply.github.com"
+          git fetch origin main
+          if git ls-remote --exit-code --heads origin "$BRANCH_NAME" >/dev/null 2>&1; then
+            git fetch origin "$BRANCH_NAME"
+            git checkout -B "$BRANCH_NAME" "origin/${BRANCH_NAME}"
+            git merge --no-edit origin/main || {
+              git merge --abort || true
+              git checkout -B "$BRANCH_NAME" origin/main
+            }
+          else
+            git checkout -B "$BRANCH_NAME" origin/main
+          fi
+
+      - name: Build prompt and run pluggable autonomous backend
+        id: run_agent
+        if: steps.pick.outputs.found == 'true'
+        env:
+          BACKEND: ${{ steps.config.outputs.backend }}
+          MODEL: ${{ steps.config.outputs.model }}
+          ISSUE_NUMBER: ${{ steps.pick.outputs.issue_number }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          ISSUE_TITLE="$(jq -r '.title' /tmp/issue.json)"
+          ISSUE_BODY="$(jq -r '.body // ""' /tmp/issue.json)"
+          ISSUE_COMMENTS="$(jq -r '(.comments // []) | map("- " + (.author.login // "user") + ": " + .body) | join("\n")' /tmp/issue.json)"
+
+          cat > /tmp/agent-prompt.txt <<'PROMPT_HEADER'
+          You are Karon's Autonomous Cloud Dev Worker running inside GitHub Actions.
+          Follow AGENTS.md and GEMINI.md verbatim, including scoped GEMINI.md files under internal/agent/, internal/server/, and web/.
+
+          NON-NEGOTIABLE INVARIANTS:
+          1. 100% Read-Only Agent: karon-agent must never mutate host workloads, filesystems, or running processes.
+          2. Strict Footprint & Zero-CGO: keep karon-agent under <10 MiB RAM (GOMAXPROCS(1)) and ensure CGO_ENABLED=0 cross-platform builds remain green (Linux amd64/arm64/s390x/ppc64le, AIX ppc64, Windows amd64, macOS arm64).
+          3. Zero Telemetry & On-Host Redaction: zero phone-home telemetry in Community edition; scrub sensitive env vars and tokens on-host.
+          4. Standard CycloneDX 1.5 SBOMs with valid PURLs and graceful offline fallbacks.
+          5. ZERO EM-DASHES OR EN-DASHES: never emit Unicode em-dash (U+2014) or en-dash (U+2013) anywhere in code, comments, tests, or documentation. Use ASCII hyphens (-), colons (:), commas (,), or periods (.) instead.
+          6. NEVER commit .tmp-launch-assets/, .env files, API keys, or secrets.
+          7. ESCALATION GATE: If solving this issue requires adding new Go modules or npm packages, altering SQLite/PostgreSQL schemas, changing mTLS PKI or OIDC/RBAC rules, altering CI release workflows/Helm defaults, or changing marketing/pricing copy without explicit Founder approval already stated in the issue, DO NOT make those unapproved edits. Instead, write a concise explanation to /tmp/needs-founder-decision.txt and stop immediately.
+          8. Do NOT run git push or gh pr create. Leave your tested changes cleanly in the working tree; the CI workflow will verify all gates, commit, push, and open the PR.
+
+          Before finishing, verify your changes with:
+          - go test -race ./...
+          - npm --prefix web test && npm --prefix web run build
+          - make build
+
+          PROMPT_HEADER
+
+          {
+            echo "=== TARGET GITHUB ISSUE #${ISSUE_NUMBER} ==="
+            echo "Title: ${ISSUE_TITLE}"
+            echo ""
+            echo "Description:"
+            echo "${ISSUE_BODY}"
+            if [ -n "$ISSUE_COMMENTS" ]; then
+              echo ""
+              echo "Comments:"
+              echo "${ISSUE_COMMENTS}"
+            fi
+          } >> /tmp/agent-prompt.txt
+
+          rm -f /tmp/needs-founder-decision.txt
+          PROMPT_TEXT="$(cat /tmp/agent-prompt.txt)"
+
+          AGENT_EXIT=0
+          if [ "$BACKEND" = "gemini" ]; then
+            npm install -g @google/gemini-cli
+            timeout 20m gemini -m "$MODEL" -p "$PROMPT_TEXT" --yolo || AGENT_EXIT=$?
+          elif [ "$BACKEND" = "codex" ]; then
+            npm install -g @openai/codex
+            if [ -n "$MODEL" ]; then
+              timeout 20m codex exec --full-auto -m "$MODEL" "$PROMPT_TEXT" || AGENT_EXIT=$?
+            else
+              timeout 20m codex exec --full-auto "$PROMPT_TEXT" || AGENT_EXIT=$?
+            fi
+          fi
+
+          echo "agent_exit=${AGENT_EXIT}" >> "$GITHUB_OUTPUT"
+          echo "Backend ${BACKEND} completed with exit code ${AGENT_EXIT}"
+
+      - name: Run mandatory cloud verification gates
+        id: gates
+        if: steps.pick.outputs.found == 'true'
+        run: |
+          set -euo pipefail
+
+          # Never allow accidental .tmp-launch-assets artifacts
+          rm -rf .tmp-launch-assets
+
+          ESCALATED="false"
+          if [ -f /tmp/needs-founder-decision.txt ]; then
+            ESCALATED="true"
+          fi
+
+          HAS_CHANGES="false"
+          if [ -n "$(git status --porcelain)" ]; then
+            HAS_CHANGES="true"
+          fi
+
+          GO_STATUS="SKIPPED"
+          WEB_STATUS="SKIPPED"
+          BUILD_STATUS="SKIPPED"
+          DASH_STATUS="SKIPPED"
+          ALL_PASSED="false"
+
+          if [ "$ESCALATED" = "false" ] && [ "$HAS_CHANGES" = "true" ]; then
+            ALL_PASSED="true"
+
+            echo "::group::Gate 1: go test -race ./..."
+            if go test -race ./... > /tmp/gate-go.log 2>&1; then
+              GO_STATUS="PASS"
+            else
+              GO_STATUS="FAIL"
+              ALL_PASSED="false"
+              tail -n 60 /tmp/gate-go.log || true
+            fi
+            echo "::endgroup::"
+
+            echo "::group::Gate 2: npm --prefix web test && npm --prefix web run build"
+            if (npm --prefix web test && npm --prefix web run build) > /tmp/gate-web.log 2>&1; then
+              WEB_STATUS="PASS"
+            else
+              WEB_STATUS="FAIL"
+              ALL_PASSED="false"
+              tail -n 60 /tmp/gate-web.log || true
+            fi
+            echo "::endgroup::"
+
+            echo "::group::Gate 3: make build"
+            if make build > /tmp/gate-build.log 2>&1; then
+              BUILD_STATUS="PASS"
+            else
+              BUILD_STATUS="FAIL"
+              ALL_PASSED="false"
+              tail -n 60 /tmp/gate-build.log || true
+            fi
+            echo "::endgroup::"
+
+            echo "::group::Gate 4: Zero em-dash / en-dash check"
+            if python3 - <<'PY' > /tmp/gate-dash.log 2>&1
+          import pathlib
+          import subprocess
+          import sys
+
+          status = subprocess.check_output(["git", "status", "--porcelain"], text=True)
+          bad = []
+          for line in status.splitlines():
+              if not line.strip():
+                  continue
+              code = line[:2]
+              if "D" in code:
+                  continue
+              path_str = line[3:].strip()
+              if " -> " in path_str:
+                  path_str = path_str.split(" -> ", 1)[1]
+              p = pathlib.Path(path_str)
+              if not p.is_file():
+                  continue
+              try:
+                  text = p.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  continue
+              for idx, l in enumerate(text.splitlines(), 1):
+                  if "\u2014" in l or "\u2013" in l:
+                      bad.append(f"{path_str}:{idx}: {l.strip()[:120]}")
+
+          if bad:
+              print("Found forbidden em-dash (U+2014) or en-dash (U+2013) characters:")
+              for item in bad:
+                  print("  " + item)
+              sys.exit(1)
+          print("Zero em-dash/en-dash check passed across all changed files.")
+          PY
+            then
+              DASH_STATUS="PASS"
+            else
+              DASH_STATUS="FAIL"
+              ALL_PASSED="false"
+              cat /tmp/gate-dash.log || true
+            fi
+            echo "::endgroup::"
+          fi
+
+          cat > /tmp/gate-summary.md <<EOF
+          - \`go test -race ./...\`: **${GO_STATUS}**
+          - \`npm --prefix web test && npm --prefix web run build\`: **${WEB_STATUS}**
+          - \`make build\`: **${BUILD_STATUS}**
+          - Zero em-dash / en-dash check: **${DASH_STATUS}**
+          EOF
+
+          echo "escalated=${ESCALATED}" >> "$GITHUB_OUTPUT"
+          echo "has_changes=${HAS_CHANGES}" >> "$GITHUB_OUTPUT"
+          echo "all_passed=${ALL_PASSED}" >> "$GITHUB_OUTPUT"
+          echo "go_status=${GO_STATUS}" >> "$GITHUB_OUTPUT"
+          echo "web_status=${WEB_STATUS}" >> "$GITHUB_OUTPUT"
+          echo "build_status=${BUILD_STATUS}" >> "$GITHUB_OUTPUT"
+          echo "dash_status=${DASH_STATUS}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit, push branch, open PR, and update labels
+        id: publish
+        if: steps.pick.outputs.found == 'true' && steps.gates.outputs.all_passed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          ISSUE_NUMBER: ${{ steps.pick.outputs.issue_number }}
+          ISSUE_URL: ${{ steps.pick.outputs.issue_url }}
+          BRANCH_NAME: ${{ steps.pick.outputs.branch_name }}
+          BACKEND: ${{ steps.config.outputs.backend }}
+          MODEL: ${{ steps.config.outputs.model }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          ISSUE_TITLE="$(jq -r '.title' /tmp/issue.json)"
+          # Clean optional [Agent]: prefix for tidy commit/PR title
+          CLEAN_TITLE="$(printf '%s' "$ISSUE_TITLE" | sed -E 's/^\[Agent\]:[[:space:]]*//')"
+
+          git add -A
+          git reset -- .tmp-launch-assets 2>/dev/null || true
+
+          if git diff --cached --quiet; then
+            echo "::notice::No staged changes left after filtering. Skipping PR creation."
+            echo "pr_opened=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git commit -m "feat(agent): ${CLEAN_TITLE} (#${ISSUE_NUMBER})"
+          git push -u origin "$BRANCH_NAME"
+
+          DIFF_STAT="$(git diff --stat origin/main..HEAD)"
+          GATE_SUMMARY="$(cat /tmp/gate-summary.md)"
+
+          cat > /tmp/pr-body.md <<EOF
+          Closes #${ISSUE_NUMBER}
+
+          ## Summary
+          Automated implementation of #${ISSUE_NUMBER} produced by the Autonomous Cloud Dev Worker (backend: \`${BACKEND}\`, model: \`${MODEL:-default}\`).
+
+          ## Mandatory Cloud Gate Results
+          ${GATE_SUMMARY}
+
+          ## Diff Summary
+          \`\`\`text
+          ${DIFF_STAT}
+          \`\`\`
+
+          ## Run Log
+          - Workflow run: ${RUN_URL}
+          EOF
+
+          EXISTING_PR_URL="$(gh pr list --head "$BRANCH_NAME" --state open --json url --jq '.[0].url // empty')"
+          if [ -n "$EXISTING_PR_URL" ]; then
+            gh pr edit "$EXISTING_PR_URL" --body-file /tmp/pr-body.md >/dev/null
+            PR_URL="$EXISTING_PR_URL"
+          else
+            PR_URL="$(gh pr create \
+              --base main \
+              --head "$BRANCH_NAME" \
+              --title "[Agent] ${CLEAN_TITLE} (#${ISSUE_NUMBER})" \
+              --body-file /tmp/pr-body.md)"
+          fi
+
+          gh issue edit "$ISSUE_NUMBER" \
+            --remove-label "agent-ready" \
+            --remove-label "in-progress" \
+            --add-label "agent-pr-open" >/dev/null
+
+          echo "pr_opened=true" >> "$GITHUB_OUTPUT"
+          echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
+          echo "Opened PR: ${PR_URL}"
+
+      - name: Escalate to Founder when gates fail or escalation requested
+        if: steps.pick.outputs.found == 'true' && steps.gates.outputs.all_passed != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          ISSUE_NUMBER: ${{ steps.pick.outputs.issue_number }}
+          BACKEND: ${{ steps.config.outputs.backend }}
+          MODEL: ${{ steps.config.outputs.model }}
+          ESCALATED: ${{ steps.gates.outputs.escalated }}
+          HAS_CHANGES: ${{ steps.gates.outputs.has_changes }}
+          AGENT_EXIT: ${{ steps.run_agent.outputs.agent_exit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          GATE_SUMMARY="$(cat /tmp/gate-summary.md 2>/dev/null || echo '- Gates did not run')"
+
+          {
+            echo "## Autonomous Cloud Dev Worker: Needs Founder Decision"
+            echo ""
+            echo "- Backend: \`${BACKEND}\` (model: \`${MODEL:-default}\`, exit code: \`${AGENT_EXIT}\`)"
+            echo "- Workflow run: ${RUN_URL}"
+            echo ""
+            if [ "$ESCALATED" = "true" ]; then
+              echo "### Escalation Reason"
+              cat /tmp/needs-founder-decision.txt
+              echo ""
+            elif [ "$HAS_CHANGES" != "true" ]; then
+              echo "### Reason"
+              echo "Worker completed without producing repository file changes. Please clarify requirements or inspect the run log."
+              echo ""
+            else
+              echo "### Failed Verification Gates"
+              echo "${GATE_SUMMARY}"
+              echo ""
+              for f in /tmp/gate-go.log /tmp/gate-web.log /tmp/gate-build.log /tmp/gate-dash.log; do
+                if [ -f "$f" ]; then
+                  echo "<details><summary>$(basename "$f") (tail)</summary>"
+                  echo ""
+                  echo '```text'
+                  tail -n 30 "$f"
+                  echo '```'
+                  echo "</details>"
+                fi
+              done
+            fi
+          } > /tmp/escalation-comment.md
+
+          gh issue comment "$ISSUE_NUMBER" --body-file /tmp/escalation-comment.md >/dev/null
+          gh issue edit "$ISSUE_NUMBER" \
+            --remove-label "in-progress" \
+            --remove-label "agent-ready" \
+            --add-label "needs-founder-decision" >/dev/null
+
+      - name: Notify Founder on Slack
+        if: steps.pick.outputs.found == 'true'
+        env:
+          SLACK_FOUNDER_WEBHOOK_URL: ${{ secrets.SLACK_FOUNDER_WEBHOOK_URL }}
+          ISSUE_NUMBER: ${{ steps.pick.outputs.issue_number }}
+          ISSUE_URL: ${{ steps.pick.outputs.issue_url }}
+          PR_OPENED: ${{ steps.publish.outputs.pr_opened }}
+          PR_URL: ${{ steps.publish.outputs.pr_url }}
+          ALL_PASSED: ${{ steps.gates.outputs.all_passed }}
+          BACKEND: ${{ steps.config.outputs.backend }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SLACK_FOUNDER_WEBHOOK_URL" ]; then
+            echo "SLACK_FOUNDER_WEBHOOK_URL not configured. Skipping Slack notification."
+            exit 0
+          fi
+
+          ISSUE_TITLE="$(jq -r '.title' /tmp/issue.json)"
+          if [ "$ALL_PASSED" = "true" ] && [ "$PR_OPENED" = "true" ]; then
+            MSG="$(cat <<EOF
+          :white_check_mark: *Karon Cloud Dev Worker (${BACKEND}) opened a green PR*
+          - Issue: <${ISSUE_URL}|#${ISSUE_NUMBER} ${ISSUE_TITLE}>
+          - PR: <${PR_URL}|Review and merge>
+          - Gates: Go race tests, Web tests+build, \`make build\`, zero-dash check all PASS
+          EOF
+          )"
+          else
+            MSG="$(cat <<EOF
+          :warning: *Karon Cloud Dev Worker (${BACKEND}) needs Founder decision*
+          - Issue: <${ISSUE_URL}|#${ISSUE_NUMBER} ${ISSUE_TITLE}>
+          - Label applied: \`needs-founder-decision\`
+          - Logs: <${RUN_URL}|View workflow run>
+          EOF
+          )"
+          fi
+
+          PAYLOAD="$(jq -nc --arg text "$MSG" '{text: $text}')"
+          curl -fsS -X POST -H "Content-Type: application/json" --data "$PAYLOAD" "$SLACK_FOUNDER_WEBHOOK_URL" >/dev/null
+          echo "Sent Slack notification."

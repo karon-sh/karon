@@ -1,0 +1,331 @@
+name: Autonomous CI Self-Healer
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: autonomous-ci-healer-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  heal-ci:
+    name: Autonomous CI Self-Healer
+    runs-on: ubuntu-latest
+    if: >-
+      vars.AGENT_ENABLED == 'true' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      startsWith(github.event.workflow_run.head_branch, 'agent/') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    timeout-minutes: 30
+
+    steps:
+      - name: Check backend configuration and secrets
+        id: config
+        env:
+          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+          AGENT_MODEL: ${{ vars.AGENT_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          BACKEND="${AGENT_BACKEND:-gemini}"
+          if [ "$BACKEND" = "gemini" ]; then
+            MODEL="${AGENT_MODEL:-gemini-2.5-pro}"
+            if [ -z "$GEMINI_API_KEY" ]; then
+              echo "::notice::AGENT_BACKEND=gemini but GEMINI_API_KEY secret is not configured. Skipping CI healer cleanly."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$BACKEND" = "codex" ]; then
+            MODEL="${AGENT_MODEL:-}"
+            if [ -z "$OPENAI_API_KEY" ]; then
+              echo "::notice::AGENT_BACKEND=codex but OPENAI_API_KEY secret is not configured. Skipping CI healer cleanly."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "::notice::Unsupported AGENT_BACKEND='${BACKEND}'. Skipping CI healer cleanly."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "backend=${BACKEND}" >> "$GITHUB_OUTPUT"
+          echo "model=${MODEL}" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout failing agent branch
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          token: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          fetch-depth: 0
+
+      - name: Anti-loop guard and PR lookup
+        id: guard
+        if: steps.config.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          FAILED_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SLACK_FOUNDER_WEBHOOK_URL: ${{ secrets.SLACK_FOUNDER_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin main
+
+          # Count prior autonomous heal commits by bot authors on this PR branch (awk avoids pipefail on 0 matches)
+          HEAL_COMMITS="$(git log origin/main..HEAD --format='%an|%s' \
+            | awk '/^(karon-cloud-bot|github-actions\[bot\])\|fix\(ci\): autonomous heal/ {c++} END {print c+0}')"
+
+          # Also cap total bot commits on the branch to avoid runaway loops
+          BOT_COMMITS="$(git log origin/main..HEAD --format='%an' \
+            | awk '/^(karon-cloud-bot|github-actions\[bot\])$/ {c++} END {print c+0}')"
+
+          PR_JSON="$(gh pr list --head "$HEAD_BRANCH" --state open --json number,url --jq '.[0] // empty')"
+          PR_NUMBER="$(printf '%s' "$PR_JSON" | jq -r '.number // empty')"
+          PR_URL="$(printf '%s' "$PR_JSON" | jq -r '.url // empty')"
+
+          LINKED_ISSUE=""
+          if [[ "$HEAD_BRANCH" =~ ^agent/issue-([0-9]+)$ ]]; then
+            LINKED_ISSUE="${BASH_REMATCH[1]}"
+          fi
+
+          echo "pr_number=${PR_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
+          echo "linked_issue=${LINKED_ISSUE}" >> "$GITHUB_OUTPUT"
+          echo "heal_commits=${HEAL_COMMITS}" >> "$GITHUB_OUTPUT"
+
+          echo "Branch ${HEAD_BRANCH}: heal_commits=${HEAL_COMMITS}, bot_commits=${BOT_COMMITS}, pr=${PR_NUMBER:-none}"
+
+          if [ "$HEAL_COMMITS" -ge 2 ] || [ "$BOT_COMMITS" -ge 4 ]; then
+            echo "::notice::Anti-loop guard triggered (heal_commits=${HEAL_COMMITS}, bot_commits=${BOT_COMMITS}). Escalating to Founder."
+            gh label create "needs-founder-decision" --color "D93F0B" --description "Blocked or requires explicit Founder approval" --force >/dev/null 2>&1 || true
+
+            if [ -n "$PR_NUMBER" ]; then
+              gh pr edit "$PR_NUMBER" --add-label "needs-founder-decision" >/dev/null || true
+              gh pr comment "$PR_NUMBER" --body "Autonomous CI Self-Healer paused after ${HEAL_COMMITS} heal attempts (anti-loop guard). Latest failed CI run: ${FAILED_RUN_URL}. Added \`needs-founder-decision\` label for Founder review." >/dev/null || true
+            fi
+
+            if [ -n "$LINKED_ISSUE" ]; then
+              gh issue edit "$LINKED_ISSUE" --add-label "needs-founder-decision" >/dev/null || true
+            fi
+
+            if [ -n "$SLACK_FOUNDER_WEBHOOK_URL" ]; then
+              TARGET_LINK="${PR_URL:-$FAILED_RUN_URL}"
+              MSG="$(cat <<EOF
+          :rotating_light: *Karon CI Self-Healer hit anti-loop limit (2 attempts)*
+          - Branch: \`${HEAD_BRANCH}\`
+          - Review: <${TARGET_LINK}|Open PR / CI run>
+          - Label applied: \`needs-founder-decision\`
+          EOF
+          )"
+              PAYLOAD="$(jq -nc --arg text "$MSG" '{text: $text}')"
+              curl -fsS -X POST -H "Content-Type: application/json" --data "$PAYLOAD" "$SLACK_FOUNDER_WEBHOOK_URL" >/dev/null || true
+            fi
+
+            echo "can_heal=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          NEXT_ATTEMPT="$((HEAL_COMMITS + 1))"
+          echo "attempt=${NEXT_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "can_heal=true" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        if: steps.guard.outputs.can_heal == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+
+      - name: Set up Node.js
+        if: steps.guard.outputs.can_heal == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        if: steps.guard.outputs.can_heal == 'true'
+        run: npm --prefix web ci
+
+      - name: Fetch failed CI logs and run pluggable healer
+        id: heal
+        if: steps.guard.outputs.can_heal == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          ATTEMPT: ${{ steps.guard.outputs.attempt }}
+          BACKEND: ${{ steps.config.outputs.backend }}
+          MODEL: ${{ steps.config.outputs.model }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          gh run view "$RUN_ID" --log-failed 2>&1 | tail -n 150 > /tmp/ci-failed.log || true
+          DIFF_STAT="$(git diff --stat origin/main..HEAD || true)"
+
+          cat > /tmp/healer-prompt.txt <<'PROMPT_HEADER'
+          You are Karon's Autonomous CI Self-Healer running inside GitHub Actions.
+          Follow AGENTS.md and GEMINI.md verbatim.
+
+          Your task:
+          1. Diagnose and fix the CI failure shown in the logs below on this agent branch.
+          2. Keep changes minimal, targeted, and compliant with all Karon invariants (100% read-only karon-agent, <10 MiB RAM budget, zero-CGO builds, zero telemetry, on-host secret redaction).
+          3. NEVER emit Unicode em-dash (U+2014) or en-dash (U+2013) characters in any file.
+          4. NEVER add new Go modules or npm packages, never commit .tmp-launch-assets/ or secrets, and never run git push.
+          5. Verify your fix locally with `go test -race ./...` and `npm --prefix web test`.
+
+          PROMPT_HEADER
+
+          {
+            echo "=== HEAL CONTEXT ==="
+            echo "Branch: ${HEAD_BRANCH}"
+            echo "Heal attempt: ${ATTEMPT} of 2"
+            echo ""
+            echo "=== BRANCH DIFF STAT vs origin/main ==="
+            echo "${DIFF_STAT}"
+            echo ""
+            echo "=== FAILED CI LOG (LAST 150 LINES) ==="
+            cat /tmp/ci-failed.log
+          } >> /tmp/healer-prompt.txt
+
+          PROMPT_TEXT="$(cat /tmp/healer-prompt.txt)"
+          AGENT_EXIT=0
+
+          if [ "$BACKEND" = "gemini" ]; then
+            npm install -g @google/gemini-cli
+            timeout 15m gemini -m "$MODEL" -p "$PROMPT_TEXT" --yolo || AGENT_EXIT=$?
+          elif [ "$BACKEND" = "codex" ]; then
+            npm install -g @openai/codex
+            if [ -n "$MODEL" ]; then
+              timeout 15m codex exec --full-auto -m "$MODEL" "$PROMPT_TEXT" || AGENT_EXIT=$?
+            else
+              timeout 15m codex exec --full-auto "$PROMPT_TEXT" || AGENT_EXIT=$?
+            fi
+          fi
+
+          echo "agent_exit=${AGENT_EXIT}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify healed branch and push fix commit
+        id: verify_and_push
+        if: steps.guard.outputs.can_heal == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          FAILED_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEALER_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ATTEMPT: ${{ steps.guard.outputs.attempt }}
+          PR_NUMBER: ${{ steps.guard.outputs.pr_number }}
+          PR_URL: ${{ steps.guard.outputs.pr_url }}
+          LINKED_ISSUE: ${{ steps.guard.outputs.linked_issue }}
+          BACKEND: ${{ steps.config.outputs.backend }}
+          SLACK_FOUNDER_WEBHOOK_URL: ${{ secrets.SLACK_FOUNDER_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+
+          rm -rf .tmp-launch-assets
+
+          HAS_CHANGES="false"
+          if [ -n "$(git status --porcelain)" ]; then
+            HAS_CHANGES="true"
+          fi
+
+          ALL_OK="false"
+          if [ "$HAS_CHANGES" = "true" ]; then
+            ALL_OK="true"
+            if ! go test -race ./... > /tmp/heal-go.log 2>&1; then
+              ALL_OK="false"
+              tail -n 50 /tmp/heal-go.log || true
+            fi
+            if ! npm --prefix web test > /tmp/heal-web.log 2>&1; then
+              ALL_OK="false"
+              tail -n 50 /tmp/heal-web.log || true
+            fi
+            if ! python3 - <<'PY'
+          import pathlib, subprocess, sys
+          status = subprocess.check_output(["git", "status", "--porcelain"], text=True)
+          for line in status.splitlines():
+              if not line.strip() or "D" in line[:2]:
+                  continue
+              p = pathlib.Path(line[3:].strip().split(" -> ")[-1])
+              if not p.is_file():
+                  continue
+              try:
+                  text = p.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  continue
+              if "\u2014" in text or "\u2013" in text:
+                  print(f"Forbidden em-dash or en-dash found in {p}")
+                  sys.exit(1)
+          PY
+            then
+              ALL_OK="false"
+            fi
+          fi
+
+          if [ "$ALL_OK" = "true" ]; then
+            git config user.name "karon-cloud-bot"
+            git config user.email "karon-cloud-bot@users.noreply.github.com"
+            git add -A
+            git reset -- .tmp-launch-assets 2>/dev/null || true
+
+            git commit -m "fix(ci): autonomous heal attempt ${ATTEMPT} for CI run ${RUN_ID}"
+            git push origin "HEAD:${HEAD_BRANCH}"
+
+            COMMIT_SHA="$(git rev-parse --short HEAD)"
+            DIFF_STAT="$(git diff --stat HEAD~1..HEAD)"
+
+            if [ -n "$PR_NUMBER" ]; then
+              cat > /tmp/heal-comment.md <<EOF
+          ## Autonomous CI Self-Healer (Attempt ${ATTEMPT}/2)
+
+          - Backend: \`${BACKEND}\`
+          - Failed CI run: ${FAILED_RUN_URL}
+          - Healer run: ${HEALER_RUN_URL}
+          - Fix commit: \`${COMMIT_SHA}\`
+          - Local verification: \`go test -race ./...\` PASS, \`npm --prefix web test\` PASS, zero-dash check PASS
+
+          \`\`\`text
+          ${DIFF_STAT}
+          \`\`\`
+          EOF
+              gh pr comment "$PR_NUMBER" --body-file /tmp/heal-comment.md >/dev/null
+            fi
+            echo "Pushed CI heal commit ${COMMIT_SHA} to ${HEAD_BRANCH}"
+          else
+            gh label create "needs-founder-decision" --color "D93F0B" --description "Blocked or requires explicit Founder approval" --force >/dev/null 2>&1 || true
+            if [ -n "$PR_NUMBER" ]; then
+              gh pr edit "$PR_NUMBER" --add-label "needs-founder-decision" >/dev/null || true
+              gh pr comment "$PR_NUMBER" --body "Autonomous CI Self-Healer (attempt ${ATTEMPT}/2, backend \`${BACKEND}\`) could not verify a clean fix for ${FAILED_RUN_URL}. Inspect healer logs: ${HEALER_RUN_URL}. Added \`needs-founder-decision\` label." >/dev/null || true
+            fi
+            if [ -n "$LINKED_ISSUE" ]; then
+              gh issue edit "$LINKED_ISSUE" --add-label "needs-founder-decision" >/dev/null || true
+            fi
+            if [ -n "$SLACK_FOUNDER_WEBHOOK_URL" ]; then
+              TARGET_LINK="${PR_URL:-$HEALER_RUN_URL}"
+              MSG="$(cat <<EOF
+          :warning: *Karon CI Self-Healer (${BACKEND}) could not verify a fix*
+          - Branch: \`${HEAD_BRANCH}\` (attempt ${ATTEMPT}/2)
+          - Inspect: <${TARGET_LINK}|Open PR / Healer logs>
+          - Label applied: \`needs-founder-decision\`
+          EOF
+          )"
+              PAYLOAD="$(jq -nc --arg text "$MSG" '{text: $text}')"
+              curl -fsS -X POST -H "Content-Type: application/json" --data "$PAYLOAD" "$SLACK_FOUNDER_WEBHOOK_URL" >/dev/null || true
+            fi
+            echo "Escalated unresolved CI failure to Founder."
+          fi

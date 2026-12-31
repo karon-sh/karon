@@ -7,6 +7,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -102,6 +103,10 @@ var safeEtcRelSubpaths = []string{
 	"passwd",
 	"ssh/sshd_config",
 	"ssh/sshd_config.d",
+	"swanctl/swanctl.conf",
+	"swanctl/conf.d",
+	"ipsec.conf",
+	"ipsec.d",
 	"systemd",
 	"nginx",
 	"apache2",
@@ -230,10 +235,11 @@ func BuildLandlockPlan(cfg *Config, opts LandlockOptions) (LandlockRulePlan, err
 		addReadOnly(root, false)
 	}
 
-	// 2. Explicit safe /etc subpaths (never blanket /etc).
+	// 2. Explicit safe /etc subpaths (never blanket /etc) and existing SSH .pub host keys.
 	for _, sub := range safeEtcRelSubpaths {
 		addReadOnly(pathpkg.Join("/etc", sub), false)
 	}
+	addSafeSSHHostPubKeys("/etc", addReadOnly)
 
 	// 3. Host /etc mount for Kubernetes DaemonSets (same explicit safe subpaths only).
 	hostEtc := strings.TrimSpace(opts.HostEtcDir)
@@ -244,6 +250,7 @@ func BuildLandlockPlan(cfg *Config, opts LandlockOptions) (LandlockRulePlan, err
 		for _, sub := range safeEtcRelSubpaths {
 			addReadOnly(pathpkg.Join(cleanHostEtc, sub), false)
 		}
+		addSafeSSHHostPubKeys(hostEtc, addReadOnly)
 		// Allow sibling host package DBs (e.g. /host/var/lib/dpkg and /host/lib/apk) when mounted.
 		if hostRoot := pathpkg.Dir(cleanHostEtc); hostRoot != "/" && hostRoot != "." {
 			addReadOnly(pathpkg.Join(hostRoot, "var/lib/dpkg"), false)
@@ -362,18 +369,49 @@ func isLandlockPathDenied(cleaned string) bool {
 			return true
 		}
 	}
-	// Deny /etc/ssh (or <host_etc>/ssh) as a directory rule so /etc/ssh/ssh_host_*_key
-	// is never exposed, while preserving explicit /etc/ssh/sshd_config(.d) rules.
-	if len(segs) >= 2 && segs[len(segs)-2] == "etc" && segs[len(segs)-1] == "ssh" {
+	// Deny /etc/ssh and /etc/swanctl (or <host_etc>/{ssh,swanctl}) as directory rules
+	// so private keys and IPsec key stores are never exposed recursively, while preserving
+	// explicit sshd_config(.d), ssh_host_*_key.pub, swanctl.conf, and swanctl/conf.d rules.
+	if len(segs) >= 2 && segs[len(segs)-2] == "etc" &&
+		(segs[len(segs)-1] == "ssh" || segs[len(segs)-1] == "swanctl") {
 		return true
 	}
-	if hasAdjacentSegments(segs, "etc", "ssh") {
-		base := pathpkg.Base(lower)
-		if strings.HasPrefix(base, "ssh_host_") && strings.HasSuffix(base, "_key") {
-			return true
-		}
-	}
 	return IsSensitivePathBlocked(cleaned)
+}
+
+const maxLandlockSSHPubKeys = 16
+
+// addSafeSSHHostPubKeys glob-expands existing <etcRoot>/ssh/ssh_host_*_key.pub files
+// into ReadOnlyPaths without ever granting directory access to <etcRoot>/ssh.
+func addSafeSSHHostPubKeys(etcRoot string, addReadOnly func(string, bool)) {
+	pattern := filepath.Join(etcRoot, "ssh", "ssh_host_*_key.pub")
+	matches, err := filepath.Glob(pattern)
+	if err != nil || len(matches) == 0 {
+		return
+	}
+	sort.Strings(matches)
+	added := 0
+	for _, match := range matches {
+		if added >= maxLandlockSSHPubKeys {
+			break
+		}
+		base := strings.ToLower(filepath.Base(match))
+		if !strings.HasPrefix(base, "ssh_host_") || !strings.HasSuffix(base, "_key.pub") {
+			continue
+		}
+		st, err := os.Stat(match)
+		if err != nil || st.IsDir() {
+			continue
+		}
+		if resolved, rerr := filepath.EvalSymlinks(match); rerr == nil {
+			cleanResolved := normalizeGuardPath(resolved)
+			if IsSensitivePathBlocked(cleanResolved) || isLandlockPathDenied(cleanResolved) {
+				continue
+			}
+		}
+		addReadOnly(match, false)
+		added++
+	}
 }
 
 func extractScanImageDirTarget(scanImage string) string {

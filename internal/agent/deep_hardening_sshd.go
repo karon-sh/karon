@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -55,6 +56,7 @@ type sshdEffectiveConfig struct {
 	Loaded                bool
 	HasCLIOverrides       bool
 	Global                sshdAuthDirectives
+	Crypto                sshdCryptoDirectives
 	UsePAM                string
 	AuthenticationMethods string
 	ListenAddresses       []string
@@ -88,6 +90,7 @@ func (s *deepHardeningSweep) auditSSHDProcess(p model.ProcessInfo) {
 	}
 
 	if !fileCfg.Loaded && !cliCfg.HasCLIOverrides {
+		s.auditSSHDEO14412(p, cfgPath, sshdEffectiveConfig{})
 		return
 	}
 
@@ -100,6 +103,7 @@ func (s *deepHardeningSweep) auditSSHDProcess(p model.ProcessInfo) {
 	if exp != "" && exp != "loopback" && exp != "none" {
 		s.auditSSHDInteractiveAuth(p, displayCfg, exp, eff)
 	}
+	s.auditSSHDEO14412(p, cfgPath, eff)
 }
 
 func (s *deepHardeningSweep) addSSHDFinding(p model.ProcessInfo, sev, title, detail, remediation string) {
@@ -247,6 +251,12 @@ func resolveSSHDConfigPath(p model.ProcessInfo, opts DeepHardeningOptions) strin
 			}
 		}
 	}
+	if opts.HostEtc != "" {
+		return filepath.Join(opts.HostEtc, "ssh", "sshd_config")
+	}
+	if envHostEtc := strings.TrimSpace(os.Getenv("KARON_HOST_ETC")); envHostEtc != "" {
+		return filepath.Join(envHostEtc, "ssh", "sshd_config")
+	}
 	if runtime.GOOS == "linux" {
 		return "/etc/ssh/sshd_config"
 	}
@@ -300,6 +310,7 @@ func mergeSSHDConfig(cli, file sshdEffectiveConfig) sshdEffectiveConfig {
 	if len(cli.ListenAddresses) > 0 {
 		eff.ListenAddresses = append(append([]string(nil), cli.ListenAddresses...), file.ListenAddresses...)
 	}
+	eff.Crypto = mergeSSHDCrypto(cli.Crypto, file.Crypto)
 	return eff
 }
 
@@ -410,6 +421,9 @@ func (st *sshdParseState) processInclude(val string, depth int, curScope sshdMat
 
 func applySSHDGlobalDirective(dst *sshdEffectiveConfig, sourcePath, key, val string, fromCLI bool) bool {
 	if applySSHDAuthDirective(&dst.Global, sourcePath, "", key, val, fromCLI) {
+		return true
+	}
+	if applySSHDCryptoDirective(&dst.Crypto, sourcePath, key, val, fromCLI) {
 		return true
 	}
 	tokens := splitWindowsArgs(val)
