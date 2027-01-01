@@ -46,7 +46,7 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"nodejs": {
-		latest: "22 LTS",
+		latest: "26 LTS",
 		cycles: []eolCycle{
 			{cycle: "10", eolDate: "2021-04-30"},
 			{cycle: "12", eolDate: "2022-04-30"},
@@ -60,30 +60,31 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"python": {
-		latest: "3.13",
+		latest: "3.15",
 		cycles: []eolCycle{
 			{cycle: "2.7", eolDate: "2020-01-01"},
-			{cycle: "3.5", eolDate: "2020-09-13"},
+			{cycle: "3.5", eolDate: "2020-09-30"},
 			{cycle: "3.6", eolDate: "2021-12-23"},
 			{cycle: "3.7", eolDate: "2023-06-27"},
 			{cycle: "3.8", eolDate: "2024-10-07"},
 			{cycle: "3.9", eolDate: "2025-10-31"},
-			{cycle: "3.10", eolDate: "2026-10-31"},
+			{cycle: "3.10", eolDate: "2026-10-01"},
 			{cycle: "3.11", eolDate: "2027-10-31"},
 			{cycle: "3.12", eolDate: "2028-10-31"},
 			{cycle: "3.13", eolDate: "2029-10-31"},
 			{cycle: "3.14", eolDate: "2030-10-31"},
+			{cycle: "3.15", eolDate: "2031-10-31"},
 		},
 	},
 	"go": {
-		latest: "1.26",
+		latest: "1.27",
 		cycles: []eolCycle{
 			{cycle: "1.20", eolDate: "2024-02-06"},
 			{cycle: "1.21", eolDate: "2024-08-13"},
 			{cycle: "1.22", eolDate: "2025-02-11"},
 			{cycle: "1.23", eolDate: "2025-08-12"},
-			{cycle: "1.24", eolDate: "2026-02-11"},
-			{cycle: "1.25", eolDate: "2026-08-12"},
+			{cycle: "1.24", eolDate: "2026-02-10"},
+			{cycle: "1.25", eolDate: "2026-08-19"},
 			{cycle: "1.26", eolDate: "2027-02-11"},
 			{cycle: "1.27", eolDate: "2027-08-12"},
 		},
@@ -143,6 +144,7 @@ var eolCatalog = map[string]eolProduct{
 			{cycle: "8", eolDate: "2026-11-10"},
 			{cycle: "9", eolDate: "2026-11-10"},
 			{cycle: "10", eolDate: "2028-11-14"},
+			{cycle: "11", eolDate: "2028-11-14"},
 		},
 	},
 	"dotnet-framework": {
@@ -158,12 +160,13 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"nginx": {
-		latest: "1.28",
+		latest: "1.30",
 		cycles: []eolCycle{
 			{cycle: "1.22", eolDate: "2023-04-11"},
-			{cycle: "1.24", eolDate: "2024-05-29"},
-			{cycle: "1.26", eolDate: "2026-04-30"},
-			{cycle: "1.28", eolDate: "2027-04-30"},
+			{cycle: "1.24", eolDate: "2024-04-23"},
+			{cycle: "1.26", eolDate: "2025-04-23"},
+			{cycle: "1.28", eolDate: "2026-04-14"},
+			{cycle: "1.30", eolDate: "2030-12-31"}, // Active stable branch (no fixed EOL date yet)
 		},
 	},
 	// Mainframe & Enterprise Middleware (IBM Z / z/OS)
@@ -275,23 +278,24 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"ubuntu": {
-		latest: "24.04 LTS",
+		latest: "26.04 LTS",
 		cycles: []eolCycle{
-			{cycle: "16.04", eolDate: "2021-04-30"},
+			{cycle: "16.04", eolDate: "2021-04-02"},
 			{cycle: "18.04", eolDate: "2023-05-31"},
 			{cycle: "20.04", eolDate: "2025-05-31"},
-			{cycle: "22.04", eolDate: "2027-04-01"},
+			{cycle: "22.04", eolDate: "2027-06-01"},
 			{cycle: "24.04", eolDate: "2029-05-31"},
-			{cycle: "26.04", eolDate: "2031-05-31"},
+			{cycle: "26.04", eolDate: "2031-05-29"},
 		},
 	},
 	"rhel": {
-		latest: "9",
+		latest: "10",
 		cycles: []eolCycle{
 			{cycle: "6", eolDate: "2020-11-30"},
 			{cycle: "7", eolDate: "2024-06-30"},
 			{cycle: "8", eolDate: "2029-05-31"},
 			{cycle: "9", eolDate: "2032-05-31"},
+			{cycle: "10", eolDate: "2035-05-31"},
 		},
 	},
 	"debian": {
@@ -329,16 +333,17 @@ var eolCatalog = map[string]eolProduct{
 	},
 	// Backend Infrastructure, Brokers, Datastores, Search & Proxies (endoflife.date parity)
 	"postgres": {
-		latest: "17",
+		latest: "19",
 		cycles: []eolCycle{
 			{cycle: "11", eolDate: "2023-11-09"},
-			{cycle: "12", eolDate: "2024-11-14"},
+			{cycle: "12", eolDate: "2024-11-21"},
 			{cycle: "13", eolDate: "2025-11-13"},
 			{cycle: "14", eolDate: "2026-11-12"},
 			{cycle: "15", eolDate: "2027-11-11"},
 			{cycle: "16", eolDate: "2028-11-09"},
 			{cycle: "17", eolDate: "2029-11-08"},
 			{cycle: "18", eolDate: "2030-11-14"},
+			{cycle: "19", eolDate: "2031-11-19"},
 		},
 	},
 	"mysql": {
@@ -371,15 +376,21 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"redis": {
-		latest: "7.4 / Valkey 8",
+		latest: "8.12 / Valkey 8",
 		cycles: []eolCycle{
-			{cycle: "5.0", eolDate: "2022-04-30"},
-			{cycle: "6.0", eolDate: "2023-06-30"},
-			{cycle: "6.2", eolDate: "2026-04-30"},
-			{cycle: "7.0", eolDate: "2024-08-15"},
-			{cycle: "7.2", eolDate: "2026-08-31"},
-			{cycle: "7.4", eolDate: "2028-07-31"},
-			{cycle: "8.0", eolDate: "2029-05-31"},
+			{cycle: "5.0", eolDate: "2022-04-27"},
+			{cycle: "6.0", eolDate: "2022-05-31"},
+			{cycle: "6.2", eolDate: "2027-04-01"},
+			{cycle: "7.0", eolDate: "2024-07-29"},
+			{cycle: "7.2", eolDate: "2029-12-01"},
+			{cycle: "7.4", eolDate: "2029-12-01"},
+			{cycle: "8.0", eolDate: "2026-12-01"},
+			{cycle: "8.2", eolDate: "2030-09-01"},
+			{cycle: "8.4", eolDate: "2026-08-10"},
+			{cycle: "8.6", eolDate: "2026-11-25"},
+			{cycle: "8.8", eolDate: "2027-01-29"},
+			{cycle: "8.10", eolDate: "2030-12-31"}, // Active cycle (no fixed EOL date yet)
+			{cycle: "8.12", eolDate: "2030-12-31"}, // Active cycle (no fixed EOL date yet)
 		},
 	},
 	"valkey": {
@@ -616,18 +627,20 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"kubernetes": {
-		latest: "1.33",
+		latest: "1.38",
 		cycles: []eolCycle{
-			{cycle: "1.27", eolDate: "2024-06-28"},
-			{cycle: "1.28", eolDate: "2024-10-28"},
+			{cycle: "1.27", eolDate: "2024-07-16"},
+			{cycle: "1.28", eolDate: "2024-10-22"},
 			{cycle: "1.29", eolDate: "2025-02-28"},
-			{cycle: "1.30", eolDate: "2025-06-28"},
-			{cycle: "1.31", eolDate: "2025-10-28"},
+			{cycle: "1.30", eolDate: "2025-07-15"},
+			{cycle: "1.31", eolDate: "2025-11-11"},
 			{cycle: "1.32", eolDate: "2026-02-28"},
-			{cycle: "1.33", eolDate: "2027-06-28"},
-			{cycle: "1.34", eolDate: "2028-06-28"},
-			{cycle: "1.35", eolDate: "2029-06-28"},
-			{cycle: "1.36", eolDate: "2030-06-28"},
+			{cycle: "1.33", eolDate: "2026-06-28"},
+			{cycle: "1.34", eolDate: "2026-10-27"},
+			{cycle: "1.35", eolDate: "2027-02-28"},
+			{cycle: "1.36", eolDate: "2027-06-28"},
+			{cycle: "1.37", eolDate: "2027-10-28"},
+			{cycle: "1.38", eolDate: "2028-02-28"},
 		},
 	},
 }
