@@ -1,0 +1,84 @@
+name: RSI Weekly Runtime EOL Freshness
+
+on:
+  schedule:
+    # Weekly on Tuesday at 05:00 UTC
+    - cron: "0 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  eol-freshness:
+    name: Runtime EOL Intelligence Drift Check (RSI Loop 3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check internal/server/eol.go against endoflife.date
+        id: eol
+        run: |
+          set +e
+          node scripts/check-eol-freshness.mjs --fail-on-drift --markdown-out /tmp/eol-drift.md
+          STATUS=$?
+          set -e
+
+          if [ "$STATUS" -eq 2 ] && [ -s /tmp/eol-drift.md ]; then
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+          elif [ "$STATUS" -eq 0 ]; then
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::check-eol-freshness.mjs failed with unexpected exit code ${STATUS}"
+            exit "$STATUS"
+          fi
+
+      - name: Open or update deduplicated RSI Loop 3 issue on drift
+        if: steps.eol.outputs.drift == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          ISSUE_TITLE="[RSI Loop 3] Runtime EOL Intelligence Drift"
+
+          gh label create "agent-ready" --color "0E8A16" --description "Ready for Autonomous Cloud Dev Worker" --force >/dev/null 2>&1 || true
+
+          {
+            cat /tmp/eol-drift.md
+            echo ""
+            echo "---"
+            echo "- **Commit:** \`${RUN_SHA}\`"
+            echo "- **Workflow Run:** ${RUN_URL}"
+          } > /tmp/rsi-loop3.md
+
+          EXISTING_NUM="$(gh issue list \
+            --repo "$GH_REPO" \
+            --state open \
+            --search "\"${ISSUE_TITLE}\" in:title" \
+            --limit 20 \
+            --json number,title \
+            | jq -r --arg t "$ISSUE_TITLE" 'map(select(.title == $t)) | .[0].number // empty')"
+
+          if [ -n "$EXISTING_NUM" ]; then
+            echo "Updating existing open RSI Loop 3 issue #${EXISTING_NUM}"
+            gh issue comment "$EXISTING_NUM" --repo "$GH_REPO" --body-file /tmp/rsi-loop3.md
+            gh issue edit "$EXISTING_NUM" --repo "$GH_REPO" --add-label "agent-ready" >/dev/null || true
+          else
+            echo "Opening new RSI Loop 3 issue"
+            gh issue create \
+              --repo "$GH_REPO" \
+              --title "$ISSUE_TITLE" \
+              --label "agent-ready" \
+              --body-file /tmp/rsi-loop3.md
+          fi

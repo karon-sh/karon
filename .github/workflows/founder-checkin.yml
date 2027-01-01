@@ -95,11 +95,29 @@ jobs:
             )) | length
           ')"
 
+          # 6. Open RSI Loop issues (best-effort)
+          RSI_COUNT="$(gh issue list --repo "$GH_REPO" --state open --search "[RSI Loop in:title" --limit 50 --json number,title 2>/dev/null | jq '[.[] | select(.title | startswith("[RSI Loop"))] | length' 2>/dev/null || echo 0)"
+          RSI_COUNT="${RSI_COUNT:-0}"
+
+          # 7. Resilient growth & ecosystem telemetry (best-effort, 5s timeout)
+          AH_VER="$(curl -fsSL --max-time 5 "https://artifacthub.io/api/v1/packages/helm/karon/karon" 2>/dev/null | jq -r '.version // "unavailable"' 2>/dev/null || true)"
+          AH_VER="${AH_VER:-unavailable}"
+
+          GRAFANA_DL="$(curl -fsSL --max-time 5 "https://grafana.com/api/dashboards/26317" 2>/dev/null | jq -r 'if .downloads != null then (.downloads | tostring) else "unavailable" end' 2>/dev/null || true)"
+          GRAFANA_DL="${GRAFANA_DL:-unavailable}"
+
+          CDX_PR_STATE="$(gh api "repos/CycloneDX/tool-center/pulls/320" 2>/dev/null | jq -r 'if .merged == true then "MERGED" elif .state != null then (.state | ascii_upcase) else "UNAVAILABLE" end' 2>/dev/null || true)"
+          CDX_PR_STATE="${CDX_PR_STATE:-UNAVAILABLE}"
+
+          AWESOME_PR_STATE="$(gh api "repos/awesomeSBOM/awesome-sbom/pulls/162" 2>/dev/null | jq -r 'if .merged == true then "MERGED" elif .state != null then (.state | ascii_upcase) else "UNAVAILABLE" end' 2>/dev/null || true)"
+          AWESOME_PR_STATE="${AWESOME_PR_STATE:-UNAVAILABLE}"
+
           UTC_NOW="$(date -u '+%Y-%m-%d %H:%M UTC')"
 
           MESSAGE="$(cat <<EOF
           *Karon Founder Check-In* (${UTC_NOW})
-          *Main CI:* ${CI_LINE} | *Stars:* ${STARS} | *Forks:* ${FORKS} | *Agent Queue:* ${QUEUE_ELIGIBLE} ready (${QUEUE_TOTAL} labeled)
+          *Main CI:* ${CI_LINE} | *Stars:* ${STARS} | *Forks:* ${FORKS} | *Agent Queue:* ${QUEUE_ELIGIBLE} ready (${QUEUE_TOTAL} labeled) | *Open RSI Loops:* ${RSI_COUNT}
+          *Ecosystem:* Artifact Hub \`karon/karon\` ${AH_VER} | Grafana #26317: ${GRAFANA_DL} downloads | CycloneDX #320: ${CDX_PR_STATE} | awesome-sbom #162: ${AWESOME_PR_STATE}
 
           *Needs Founder Decision (${ESC_COUNT}):*
           ${ESC_LINES}

@@ -1,0 +1,189 @@
+name: RSI Weekly Security, Fuzz & Hygiene Checks
+
+on:
+  schedule:
+    # Weekly on Monday at 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  security-fuzz-hygiene:
+    name: Security, Go Fuzzing & Hygiene Drift (RSI Loops 2 & 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+
+      - name: Run deterministic RSI Loop 2 & 4 checks
+        id: checks
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/rsi-logs
+          FAILED_CHECKS=()
+
+          echo "::group::1. go vet ./..."
+          if go vet ./... > /tmp/rsi-logs/go-vet.log 2>&1; then
+            echo "PASS: go vet ./..."
+          else
+            echo "FAIL: go vet ./..."
+            cat /tmp/rsi-logs/go-vet.log
+            FAILED_CHECKS+=("go-vet")
+          fi
+          echo "::endgroup::"
+
+          echo "::group::2. govulncheck ./..."
+          if go run golang.org/x/vuln/cmd/govulncheck@latest ./... > /tmp/rsi-logs/govulncheck.log 2>&1; then
+            echo "PASS: govulncheck ./..."
+          else
+            echo "FAIL: govulncheck ./..."
+            cat /tmp/rsi-logs/govulncheck.log
+            FAILED_CHECKS+=("govulncheck")
+          fi
+          echo "::endgroup::"
+
+          echo "::group::3. Go fuzzing in ./internal/agent (5s each)"
+          FUZZ_TARGETS="$(go test -list='^Fuzz' ./internal/agent | grep '^Fuzz' | sort)"
+          echo "Discovered fuzz targets:"
+          echo "$FUZZ_TARGETS"
+          FUZZ_FAILED=0
+          : > /tmp/rsi-logs/fuzz.log
+          while IFS= read -r target; do
+            [ -z "$target" ] && continue
+            echo "=== Running ${target} (-fuzztime=5s) ===" | tee -a /tmp/rsi-logs/fuzz.log
+            if ! go test -run='^$' -fuzz="^${target}$" -fuzztime=5s ./internal/agent >> /tmp/rsi-logs/fuzz.log 2>&1; then
+              echo "FAIL: ${target}" | tee -a /tmp/rsi-logs/fuzz.log
+              FUZZ_FAILED=1
+            fi
+          done <<< "$FUZZ_TARGETS"
+          if [ "$FUZZ_FAILED" -eq 0 ]; then
+            echo "PASS: all ./internal/agent fuzz targets"
+          else
+            tail -n 120 /tmp/rsi-logs/fuzz.log
+            FAILED_CHECKS+=("go-fuzz")
+          fi
+          echo "::endgroup::"
+
+          echo "::group::4. Code LOC & prose dash hygiene"
+          if python3 scripts/check-rsi-hygiene.py > /tmp/rsi-logs/hygiene.log 2>&1; then
+            cat /tmp/rsi-logs/hygiene.log
+            echo "PASS: hygiene check"
+          else
+            cat /tmp/rsi-logs/hygiene.log
+            echo "FAIL: hygiene check"
+            FAILED_CHECKS+=("hygiene")
+          fi
+          echo "::endgroup::"
+
+          if [ "${#FAILED_CHECKS[@]}" -gt 0 ]; then
+            FAILED_LIST="$(IFS=,; echo "${FAILED_CHECKS[*]}")"
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+            echo "failed_list=${FAILED_LIST}" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+            echo "failed_list=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update deduplicated RSI Loop 2/4 issue on failure
+        if: steps.checks.outputs.failed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED_LIST: ${{ steps.checks.outputs.failed_list }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          ISSUE_TITLE="[RSI Loop 2/4] Weekly Security, Fuzz & Hygiene Drift"
+          UTC_NOW="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          gh label create "agent-ready" --color "0E8A16" --description "Ready for Autonomous Cloud Dev Worker" --force >/dev/null 2>&1 || true
+
+          {
+            echo "## Weekly Security, Fuzz & Hygiene Drift (${UTC_NOW})"
+            echo ""
+            echo "- **Failed checks:** \`${FAILED_LIST}\`"
+            echo "- **Commit:** \`${RUN_SHA}\`"
+            echo "- **Trigger:** \`${EVENT_NAME}\`"
+            echo "- **Workflow Run:** ${RUN_URL}"
+            echo ""
+
+            IFS=',' read -ra ITEMS <<< "$FAILED_LIST"
+            for check in "${ITEMS[@]}"; do
+              case "$check" in
+                go-vet)
+                  echo "### \`go vet ./...\` Output"
+                  echo '```text'
+                  tail -n 100 /tmp/rsi-logs/go-vet.log || true
+                  echo '```'
+                  echo ""
+                  ;;
+                govulncheck)
+                  echo "### \`govulncheck ./...\` Output"
+                  echo '```text'
+                  tail -n 100 /tmp/rsi-logs/govulncheck.log || true
+                  echo '```'
+                  echo ""
+                  ;;
+                go-fuzz)
+                  echo "### Go Fuzzing (\`./internal/agent\`) Output"
+                  echo '```text'
+                  tail -n 120 /tmp/rsi-logs/fuzz.log || true
+                  echo '```'
+                  echo ""
+                  ;;
+                hygiene)
+                  echo "### Code LOC & Prose Dash Hygiene Output"
+                  echo '```text'
+                  tail -n 120 /tmp/rsi-logs/hygiene.log || true
+                  echo '```'
+                  echo ""
+                  ;;
+              esac
+            done
+
+            echo "### Reproduction"
+            echo '```bash'
+            echo 'go vet ./...'
+            echo 'go run golang.org/x/vuln/cmd/govulncheck@latest ./...'
+            echo 'python3 scripts/check-rsi-hygiene.py'
+            echo '```'
+          } > /tmp/rsi-loop24.md
+
+          EXISTING_NUM="$(gh issue list \
+            --repo "$GH_REPO" \
+            --state open \
+            --search "\"${ISSUE_TITLE}\" in:title" \
+            --limit 20 \
+            --json number,title \
+            | jq -r --arg t "$ISSUE_TITLE" 'map(select(.title == $t)) | .[0].number // empty')"
+
+          if [ -n "$EXISTING_NUM" ]; then
+            echo "Updating existing open RSI Loop 2/4 issue #${EXISTING_NUM}"
+            gh issue comment "$EXISTING_NUM" --repo "$GH_REPO" --body-file /tmp/rsi-loop24.md
+            gh issue edit "$EXISTING_NUM" --repo "$GH_REPO" --add-label "agent-ready" >/dev/null || true
+          else
+            echo "Opening new RSI Loop 2/4 issue"
+            gh issue create \
+              --repo "$GH_REPO" \
+              --title "$ISSUE_TITLE" \
+              --label "agent-ready" \
+              --body-file /tmp/rsi-loop24.md
+          fi
+
+      - name: Fail workflow if any security, fuzz, or hygiene check drifted
+        if: steps.checks.outputs.failed == 'true'
+        run: |
+          echo "RSI Loop 2/4 detected drift in: ${{ steps.checks.outputs.failed_list }}"
+          exit 1

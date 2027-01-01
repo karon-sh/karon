@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   agent-overhead-budget:
@@ -53,3 +54,64 @@ jobs:
         run: |
           go test -v -run "TestEnterpriseScale500HostsLatencyBudget|TestEnterpriseScale10000HostsOptional" ./internal/server/...
           go test -bench=BenchmarkEnterprise2500HostsOverview -benchmem -benchtime=3x ./internal/server/...
+
+  report-regression:
+    name: Report Benchmark Regression (RSI Loop 1)
+    runs-on: ubuntu-latest
+    needs: [agent-overhead-budget, server-10k-host-scale]
+    if: failure()
+    timeout-minutes: 5
+    steps:
+      - name: Open or update deduplicated RSI Loop 1 issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AGENT_RESULT: ${{ needs.agent-overhead-budget.result }}
+          SERVER_RESULT: ${{ needs.server-10k-host-scale.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          ISSUE_TITLE="[RSI Loop 1] Nightly Overhead or Scale Benchmark Regression"
+          UTC_NOW="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          gh label create "agent-ready" --color "0E8A16" --description "Ready for Autonomous Cloud Dev Worker" --force >/dev/null 2>&1 || true
+
+          cat <<EOF > /tmp/rsi-loop1.md
+          ## Nightly Benchmark Regression Detected (${UTC_NOW})
+
+          - **agent-overhead-budget:** \`${AGENT_RESULT}\`
+          - **server-10k-host-scale:** \`${SERVER_RESULT}\`
+          - **Commit:** \`${RUN_SHA}\`
+          - **Trigger:** \`${EVENT_NAME}\`
+          - **Workflow Run:** ${RUN_URL}
+
+          ### Reproduction
+          \`\`\`bash
+          go test -v -run TestAgent500ProcessOverheadBudget ./internal/agent/...
+          go test -bench=BenchmarkAgent500ProcessSweep -benchmem -benchtime=5x ./internal/agent/...
+          \`\`\`
+          EOF
+
+          EXISTING_NUM="$(gh issue list \
+            --repo "$GH_REPO" \
+            --state open \
+            --search "\"${ISSUE_TITLE}\" in:title" \
+            --limit 20 \
+            --json number,title \
+            | jq -r --arg t "$ISSUE_TITLE" 'map(select(.title == $t)) | .[0].number // empty')"
+
+          if [ -n "$EXISTING_NUM" ]; then
+            echo "Updating existing open RSI Loop 1 issue #${EXISTING_NUM}"
+            gh issue comment "$EXISTING_NUM" --repo "$GH_REPO" --body-file /tmp/rsi-loop1.md
+            gh issue edit "$EXISTING_NUM" --repo "$GH_REPO" --add-label "agent-ready" >/dev/null || true
+          else
+            echo "Opening new RSI Loop 1 issue"
+            gh issue create \
+              --repo "$GH_REPO" \
+              --title "$ISSUE_TITLE" \
+              --label "agent-ready" \
+              --body-file /tmp/rsi-loop1.md
+          fi

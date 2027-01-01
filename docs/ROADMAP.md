@@ -6,6 +6,21 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
+## In Progress / Shipping (`v2.6.0` - AI VRAM Serving-State Precision, Landlock Hardening, Always-On RSI Loops & Distribution)
+
+Active `2027-01-01` engineering and distribution milestone building on `v2.5.0` while preserving Apache-2.0 open-core integrity, 100% read-only agent confinement, `<10 MiB` RAM (`GOMAXPROCS(1)`), zero-CGO static binaries, and zero telemetry.
+
+- [x] **Post-`v2.5.0` Linux Landlock Hardening (GitHub Issue `#5`, `75183b5`)**: Closed GitHub Issue `#5` (`75183b5`) adding Linux Landlock `<etcRoot>/ipsec.d/*.conf` regular-file glob expansion paired with `<etcRoot>/ipsec.d` directory deny so passive IPsec config auditing remains strictly confined without opening sibling secret paths.
+- [x] **Distribution, Ecosystem Indexing & Publishing (`2026-12-31` / `2027-01-01`)**:
+  - **Artifact Hub OCI Helm Chart**: Live and indexed at <https://artifacthub.io/packages/helm/karon/karon> (org `karon`).
+  - **Deep-Dive Engineering Articles**: Both humanized technical articles published under Karon brand accounts on Hashnode (<https://karon.hashnode.dev/>) and Dev.to (<https://dev.to/karon_sh>) with canonical URLs.
+  - **Directories & Upstream Ecosystem**: PitchHut claimed & Discover boost active (<https://www.pitchhut.com/project/karon-runtime-cve-atlas>), AlternativeTo submitted (<https://alternativeto.net/software/karon/>), Selfh.st submitted, Grafana Labs Dashboard `26317` live (<https://grafana.com/grafana/dashboards/26317>), and upstream PRs open (`CycloneDX/tool-center#320`, `awesomeSBOM/awesome-sbom#162`).
+  - **Developer Newsletters**: Submitted and sent to Golang Weekly, tl;dr sec, and Console.dev.
+- [ ] **Community-Sourced (`@Killa_RunaX`) AI VRAM Serving-State Precision (`v2.6.0`, Apache-2.0 Open Core)**: Extends read-only loopback AI VRAM probing with Ollama `OLLAMA_KEEP_ALIVE=-1` indefinite keep-alive detection (`karon:vram_keep_alive=indefinite`, `karon:serving_state=idle_warm`) and opt-in loopback vLLM `/metrics` scraping (`vllm:num_requests_running`, `vllm:num_requests_waiting`, `karon:serving_state=active|idle_warm`) under strict loopback-only SSRF guards, bounded reads, and zero-CGO `<10 MiB` RAM limits.
+- [ ] **Karon `$0/mo` Always-On RSI Loop Engine (`docs/RSI_LOOPS.md`)**: 6-loop continuous engineering and telemetry engine (Loop 1 nightly overhead/scale auto-issue, Loop 2/4 weekly `govulncheck`/fuzz/LOC/prose hygiene auto-issue, Loop 3 weekly `endoflife.date` EOL freshness sensor, Loop 5 autonomous Codex fix loop, Loop 6 4x/day Slack growth/telemetry digest).
+
+---
+
 ## Shipped (v2.5.0 - Released 2026-12-31 - EO 14412 / USG Dec 2026 PQC Rapid Triage Pack, VRAM Timestamps & Tier 1 Cloud Autonomous Dev)
 
 `v2.5.0` is released (`2026-12-31`), QA-approved across all 9/9 verification gates in [`docs/qa/v2.5.0-eo14412-audit.md`](./qa/v2.5.0-eo14412-audit.md) (590,876 fuzz execs / 0 crashes, `0.00MB` retained heap delta, 99/99 Vitest tests, 7/7 zero-CGO cross-builds, 0 Archify complexity warnings, 0 SQL migrations, 0 new deps), shipping the EO 14412 / USG Dec 2026 PQC Rapid Triage Pack, `@Killa_RunaX` VRAM freshness timestamps, Artifact Hub Helm metadata, and Tier 1 Cloud Autonomous Dev workflows.
