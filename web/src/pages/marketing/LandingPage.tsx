@@ -21,6 +21,24 @@ const CLOUD_SIGNUP_URL = '/cloud?mode=signup';
 
 const WALKTHROUGH_VIDEOS = [
   {
+    id: '-bDLbo8KsNE',
+    duration: '1:10',
+    badge: 'EO 14412 PQC CBOM',
+    title: 'EO 14412 Post-Quantum Cryptography Runtime Triage',
+    summary:
+      'Live TLS 1.3 X25519MLKEM768 vs P-256/Ed25519 curve probing, passive OpenSSH and strongSwan IPsec RFC 5114 DH audits, EC pairing libraries (blst, gnark-crypto, py_ecc), liboqs FFI, and the 5-control usg-pqc-eo14412 pack.',
+    url: 'https://youtu.be/-bDLbo8KsNE',
+  },
+  {
+    id: 'WPMxWlPf52k',
+    duration: '0:42',
+    badge: 'Grafana #26317',
+    title: 'Official Grafana Labs Dashboard #26317 (Live Prometheus)',
+    summary:
+      'Live Prometheus scrape of karon-server /metrics feeding 25 metric families into official Grafana dashboard #26317 for CISA KEVs, attack paths, EOL runtimes, and TLS expiry.',
+    url: 'https://youtu.be/WPMxWlPf52k',
+  },
+  {
     id: '7baBbC7aqzY',
     duration: '2:22',
     badge: 'Cloud & Enterprise',
@@ -37,6 +55,23 @@ const WALKTHROUGH_VIDEOS = [
     summary:
       'Passive /proc inspection across Kafka, RabbitMQ, Elasticsearch, Ollama, and vLLM in 71ms with CycloneDX ML-BOMs and zero workload writes.',
     url: 'https://youtu.be/W09u85rXL6I',
+  },
+];
+
+const EXTERNAL_DEEP_DIVES = [
+  {
+    tag: 'Post-Quantum · EO 14412',
+    title: 'Auditing production for the Dec 30 NSA, CISA, and NIST post-quantum advisory (EO 14412)',
+    summary:
+      'How Karon probes live TLS 1.3 curves (X25519MLKEM768 vs P-256/Ed25519), audits OpenSSH, strongSwan IPsec RFC 5114 DH, and nginx DH primes, and detects blst, gnark-crypto, py_ecc, and liboqs FFI.',
+    url: 'https://karon.hashnode.dev/auditing-production-for-the-dec-30-nsa-cisa-nist-post-quantum-advisory-eo-14412',
+  },
+  {
+    tag: 'Linux Kernel · Landlock LSM',
+    title: 'Self-confining a zero-CGO Go security agent with Linux Landlock LSM',
+    summary:
+      'How --landlock=auto|strict calls Linux syscalls 444, 445, and 446 across all Go threads via AllThreadsSyscall so the kernel returns EACCES on sensitive host paths, verified on Landlock ABI v8.',
+    url: 'https://karon.hashnode.dev/self-confining-a-zero-cgo-go-security-agent-with-linux-landlock-lsm',
   },
 ];
 
@@ -82,18 +117,18 @@ const WORKFLOW_TABS = [
     label: 'Discover',
     heading: 'Inspect what executes, not what sits in Git.',
     body: [
-      'A single zero-CGO binary reads /proc, listening sockets, served directories, and TLS certificates without writing to target hosts or signaling workloads.',
-      'Agentless collectors extend the same inventory to AWS, GCP, and Azure managed services, VMware vCenter, and IBM z/OSMF.',
+      'A single zero-CGO binary confines itself with Linux Landlock LSM (--landlock=auto|strict, syscalls 444/445/446 via AllThreadsSyscall) so the kernel enforces read-only access and returns EACCES on sensitive host paths.',
+      'It reads /proc, listening sockets, served directories, live TLS 1.3 curves (X25519MLKEM768 vs P-256/Ed25519), and SSH/IPsec/nginx crypto configs, while agentless collectors cover AWS, GCP, Azure, VMware vCenter, and IBM z/OSMF.',
     ],
     insightSlug: 'three-cloud-mainframe-verification',
     insightLabel: 'Read the 3-cloud & IBM Z field report',
-    snippetTitle: 'karon-agent --once --dry-run',
-    snippet: `host:   prod-payments-01 (rhel 9.8 · selinux enforcing)
-proc:   java 17.0.9  pid=1842  port=8443  dir=/opt/payments
-sbom:   142 CycloneDX 1.5/1.6 components (SBOM · ML-BOM · CBOM)
-loaded: log4j-core-2.14.1.jar confirmed in /proc/1842/maps
-harden: IIS web.config/SCHANNEL & Linux sshd/systemd read-only checks
-tls:    checkout.corp.internal expires in 9 days`,
+    snippetTitle: 'karon-agent --once --dry-run --landlock=strict',
+    snippet: `host:     prod-payments-01 (rhel 9.8 · landlock ABI v8)
+proc:     java 17.0.9  pid=1842  port=8443  dir=/opt/payments
+sbom:     142 CycloneDX 1.5/1.6 components (SBOM · ML-BOM · CBOM)
+loaded:   log4j-core-2.14.1.jar confirmed in /proc/1842/maps
+pqc:      TLS 1.3 P-256 (no X25519MLKEM768) · blst/liboqs scanned
+config:   OpenSSH/strongSwan RFC 5114 DH & nginx DH primes audited`,
   },
   {
     id: 'prioritize',
@@ -121,19 +156,19 @@ tls:    checkout.corp.internal expires in 9 days`,
     label: 'Remediate & Prove',
     heading: 'Hand engineers fixes and auditors signed evidence.',
     body: [
-      'Open deterministic 1-click GitHub/GitLab Fix PRs (go.mod, package.json, pom.xml, requirements.txt, pyproject.toml, Dockerfile + Renovate fallback), triage zero-days in Slack or MS Teams with 3-bucket Noise-vs-Signal RBAC, and block OpenVEX suppression (409) on CONFIRMED LOADED KEVs.',
-      'Expose 14 read-only MCP tools (plus opt-in BYO-LLM / local Ollama), track closed-loop Remediation Campaigns (catching stale_deploy drift & SBOM diffs), and export CycloneDX 1.6 Post-Quantum CBOMs alongside EU DORA and PCI-DSS 4.0 evidence.',
+      'Open deterministic GitHub or GitLab Fix PRs, triage zero-days in Slack or MS Teams, and block OpenVEX suppression (HTTP 409) when a KEV is CONFIRMED LOADED in memory.',
+      'Export the built-in 5-control usg-pqc-eo14412 pack alongside EU DORA and PCI-DSS 4.0 evidence, push SARIF 2.1.0 to GitHub Code Scanning, sync CycloneDX SBOMs to OWASP Dependency-Track and DefectDojo, embed Backstage Entity Cards, and route tickets to Linear, Jira, Slack, or PagerDuty.',
     ],
     insightSlug: 'dora-pci-runtime-evidence',
     insightLabel: 'Field guide to EU DORA & PCI-DSS 4.0 evidence',
-    snippetTitle: 'karon-server · v2.2 scale, telemetry, bots & CBOM',
-    snippet: `Rollups + HA:    --enable-materialized-rollups (<1 ms p99 @ 10k hosts)
+    snippetTitle: 'karon-server · EO 14412 CBOM, bots & integrations',
+    snippet: `EO 14412 CBOM:   GET  /api/v1/cbom + 5-control usg-pqc-eo14412 pack
+Rollups + HA:    --enable-materialized-rollups (<1 ms p99 @ 10k hosts)
 OTel RPS API:    POST /api/v1/otel/metrics (OTLP/HTTP & concise JSON)
-Fix PR Bot:      POST /api/v1/remediation/pr (GitHub/GitLab)
-SOC Bot:         /karon cve <CVE> (Slack & MS Teams · HMAC)
+Fix PR & SOC:    GitHub/GitLab PRs · Slack/Teams /karon cve (HMAC)
 OpenVEX guard:   409 Conflict if CVE is CONFIRMED LOADED
-Read-only MCP:   POST /api/v1/mcp (RBAC-scoped, 14 tools)
-Quantum CBOM:    GET  /api/v1/cbom (CycloneDX 1.6 · 0-100 score)`,
+AppSec Exports:  GitHub SARIF 2.1.0 · Dependency-Track · DefectDojo
+Ops & Catalog:   Grafana #26317 · Backstage · Linear · Jira · PagerDuty`,
   },
 ];
 
@@ -188,7 +223,7 @@ export function LandingPage({
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '2.2.0'
+    '2.5.0'
   ).replace(/^v/, '');
 
   const featuredInsights = INSIGHT_ARTICLES.slice(0, 3);
@@ -232,9 +267,9 @@ export function LandingPage({
             </h1>
 
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
-              Read-only runtime discovery, CycloneDX 1.5/1.6 SBOMs &amp; Post-Quantum CBOMs, OpenTelemetry RPS-ranked
-              CVE attack paths, &lt;1 ms 10k-host rollups, and deterministic Fix PR bots across Kubernetes, Linux,
-              Windows, cloud PaaS, and IBM Z.
+              Read-only runtime discovery confined by Linux Landlock LSM, CycloneDX 1.5/1.6 SBOMs and EO 14412
+              Post-Quantum CBOMs, OpenTelemetry RPS-ranked CVE attack paths, and deterministic Fix PR bots across
+              Kubernetes, Linux, Windows, cloud PaaS, and IBM Z.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -327,9 +362,9 @@ export function LandingPage({
         <section className="border-y border-white/[0.08] bg-white/[0.015]">
           <div className="mx-auto grid max-w-6xl grid-cols-2 divide-y divide-white/[0.08] px-6 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
-              { value: '8.7 MB', label: 'Static zero-CGO binary · <10 MiB RAM · 0.00 MB heap delta' },
+              { value: '8.7 MB', label: 'Zero-CGO static binary · <10 MiB RAM · Linux Landlock ABI v8' },
               { value: '< 1 ms p99', label: '10k hosts / 250k SBOMs · 60.6 µs overview · 0.93 ms apps' },
-              { value: '21+ runtimes', label: 'Read-only across K8s, VMs, IIS, AIX, IBM Z & Shadow AI' },
+              { value: 'EO 14412 CBOM', label: 'TLS 1.3 X25519MLKEM768, SSH/IPsec DH, EC pairings & liboqs' },
               { value: '14 MCP tools', label: 'RBAC-scoped read-only · 52,481 fuzz execs / 0 panics' },
             ].map((stat, idx) => (
               <div
@@ -514,6 +549,32 @@ export function LandingPage({
                 </button>
               ))}
             </div>
+
+            <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2">
+              {EXTERNAL_DEEP_DIVES.map((post) => (
+                <a
+                  key={post.url}
+                  href={post.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="group flex flex-col justify-between rounded-xl border border-white/[0.1] bg-[#0b0d12] p-6 text-left transition hover:border-white/25"
+                >
+                  <div>
+                    <div className="flex items-center justify-between font-mono text-[11px] text-emerald-400">
+                      <span>{post.tag}</span>
+                      <span className="text-zinc-500">Hashnode Deep Dive</span>
+                    </div>
+                    <h3 className="mt-2.5 text-base font-semibold leading-snug text-white transition group-hover:text-zinc-200">
+                      {post.title}
+                    </h3>
+                    <p className="mt-2 text-xs leading-relaxed text-zinc-400">{post.summary}</p>
+                  </div>
+                  <span className="mt-5 inline-flex items-center gap-1 text-xs font-medium text-zinc-300 group-hover:text-white">
+                    Read deep dive on Hashnode <ArrowUpRight className="h-3.5 w-3.5" />
+                  </span>
+                </a>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -561,14 +622,35 @@ export function LandingPage({
                   </pre>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center gap-5 text-xs">
+                <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
                   <button
                     onClick={() => openDocs(activeInstall.docSlug)}
                     className="inline-flex items-center gap-1 font-medium text-zinc-300 transition hover:text-white"
                   >
                     Browse all 11 deployment guides <ArrowRight className="h-3.5 w-3.5" />
                   </button>
+                  <a
+                    href="https://artifacthub.io/packages/helm/karon/karon"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-zinc-400 transition hover:text-white"
+                  >
+                    Artifact Hub Helm Chart <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                  <a
+                    href="https://grafana.com/grafana/dashboards/26317"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-zinc-400 transition hover:text-white"
+                  >
+                    Grafana Dashboard #26317 <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
                 </div>
+
+                <p className="mt-4 text-xs leading-relaxed text-zinc-500">
+                  Integrates natively with GitHub Code Scanning (SARIF 2.1.0), OWASP Dependency-Track, OWASP DefectDojo,
+                  Backstage Entity Cards, Linear, Jira, Slack, and PagerDuty.
+                </p>
               </div>
 
               {/* Compact Editions */}
@@ -596,7 +678,7 @@ export function LandingPage({
                     {
                       name: 'Community',
                       tag: 'Apache-2.0 · $0 Forever',
-                      desc: 'Full self-hosted agent, 10k-host <1 ms materialized rollups, OTel RPS attack paths, Fix PR & Slack/Teams SOC bots, CycloneDX 1.6 CBOM, Renovate, and 14 read-only MCP tools.',
+                      desc: 'Full self-hosted Landlock-confined agent, EO 14412 PQC CBOM & compliance pack, 10k-host <1 ms rollups, OTel RPS attack paths, Fix PR & SOC bots, SARIF/DTrack/DefectDojo/Backstage exports, and 14 read-only MCP tools.',
                       actionLabel: 'Install docs',
                       onClick: () => openDocs('getting-started'),
                     },

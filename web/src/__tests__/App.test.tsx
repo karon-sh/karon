@@ -300,7 +300,33 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Attack Paths' }));
     expect(screen.getByText(/Passive TCP socket correlation/i)).toBeInTheDocument();
 
-    // Open Platform & Architecture page via Landing CTA and verify v2.2.0 architecture showcase
+    // Verify v2.4/v2.5/v2.6 proof points, videos, Hashnode deep dives, and live registries on LandingPage
+    expect(screen.getByRole('link', { name: /EO 14412 Post-Quantum Cryptography Runtime Triage/i })).toHaveAttribute(
+      'href',
+      'https://youtu.be/-bDLbo8KsNE'
+    );
+    expect(screen.getByRole('link', { name: /Official Grafana Labs Dashboard #26317/i })).toHaveAttribute(
+      'href',
+      'https://youtu.be/WPMxWlPf52k'
+    );
+    expect(screen.getByRole('link', { name: /Artifact Hub Helm Chart/i })).toHaveAttribute(
+      'href',
+      'https://artifacthub.io/packages/helm/karon/karon'
+    );
+    expect(screen.getByRole('link', { name: /^Grafana Dashboard #26317$/i })).toHaveAttribute(
+      'href',
+      'https://grafana.com/grafana/dashboards/26317'
+    );
+    expect(screen.getByRole('link', { name: /Auditing production for the Dec 30 NSA, CISA, and NIST/i })).toHaveAttribute(
+      'href',
+      'https://karon.hashnode.dev/auditing-production-for-the-dec-30-nsa-cisa-nist-post-quantum-advisory-eo-14412'
+    );
+    expect(screen.getByRole('link', { name: /Self-confining a zero-CGO Go security agent with Linux Landlock LSM/i })).toHaveAttribute(
+      'href',
+      'https://karon.hashnode.dev/self-confining-a-zero-cgo-go-security-agent-with-linux-landlock-lsm'
+    );
+
+    // Open Platform & Architecture page via Landing CTA and verify v2.2.0 architecture showcase + v2.4/v2.5/v2.6 proof points
     fireEvent.click(screen.getByRole('button', { name: 'Explore Architecture Diagram' }));
     await waitFor(() => {
       expect(screen.getByText('Architecture and technical specifications.')).toBeInTheDocument();
@@ -325,6 +351,26 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     );
     expect(screen.getAllByText(/60\.6 µs/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/POST \/api\/v1\/otel\/metrics/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/X25519MLKEM768/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/usg-pqc-eo14412/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/--landlock=auto\|strict/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/AllThreadsSyscall/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('link', { name: /View on Artifact Hub/i })).toHaveAttribute(
+      'href',
+      'https://artifacthub.io/packages/helm/karon/karon'
+    );
+    expect(screen.getByRole('link', { name: /Grafana #26317/i })).toHaveAttribute(
+      'href',
+      'https://grafana.com/grafana/dashboards/26317'
+    );
+    expect(screen.getByRole('link', { name: /Watch live EO 14412 proof \(1:10\)/i })).toHaveAttribute(
+      'href',
+      'https://youtu.be/-bDLbo8KsNE'
+    );
+    expect(screen.getByRole('link', { name: /Read Landlock LSM deep dive on Hashnode/i })).toHaveAttribute(
+      'href',
+      'https://karon.hashnode.dev/self-confining-a-zero-cgo-go-security-agent-with-linux-landlock-lsm'
+    );
 
     // Open Pricing and confirm v2.2.0 capabilities are included across tiers without changing pricing
     fireEvent.click(screen.getAllByRole('button', { name: 'Pricing' })[0]);
