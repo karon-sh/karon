@@ -309,11 +309,11 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
       'href',
       'https://youtu.be/WPMxWlPf52k'
     );
-    expect(screen.getByRole('link', { name: /Artifact Hub Helm Chart/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^Artifact Hub$/i })).toHaveAttribute(
       'href',
       'https://artifacthub.io/packages/helm/karon/karon'
     );
-    expect(screen.getByRole('link', { name: /^Grafana Dashboard #26317$/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^Grafana #26317$/i })).toHaveAttribute(
       'href',
       'https://grafana.com/grafana/dashboards/26317'
     );
@@ -327,7 +327,7 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     );
 
     // Open Platform & Architecture page via Landing CTA and verify v2.2.0 architecture showcase + v2.4/v2.5/v2.6 proof points
-    fireEvent.click(screen.getByRole('button', { name: 'Explore Architecture Diagram' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explore Architecture' }));
     await waitFor(() => {
       expect(screen.getByText('Architecture and technical specifications.')).toBeInTheDocument();
       expect(window.location.pathname).toBe('/platform');

@@ -1501,18 +1501,18 @@ describe('End-to-End Karon UI Flows', () => {
     const { container } = render(<App />);
     await waitFor(() => screen.getByText(/See what is actually running in production/i));
 
-    // Verify YouTube channel & both narrated walkthrough video cards (and zero stale single-video link)
+    // Verify YouTube channel & both featured narrated walkthrough video cards (and zero stale single-video link)
     const links = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
     expect(links).toContain('https://www.youtube.com/@karon-sh/videos');
-    expect(links).toContain('https://youtu.be/7baBbC7aqzY');
-    expect(links).toContain('https://youtu.be/W09u85rXL6I');
+    expect(links).toContain('https://youtu.be/-bDLbo8KsNE');
+    expect(links).toContain('https://youtu.be/WPMxWlPf52k');
     expect(links).toContain('/cloud?mode=signup');
     expect(links.some((href) => href?.includes('ekjd72LrMoQ'))).toBe(false);
     expect(links.some((href) => href?.includes('github.com/karon-sh/karon/discussions'))).toBe(false);
 
     // Verify v2.1 Remediate & Prove workflow tab
     fireEvent.click(screen.getByRole('button', { name: /Remediate & Prove/i }));
-    expect(screen.getAllByText(/14 read-only MCP tools/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/14 MCP tools/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/409 Conflict if CVE is CONFIRMED LOADED/i)).toBeInTheDocument();
 
     // Navigate to Pricing & verify Phase 5 Zero Standing Access + Break-Glass + GDPR Art. 17(3)(b)

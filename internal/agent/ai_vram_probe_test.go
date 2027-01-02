@@ -156,43 +156,43 @@ func TestClassifyOllamaKeepAlive(t *testing.T) {
 			name:             "exact 10-year boundary treated as indefinite",
 			expiresAt:        "2036-12-31T20:30:45Z",
 			wantKeepAlive:    "indefinite",
-			wantServingState: "idle_warm",
+			wantServingState: "loaded_indefinite",
 		},
 		{
 			name:             "far-future year 2318 (OLLAMA_KEEP_ALIVE=-1)",
 			expiresAt:        "2318-04-11T23:47:16.854775807Z",
 			wantKeepAlive:    "indefinite",
-			wantServingState: "idle_warm",
+			wantServingState: "loaded_indefinite",
 		},
 		{
 			name:             "year 2100 threshold",
 			expiresAt:        "2100-01-01T00:00:00Z",
 			wantKeepAlive:    "indefinite",
-			wantServingState: "idle_warm",
+			wantServingState: "loaded_indefinite",
 		},
 		{
 			name:             "zero-time 0001 UTC",
 			expiresAt:        "0001-01-01T00:00:00Z",
 			wantKeepAlive:    "indefinite",
-			wantServingState: "idle_warm",
+			wantServingState: "loaded_indefinite",
 		},
 		{
 			name:             "zero-time 0001 with non-UTC offset",
 			expiresAt:        "0001-01-01T00:00:00+02:00",
 			wantKeepAlive:    "indefinite",
-			wantServingState: "idle_warm",
+			wantServingState: "loaded_indefinite",
 		},
 		{
 			name:             "empty string",
 			expiresAt:        "",
 			wantKeepAlive:    "indefinite",
-			wantServingState: "idle_warm",
+			wantServingState: "loaded_indefinite",
 		},
 		{
 			name:             "whitespace only",
 			expiresAt:        "   ",
 			wantKeepAlive:    "indefinite",
-			wantServingState: "idle_warm",
+			wantServingState: "loaded_indefinite",
 		},
 		{
 			name:             "malformed timestamp returns empty",
@@ -319,9 +319,9 @@ func TestProbeAIVRAMOllamaKeepAliveIndefiniteAndTimed(t *testing.T) {
 	}
 
 	assertOllama("llama3.1:8b", "timed", "warm_timed", "2026-12-31T20:35:45Z", "5368709120")
-	assertOllama("qwen2.5:14b", "indefinite", "idle_warm", "2318-04-11T23:47:16Z", "9663676416")
-	assertOllama("mistral:7b", "indefinite", "idle_warm", "", "4294967296")
-	assertOllama("phi3:mini", "indefinite", "idle_warm", "", "2147483648")
+	assertOllama("qwen2.5:14b", "indefinite", "loaded_indefinite", "2318-04-11T23:47:16Z", "9663676416")
+	assertOllama("mistral:7b", "indefinite", "loaded_indefinite", "", "4294967296")
+	assertOllama("phi3:mini", "indefinite", "loaded_indefinite", "", "2147483648")
 }
 
 func TestParseVLLMMetrics(t *testing.T) {
@@ -390,23 +390,88 @@ func TestParseVLLMMetrics(t *testing.T) {
 	})
 }
 
-func TestProbeAIVRAMVLLMMetricsActiveAndIdleWarm(t *testing.T) {
+func TestClassifyVLLMServingState(t *testing.T) {
+	tests := []struct {
+		name    string
+		metrics vllmModelMetrics
+		want    string
+	}{
+		{
+			name:    "running>0 waiting=0 -> active",
+			metrics: vllmModelMetrics{HasRunning: true, Running: 2, HasWaiting: true, Waiting: 0},
+			want:    "active",
+		},
+		{
+			name:    "running=0 waiting>0 -> queued",
+			metrics: vllmModelMetrics{HasRunning: true, Running: 0, HasWaiting: true, Waiting: 4},
+			want:    "queued",
+		},
+		{
+			name:    "running>0 waiting>0 -> active",
+			metrics: vllmModelMetrics{HasRunning: true, Running: 3, HasWaiting: true, Waiting: 5},
+			want:    "active",
+		},
+		{
+			name:    "running=0 waiting=0 -> idle_warm",
+			metrics: vllmModelMetrics{HasRunning: true, Running: 0, HasWaiting: true, Waiting: 0},
+			want:    "idle_warm",
+		},
+		{
+			name:    "running>0 without waiting gauge -> active",
+			metrics: vllmModelMetrics{HasRunning: true, Running: 1},
+			want:    "active",
+		},
+		{
+			name:    "running=0 without waiting gauge -> idle_warm",
+			metrics: vllmModelMetrics{HasRunning: true, Running: 0},
+			want:    "idle_warm",
+		},
+		{
+			name:    "waiting>0 without running gauge -> queued",
+			metrics: vllmModelMetrics{HasWaiting: true, Waiting: 2},
+			want:    "queued",
+		},
+		{
+			name:    "waiting=0 without running gauge -> empty (unknown)",
+			metrics: vllmModelMetrics{HasWaiting: true, Waiting: 0},
+			want:    "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyVLLMServingState(tc.metrics); got != tc.want {
+				t.Errorf("classifyVLLMServingState(%+v) = %q, want %q", tc.metrics, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProbeAIVRAMVLLMMetricsActiveQueuedAndIdleWarm(t *testing.T) {
 	fixedNow := time.Date(2026, 12, 31, 20, 30, 45, 0, time.UTC)
 
-	// 1. Labeled multi-model vLLM server (one active, one idle_warm)
+	// 1. Labeled multi-model vLLM server covering all 4 (running, waiting) combinations:
+	//    - meta-llama/Llama-3.1-8B:   (running=2, waiting=3) -> active
+	//    - deepseek-ai/DeepSeek-R1:   (running=1, waiting=0) -> active
+	//    - mistralai/Mistral-7B:      (running=0, waiting=0) -> idle_warm
+	//    - codellama/CodeLlama-7b:    (running=0, waiting=2) -> queued
 	labeledSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":[{"id":"meta-llama/Llama-3.1-8B"},{"id":"mistralai/Mistral-7B"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"meta-llama/Llama-3.1-8B"},{"id":"deepseek-ai/DeepSeek-R1"},{"id":"mistralai/Mistral-7B"},{"id":"codellama/CodeLlama-7b"}]}`))
 		case "/metrics":
 			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 			_, _ = w.Write([]byte(strings.Join([]string{
 				`# HELP vllm:num_requests_running Running requests`,
 				`vllm:num_requests_running{model_name="meta-llama/Llama-3.1-8B"} 2.0`,
 				`vllm:num_requests_waiting{model_name="meta-llama/Llama-3.1-8B"} 3.0`,
+				`vllm:num_requests_running{model_name="deepseek-ai/DeepSeek-R1"} 1.0`,
+				`vllm:num_requests_waiting{model_name="deepseek-ai/DeepSeek-R1"} 0.0`,
 				`vllm:num_requests_running{model_name="mistralai/Mistral-7B"} 0.0`,
 				`vllm:num_requests_waiting{model_name="mistralai/Mistral-7B"} 0.0`,
+				`vllm:num_requests_running{model_name="codellama/CodeLlama-7b"} 0.0`,
+				`vllm:num_requests_waiting{model_name="codellama/CodeLlama-7b"} 2.0`,
 			}, "\n")))
 		default:
 			http.NotFound(w, r)
@@ -414,7 +479,7 @@ func TestProbeAIVRAMVLLMMetricsActiveAndIdleWarm(t *testing.T) {
 	}))
 	defer labeledSrv.Close()
 
-	// 2. Unlabeled vLLM server detected via Cmdline (Runtime="python") returning idle_warm
+	// 2. Unlabeled vLLM server detected via Cmdline (Runtime="python") with waiting>0 and running=0 -> queued
 	unlabeledSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
@@ -465,8 +530,8 @@ func TestProbeAIVRAMVLLMMetricsActiveAndIdleWarm(t *testing.T) {
 	enriched := ProbeAIVRAM(context.Background(), procs, bom, AIVRAMProbeOptions{
 		Now: func() time.Time { return fixedNow },
 	})
-	if enriched != 4 {
-		t.Fatalf("ProbeAIVRAM enriched %d models, want 4", enriched)
+	if enriched != 6 {
+		t.Fatalf("ProbeAIVRAM enriched %d models, want 6", enriched)
 	}
 	if tgiMetricsHits.Load() != 0 {
 		t.Errorf("non-vLLM TGI server hit /metrics %d times, want 0", tgiMetricsHits.Load())
@@ -481,21 +546,35 @@ func TestProbeAIVRAMVLLMMetricsActiveAndIdleWarm(t *testing.T) {
 	if llama.GetProperty("karon:serving_state") != "active" ||
 		llama.GetProperty("karon:vllm_requests_running") != "2" ||
 		llama.GetProperty("karon:vllm_requests_waiting") != "3" {
-		t.Errorf("active vLLM llama props unexpected: %+v", llama.Properties)
+		t.Errorf("active (running>0, waiting>0) vLLM llama props unexpected: %+v", llama.Properties)
+	}
+
+	deepseek := byName["deepseek-ai/DeepSeek-R1"]
+	if deepseek.GetProperty("karon:serving_state") != "active" ||
+		deepseek.GetProperty("karon:vllm_requests_running") != "1" ||
+		deepseek.GetProperty("karon:vllm_requests_waiting") != "0" {
+		t.Errorf("active (running>0, waiting=0) vLLM deepseek props unexpected: %+v", deepseek.Properties)
 	}
 
 	mistral := byName["mistralai/Mistral-7B"]
 	if mistral.GetProperty("karon:serving_state") != "idle_warm" ||
 		mistral.GetProperty("karon:vllm_requests_running") != "0" ||
 		mistral.GetProperty("karon:vllm_requests_waiting") != "0" {
-		t.Errorf("idle_warm vLLM mistral props unexpected: %+v", mistral.Properties)
+		t.Errorf("idle_warm (running=0, waiting=0) vLLM mistral props unexpected: %+v", mistral.Properties)
+	}
+
+	codellama := byName["codellama/CodeLlama-7b"]
+	if codellama.GetProperty("karon:serving_state") != "queued" ||
+		codellama.GetProperty("karon:vllm_requests_running") != "0" ||
+		codellama.GetProperty("karon:vllm_requests_waiting") != "2" {
+		t.Errorf("queued (running=0, waiting>0) vLLM codellama props unexpected: %+v", codellama.Properties)
 	}
 
 	qwen := byName["Qwen/Qwen2.5-14B-Instruct"]
-	if qwen.GetProperty("karon:serving_state") != "idle_warm" ||
+	if qwen.GetProperty("karon:serving_state") != "queued" ||
 		qwen.GetProperty("karon:vllm_requests_running") != "0" ||
 		qwen.GetProperty("karon:vllm_requests_waiting") != "1" {
-		t.Errorf("unlabeled vLLM qwen props unexpected: %+v", qwen.Properties)
+		t.Errorf("unlabeled queued vLLM qwen props unexpected: %+v", qwen.Properties)
 	}
 
 	gemma := byName["google/gemma-2-9b"]

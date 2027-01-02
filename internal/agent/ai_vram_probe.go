@@ -343,10 +343,13 @@ func normalizeRFC3339Timestamp(raw string) string {
 // classifyOllamaKeepAlive distinguishes timed Ollama keep-alive windows from
 // indefinite VRAM residency (OLLAMA_KEEP_ALIVE=-1), where expires_at is empty,
 // zero-value (year <= 1), or far in the future (>= now+10y or year >= 2100).
+// Because Ollama /api/ps does not expose an in-flight request counter, an
+// indefinite expires_at only proves the model is pinned in VRAM
+// ("loaded_indefinite"), not that it is idle.
 func classifyOllamaKeepAlive(expiresAt string, now time.Time) (keepAlive string, servingState string) {
 	trimmed := strings.TrimSpace(expiresAt)
 	if trimmed == "" {
-		return "indefinite", "idle_warm"
+		return "indefinite", "loaded_indefinite"
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, trimmed)
 	if err != nil {
@@ -357,7 +360,7 @@ func classifyOllamaKeepAlive(expiresAt string, now time.Time) (keepAlive string,
 	}
 	cutoff := now.UTC().AddDate(ollamaKeepAliveIndefiniteYears, 0, 0)
 	if parsed.IsZero() || parsed.Year() <= 1 || parsed.Year() >= ollamaKeepAliveIndefiniteYear || !parsed.Before(cutoff) {
-		return "indefinite", "idle_warm"
+		return "indefinite", "loaded_indefinite"
 	}
 	return "timed", "warm_timed"
 }
@@ -443,6 +446,24 @@ func (s vllmMetricsSnapshot) lookup(modelName string, singleModel bool) (vllmMod
 	return vllmModelMetrics{}, false
 }
 
+// classifyVLLMServingState derives karon:serving_state from vLLM running and
+// waiting request gauges:
+//   - "active" when at least one request is actively running (running > 0)
+//   - "queued" when no requests are running (or running is absent) but requests are waiting (waiting > 0)
+//   - "idle_warm" only when running == 0 and no requests are waiting
+func classifyVLLMServingState(metrics vllmModelMetrics) string {
+	switch {
+	case metrics.HasRunning && metrics.Running > 0:
+		return "active"
+	case metrics.HasWaiting && metrics.Waiting > 0:
+		return "queued"
+	case metrics.HasRunning:
+		return "idle_warm"
+	default:
+		return ""
+	}
+}
+
 func enrichVLLMModelsWithMetrics(models []probedServingModel, snap vllmMetricsSnapshot) {
 	singleModel := len(models) == 1
 	for i := range models {
@@ -453,15 +474,13 @@ func enrichVLLMModelsWithMetrics(models []probedServingModel, snap vllmMetricsSn
 		if metrics.HasRunning {
 			models[i].HasVLLMRunning = true
 			models[i].VLLMRequestsRunning = metrics.Running
-			if metrics.Running > 0 {
-				models[i].ServingState = "active"
-			} else {
-				models[i].ServingState = "idle_warm"
-			}
 		}
 		if metrics.HasWaiting {
 			models[i].HasVLLMWaiting = true
 			models[i].VLLMRequestsWaiting = metrics.Waiting
+		}
+		if state := classifyVLLMServingState(metrics); state != "" {
+			models[i].ServingState = state
 		}
 	}
 }
